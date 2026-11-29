@@ -51,7 +51,8 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ received: true }, { status: 200 })
     }
 
-    if (event.data.to.some((recipient) => recipient.toLowerCase() === TEAM_INBOX)) {
+    const recipients = event.data.to.map(emailAddress)
+    if (recipients.includes(TEAM_INBOX)) {
       console.error('Team inbox bounced; not sending a bounce alert to it:', {
         emailId: event.data.email_id,
         subject: event.data.subject,
@@ -78,7 +79,7 @@ export async function POST(request: NextRequest) {
       })
     }
 
-    const bouncedEmail = event.data.to[0]
+    const bouncedEmail = recipients[0]
     const bounceReason = event.data.bounce_reason || 'Unknown reason'
     const emailSubject = event.data.subject
 
@@ -97,9 +98,7 @@ export async function POST(request: NextRequest) {
     let submission = null
     let canSendBounceSms = false
     try {
-      const matchingSubmissions = await findLatestSubmissionsForBouncedEmail(
-        bouncedEmail.toLowerCase()
-      )
+      const matchingSubmissions = await findLatestSubmissionsForBouncedEmail(bouncedEmail)
       submission = matchingSubmissions[0] || null
       canSendBounceSms = matchingSubmissions.length === 1
     } catch (dbError) {
@@ -140,4 +139,9 @@ export async function POST(request: NextRequest) {
     console.error('Webhook error:', error)
     return NextResponse.json({ error: 'Webhook processing failed' }, { status: 500 })
   }
+}
+
+function emailAddress(recipient: string): string {
+  const bracketed = /<([^<>]+)>/.exec(recipient)
+  return (bracketed ? bracketed[1] : recipient).trim().toLowerCase()
 }

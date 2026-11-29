@@ -347,43 +347,46 @@ describe('POST /api/webhooks/resend', () => {
     expect(mockSendBounceAlertEmail).not.toHaveBeenCalled()
   })
 
-  it('does not alert the team inbox about its own bounce, so an alert cannot trigger another', async () => {
-    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
-    mockResendVerify.mockReturnValue({
-      type: 'email.bounced',
-      data: {
-        email_id: 'email_alert_1',
-        to: ['Hello@OnlineDoctorNote.com'],
-        subject: '🚨 Email Bounce Alert: John Doe',
-        bounce_reason: 'Mailbox unavailable',
-        from: 'hello@updates.onlinedoctornote.com',
-        created_at: '2026-11-24T05:00:00Z',
-      },
-    })
+  it.each(['Hello@OnlineDoctorNote.com', 'The OnlineDoctorNote Team <hello@onlinedoctornote.com>'])(
+    'does not alert the team inbox about its own bounce to %s, so an alert cannot trigger another',
+    async (teamRecipient) => {
+      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+      mockResendVerify.mockReturnValue({
+        type: 'email.bounced',
+        data: {
+          email_id: 'email_alert_1',
+          to: [teamRecipient],
+          subject: '🚨 Email Bounce Alert: John Doe',
+          bounce_reason: 'Mailbox unavailable',
+          from: 'hello@updates.onlinedoctornote.com',
+          created_at: '2026-11-24T05:00:00Z',
+        },
+      })
 
-    const request = new NextRequest('http://localhost:3000/api/webhooks/resend', {
-      method: 'POST',
-      body: JSON.stringify({ type: 'email.bounced' }),
-      headers: {
-        'Content-Type': 'application/json',
-        'svix-id': 'msg_alert_1',
-        'svix-timestamp': '1234567890',
-        'svix-signature': 'valid_signature',
-      },
-    })
+      const request = new NextRequest('http://localhost:3000/api/webhooks/resend', {
+        method: 'POST',
+        body: JSON.stringify({ type: 'email.bounced' }),
+        headers: {
+          'Content-Type': 'application/json',
+          'svix-id': 'msg_alert_1',
+          'svix-timestamp': '1234567890',
+          'svix-signature': 'valid_signature',
+        },
+      })
 
-    const response = await POST(request)
+      const response = await POST(request)
 
-    expect(response.status).toBe(200)
-    expect(mockSendBounceAlertEmail).not.toHaveBeenCalled()
-    expect(mockFindLatestSubmissionsForBouncedEmail).not.toHaveBeenCalled()
-    expect(mockSendTransactionalSmsForSubmission).not.toHaveBeenCalled()
-    expect(consoleError).toHaveBeenCalledWith(
-      'Team inbox bounced; not sending a bounce alert to it:',
-      expect.objectContaining({ emailId: 'email_alert_1', reason: 'Mailbox unavailable' })
-    )
-    consoleError.mockRestore()
-  })
+      expect(response.status).toBe(200)
+      expect(mockSendBounceAlertEmail).not.toHaveBeenCalled()
+      expect(mockFindLatestSubmissionsForBouncedEmail).not.toHaveBeenCalled()
+      expect(mockSendTransactionalSmsForSubmission).not.toHaveBeenCalled()
+      expect(consoleError).toHaveBeenCalledWith(
+        'Team inbox bounced; not sending a bounce alert to it:',
+        expect.objectContaining({ emailId: 'email_alert_1', reason: 'Mailbox unavailable' })
+      )
+      consoleError.mockRestore()
+    }
+  )
 
   it('keeps the bounce alert flow working when bounce SMS fails', async () => {
     mockResendVerify.mockReturnValue({
@@ -615,44 +618,47 @@ describe('POST /api/webhooks/resend', () => {
     })
   })
 
-  it('should query database with lowercase email', async () => {
-    mockResendVerify.mockReturnValue({
-      type: 'email.bounced',
-      data: {
-        email_id: 'email_123',
-        to: ['JOHN@EXAMPLE.COM'],
-        subject: 'Test',
-        bounce_reason: 'mailbox_full',
-        from: 'noreply@onlinedoctornote.com',
-        created_at: '2025-01-01T00:00:00Z',
-      },
-    })
-
-    mockFindLatestSubmissionsForBouncedEmail.mockResolvedValue([mockSubmission])
-    mockSendBounceAlertEmail.mockResolvedValue({ id: 'email_sent' })
-
-    const request = new NextRequest('http://localhost:3000/api/webhooks/resend', {
-      method: 'POST',
-      body: JSON.stringify({
+  it.each(['JOHN@EXAMPLE.COM', 'John Doe <JOHN@EXAMPLE.COM>'])(
+    'should query database with the lowercase address of %s',
+    async (recipient) => {
+      mockResendVerify.mockReturnValue({
         type: 'email.bounced',
         data: {
-          to: ['JOHN@EXAMPLE.COM'],
+          email_id: 'email_123',
+          to: [recipient],
           subject: 'Test',
           bounce_reason: 'mailbox_full',
+          from: 'noreply@onlinedoctornote.com',
+          created_at: '2025-01-01T00:00:00Z',
         },
-      }),
-      headers: {
-        'Content-Type': 'application/json',
-        'svix-id': 'msg_123',
-        'svix-timestamp': '1234567890',
-        'svix-signature': 'valid_signature',
-      },
-    })
+      })
 
-    await POST(request)
+      mockFindLatestSubmissionsForBouncedEmail.mockResolvedValue([mockSubmission])
+      mockSendBounceAlertEmail.mockResolvedValue({ id: 'email_sent' })
 
-    expect(mockFindLatestSubmissionsForBouncedEmail).toHaveBeenCalledWith('john@example.com')
-  })
+      const request = new NextRequest('http://localhost:3000/api/webhooks/resend', {
+        method: 'POST',
+        body: JSON.stringify({
+          type: 'email.bounced',
+          data: {
+            to: ['JOHN@EXAMPLE.COM'],
+            subject: 'Test',
+            bounce_reason: 'mailbox_full',
+          },
+        }),
+        headers: {
+          'Content-Type': 'application/json',
+          'svix-id': 'msg_123',
+          'svix-timestamp': '1234567890',
+          'svix-signature': 'valid_signature',
+        },
+      })
+
+      await POST(request)
+
+      expect(mockFindLatestSubmissionsForBouncedEmail).toHaveBeenCalledWith('john@example.com')
+    }
+  )
 
   it('should handle missing submission gracefully', async () => {
     mockResendVerify.mockReturnValue({
