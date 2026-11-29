@@ -1,5 +1,12 @@
 # Changelog
 
+## [6.9.1](https://github.com/chasef07/odn/compare/v6.9.0...v6.9.1) (2026-11-29)
+
+
+### Bug Fixes
+
+* **email:** match the team inbox in display-name bounce recipients ([#106](https://github.com/chasef07/odn/issues/106)) ([d20159c](https://github.com/chasef07/odn/commit/d20159cb1eda39017440c51dd78b8f773aeedfd9))
+
 ## [6.9.0](https://github.com/chasef07/odn/compare/v6.8.1...v6.9.0) (2026-11-27)
 
 
