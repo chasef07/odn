@@ -1,7 +1,10 @@
 import { MetadataRoute } from 'next'
+import { connection } from 'next/server'
+import { blogPostPath, listBlogPosts } from '@/lib/blog'
 import { publicEnv } from '@/lib/public-env'
 
-export default function sitemap(): MetadataRoute.Sitemap {
+export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
+  await connection()
   const baseUrl = publicEnv.NEXT_PUBLIC_SITE_URL
   const currentDate = new Date()
 
@@ -14,7 +17,7 @@ export default function sitemap(): MetadataRoute.Sitemap {
     { path: '/terms-of-service', changeFrequency: 'monthly' as const, priority: 0.5 },
   ]
 
-  return pages.flatMap(({ path, changeFrequency, priority }) => {
+  const pageEntries = pages.flatMap(({ path, changeFrequency, priority }) => {
     const englishUrl = `${baseUrl}${path}`
     const spanishUrl = `${baseUrl}/es${path}`
     const languages = { 'en-US': englishUrl, 'es-US': spanishUrl, 'x-default': englishUrl }
@@ -36,4 +39,13 @@ export default function sitemap(): MetadataRoute.Sitemap {
       },
     ]
   }) satisfies MetadataRoute.Sitemap
+
+  const postEntries = (await listBlogPosts()).map((post) => ({
+    url: `${baseUrl}${blogPostPath(post.slug)}`,
+    lastModified: post.isoDate,
+    changeFrequency: 'monthly' as const,
+    priority: 0.6,
+  })) satisfies MetadataRoute.Sitemap
+
+  return [...pageEntries, ...postEntries]
 }

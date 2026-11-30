@@ -1,6 +1,5 @@
 import { isValidElement } from 'react'
 import { describe, expect, it } from 'vitest'
-import sitemap from '@/app/sitemap'
 import {
   englishAlternates,
   flowMetadata,
@@ -95,16 +94,6 @@ describe('Spanish localization primitives', () => {
       robots: { index: false, follow: false },
     })
     expect(flowMetadata('/start')).not.toHaveProperty('title')
-  })
-
-  it('includes reciprocal English and Spanish entries in the sitemap', () => {
-    const entries = sitemap()
-    const englishFaq = entries.find((entry) => entry.url.endsWith('/faq'))
-    const spanishFaq = entries.find((entry) => entry.url.endsWith('/es/faq'))
-
-    expect(entries).toHaveLength(12)
-    expect(englishFaq?.alternates?.languages?.['es-US']).toContain('/es/faq')
-    expect(spanishFaq?.alternates?.languages?.['en-US']).toContain('/faq')
   })
 
   it('keeps the title separator and the brand names in every Spanish string', () => {

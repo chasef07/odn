@@ -2,6 +2,7 @@ import type { Metadata } from 'next'
 import Script from 'next/script'
 import Header from '@/components/Header'
 import Footer from '@/components/Footer'
+import { SORO_EMBED_URL } from '@/lib/blog'
 import { englishAlternates, translateReactTree, type Locale } from '@/lib/i18n'
 
 export const metadata: Metadata = {
@@ -31,10 +32,7 @@ export function BlogPageContent() {
         </div>
       </main>
 
-      <Script
-        src="https://app.trysoro.com/api/embed/940b7ab7-7241-4620-a495-71086c109581"
-        strategy="afterInteractive"
-      />
+      <Script src={SORO_EMBED_URL} strategy="afterInteractive" />
 
       <Footer />
     </div>

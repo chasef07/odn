@@ -12,12 +12,12 @@ export default function robots(): MetadataRoute.Robots {
       {
         userAgent: '*',
         allow: ['/', '/about', '/faq', '/blog', '/privacy-policy', '/terms-of-service'],
-        disallow: ['/api/', '/admin/', '/*?', ...formPages],
+        disallow: ['/api/', '/admin/', ...formPages],
       },
       {
         userAgent: ['GPTBot', 'ChatGPT-User', 'anthropic-ai', 'Claude-Web'],
         allow: ['/', '/about', '/faq', '/blog', '/privacy-policy', '/terms-of-service'],
-        disallow: ['/api/', '/admin/', '/start', '/*?', ...formPages],
+        disallow: ['/api/', '/admin/', '/start', ...formPages],
       },
     ],
     sitemap: `${baseUrl}/sitemap.xml`,
