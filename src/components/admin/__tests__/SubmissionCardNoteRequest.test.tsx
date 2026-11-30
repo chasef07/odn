@@ -86,6 +86,66 @@ describe('SubmissionCard injured body part', () => {
   })
 })
 
+describe('SubmissionCard care recipient medical issue', () => {
+  const caregiving = {
+    ...submission,
+    absenceReason: 'Taking care of someone',
+    appointmentType: null,
+    caregiverMedicalIssue: 'Flu',
+    symptoms: ['Parent'],
+  }
+
+  it('shows the medical issue on a Taking care of someone chart', () => {
+    render(<SubmissionCard submission={caregiving} currentIndex={0} totalCount={1} />)
+
+    expect(noteRequestLine("Care recipient's medical issue:")).toBe(
+      "Care recipient's medical issue: Flu"
+    )
+  })
+
+  it('hides a medical issue left on a chart with another reason', () => {
+    render(
+      <SubmissionCard
+        submission={{ ...caregiving, absenceReason: 'Feeling sick' }}
+        currentIndex={0}
+        totalCount={1}
+      />
+    )
+
+    expect(screen.queryByText("Care recipient's medical issue:")).not.toBeInTheDocument()
+    expect(screen.queryByText('Flu')).not.toBeInTheDocument()
+  })
+})
+
+describe('SubmissionCard travel insurance claim', () => {
+  it.each([
+    ['no', 'Insurance claim: No'],
+    ['yes', 'Insurance claim: Yes'],
+  ])('shows the insurance-claim answer %s on a travel chart', (travelInsuranceClaim, line) => {
+    render(
+      <SubmissionCard
+        submission={{ ...submission, notePurpose: 'travel', travelInsuranceClaim }}
+        currentIndex={0}
+        totalCount={1}
+      />
+    )
+
+    expect(noteRequestLine('Insurance claim:')).toBe(line)
+  })
+
+  it('hides an insurance-claim answer left on a chart with another purpose', () => {
+    render(
+      <SubmissionCard
+        submission={{ ...submission, notePurpose: 'work', travelInsuranceClaim: 'no' }}
+        currentIndex={0}
+        totalCount={1}
+      />
+    )
+
+    expect(screen.queryByText('Insurance claim:')).not.toBeInTheDocument()
+  })
+})
+
 function noteRequestLine(label: string): string | null {
   return screen.getByText(label).parentElement?.textContent ?? null
 }

@@ -1111,6 +1111,29 @@ describe('insertSubmission', () => {
     expect((await findSubmissionById(inserted.id))?.injuryBodyPart).toBe('Left ankle')
   })
 
+  it('stores the medical issue of the person being cared for', async () => {
+    const { submission: inserted } = await insertSubmission({
+      ...row,
+      absenceReason: 'Taking care of someone',
+      caregiverMedicalIssue: 'Flu',
+      symptoms: ['Parent'],
+    })
+
+    expect(inserted.caregiverMedicalIssue).toBe('Flu')
+    expect((await findSubmissionById(inserted.id))?.caregiverMedicalIssue).toBe('Flu')
+  })
+
+  it('stores the travel insurance-claim answer', async () => {
+    const { submission: inserted } = await insertSubmission({
+      ...row,
+      notePurpose: 'travel',
+      travelInsuranceClaim: 'no',
+    })
+
+    expect(inserted.travelInsuranceClaim).toBe('no')
+    expect((await findSubmissionById(inserted.id))?.travelInsuranceClaim).toBe('no')
+  })
+
   it('reports a second insert for the same payment intent as a duplicate and returns that row', async () => {
     await insertSubmission({ ...row, stripePaymentIntentId: 'pi_other', patientFirstName: 'Other' })
     await insertSubmission(row)
@@ -1142,6 +1165,8 @@ describe('insertSubmission', () => {
       guardianFirstName: null,
       appointmentType: null,
       injuryBodyPart: null,
+      caregiverMedicalIssue: null,
+      travelInsuranceClaim: null,
     })
   })
 })

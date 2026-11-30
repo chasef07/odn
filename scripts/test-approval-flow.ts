@@ -40,6 +40,8 @@ const mockSubmission: Submission = {
   otherAbsenceReason: null,
   appointmentType: null,
   injuryBodyPart: null,
+  caregiverMedicalIssue: null,
+  travelInsuranceClaim: null,
   symptoms: ['Fever', 'Cough', 'Fatigue', 'Body Aches'],
   otherSymptomText: 'Severe headache and chills',
   additionalInformation:

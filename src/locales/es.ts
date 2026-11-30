@@ -590,6 +590,20 @@ export const spanishTranslations: Record<string, string> = {
     'Indíquenos qué parte de su cuerpo está afectada',
   'Body part must be less than 200 characters':
     'La parte del cuerpo debe tener menos de 200 caracteres',
+  'What is the medical issue they are experiencing?': '¿Qué problema médico tiene esa persona?',
+  'For example: flu, surgery recovery': 'Por ejemplo: gripe, recuperación de una cirugía',
+  'Please tell us what medical issue they are experiencing':
+    'Indíquenos qué problema médico tiene esa persona',
+  'Medical issue must be less than 200 characters':
+    'El problema médico debe tener menos de 200 caracteres',
+  'Is this for an insurance claim?': '¿Es para un reclamo de seguro?',
+  Yes: 'Sí',
+  No: 'No',
+  'Go back': 'Regresar',
+  'Please tell us if this is for an insurance claim': 'Indíquenos si es para un reclamo de seguro',
+  'Insurance claims are not eligible': 'Los reclamos de seguro no son elegibles',
+  'Thank you for your interest in our services. Unfortunately, we are not able to assist you with a note for an insurance claim. We apologize for any inconvenience.':
+    'Gracias por su interés en nuestros servicios. Lamentablemente, no podemos ayudarle con una nota para un reclamo de seguro. Le pedimos disculpas por cualquier inconveniente.',
   'Please tell us what kind of appointment you had': 'Indíquenos qué tipo de cita médica tuvo',
   'Appointment type must be less than 200 characters':
     'El tipo de cita debe tener menos de 200 caracteres',

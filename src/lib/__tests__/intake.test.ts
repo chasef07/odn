@@ -4,6 +4,7 @@ import {
   type IntakeStep,
   intakeSubmissionSchema,
   backRoute,
+  checkoutBlockers,
   includesStep,
   nextRoute,
   parseIntake,
@@ -218,6 +219,37 @@ describe('parseIntake', () => {
     expect(result.data.injuryBodyPart).toBe('Left ankle')
   })
 
+  it('stores the trimmed medical issue of the person being cared for', () => {
+    const result = parseIntake({
+      ...myself,
+      absenceReason: 'Taking care of someone',
+      caregiverMedicalIssue: '  Flu  ',
+      symptoms: ['Parent'],
+    })
+    expect(result.kind).toBe('valid')
+    if (result.kind !== 'valid') return
+    expect(result.data.caregiverMedicalIssue).toBe('Flu')
+  })
+
+  it('blocks a travel note for an insurance claim at checkout once validation is enforced', () => {
+    const result = parseIntake({ ...myself, notePurpose: 'travel', travelInsuranceClaim: 'yes' })
+    expect(result.kind).toBe('rule_failure')
+    if (result.kind !== 'rule_failure') return
+    expect(checkoutBlockers(result.issues, true)).toEqual([
+      expect.objectContaining({
+        rule: 'purpose_insurance_claim',
+        field: 'travelInsuranceClaim',
+        route: '/note-purpose',
+      }),
+    ])
+  })
+
+  it('accepts a travel note that is not for an insurance claim', () => {
+    expect(parseIntake({ ...myself, notePurpose: 'travel', travelInsuranceClaim: 'no' }).kind).toBe(
+      'valid'
+    )
+  })
+
   it('reports rule failures with the data still persistable', () => {
     const cases: Array<[Record<string, unknown>, string, IntakeRule, RegExp]> = [
       [{ ...myself, notePurpose: 'legal' }, 'notePurpose', 'purpose_legal', /legal matters/],
@@ -275,6 +307,24 @@ describe('parseIntake', () => {
         'injuryBodyPart',
         'reason_injury_text',
         /part of your body/,
+      ],
+      [
+        { ...myself, absenceReason: 'Taking care of someone', symptoms: ['Parent'] },
+        'caregiverMedicalIssue',
+        'reason_caregiver_text',
+        /medical issue/,
+      ],
+      [
+        { ...myself, notePurpose: 'travel' },
+        'travelInsuranceClaim',
+        'purpose_travel_insurance_answer',
+        /insurance claim/,
+      ],
+      [
+        { ...myself, notePurpose: 'travel', travelInsuranceClaim: 'yes' },
+        'travelInsuranceClaim',
+        'purpose_insurance_claim',
+        /insurance claim/,
       ],
     ]
     for (const [draft, field, rule, message] of cases) {

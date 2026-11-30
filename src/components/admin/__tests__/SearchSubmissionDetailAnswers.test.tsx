@@ -46,6 +46,8 @@ const submission = {
   otherAbsenceReason: null,
   appointmentType: null,
   injuryBodyPart: null,
+  caregiverMedicalIssue: null,
+  travelInsuranceClaim: null,
   symptoms: ['Fall', 'Other'],
   otherSymptomText: 'Twisted ankle on stairs',
   additionalInformation: null,
@@ -171,5 +173,46 @@ describe('SearchSubmissionDetail guardian', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
 
     expect(screen.queryByText('Guardian Information')).not.toBeInTheDocument()
+  })
+})
+
+describe('SearchSubmissionDetail caregiver and travel answers', () => {
+  it('shows the medical issue on a Taking care of someone chart', () => {
+    render(
+      <SearchSubmissionDetail
+        submission={{
+          ...submission,
+          absenceReason: 'Taking care of someone',
+          caregiverMedicalIssue: 'Flu',
+          symptoms: ['Parent'],
+          otherSymptomText: null,
+        }}
+      />
+    )
+
+    expect(answer("Care recipient's medical issue")).toBe('Flu')
+  })
+
+  it('hides a medical issue left on a chart with another reason', () => {
+    render(<SearchSubmissionDetail submission={{ ...submission, caregiverMedicalIssue: 'Flu' }} />)
+
+    expect(screen.queryByText("Care recipient's medical issue")).not.toBeInTheDocument()
+    expect(screen.queryByText('Flu')).not.toBeInTheDocument()
+  })
+
+  it('shows the insurance-claim answer on a travel chart', () => {
+    render(
+      <SearchSubmissionDetail
+        submission={{ ...submission, notePurpose: 'travel', travelInsuranceClaim: 'no' }}
+      />
+    )
+
+    expect(answer('Insurance claim')).toBe('No')
+  })
+
+  it('hides an insurance-claim answer left on a chart with another purpose', () => {
+    render(<SearchSubmissionDetail submission={{ ...submission, travelInsuranceClaim: 'no' }} />)
+
+    expect(screen.queryByText('Insurance claim')).not.toBeInTheDocument()
   })
 })

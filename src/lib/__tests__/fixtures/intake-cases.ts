@@ -166,9 +166,20 @@ for (const email of [
 }
 add('email as an array', { ...myself, email: ['a@b.com'] }, SHAPE)
 
-for (const notePurpose of ['work', 'school', 'both', 'travel']) {
+for (const notePurpose of ['work', 'school', 'both']) {
   add(`note purpose ${notePurpose}`, { ...myself, notePurpose }, ACCEPT)
 }
+add(
+  'note purpose travel not for an insurance claim',
+  { ...myself, notePurpose: 'travel', travelInsuranceClaim: 'no' },
+  ACCEPT
+)
+add(
+  'note purpose travel for an insurance claim',
+  { ...myself, notePurpose: 'travel', travelInsuranceClaim: 'yes' },
+  RULE
+)
+add('note purpose travel without insurance answer', { ...myself, notePurpose: 'travel' }, RULE)
 add(
   'note purpose other with text',
   { ...myself, notePurpose: 'other', otherNotePurpose: 'Gym' },
@@ -209,11 +220,20 @@ for (const absenceReason of ABSENCE_REASONS) {
   const otherAbsenceReason = absenceReason === 'Other' ? 'Moving' : ''
   const appointmentType = absenceReason === "Doctor's appointment" ? 'Dentist' : ''
   const injuryBodyPart = absenceReason === 'Accident or injury' ? 'Left ankle' : ''
+  const caregiverMedicalIssue = absenceReason === 'Taking care of someone' ? 'Flu' : ''
   const skipsSymptoms = absenceReason === "Doctor's appointment" || absenceReason === 'Other'
   const symptoms = SYMPTOMS_BY_REASON[absenceReason].slice(0, 1)
   add(
     `${absenceReason} with symptoms`,
-    { ...myself, absenceReason, otherAbsenceReason, appointmentType, injuryBodyPart, symptoms },
+    {
+      ...myself,
+      absenceReason,
+      otherAbsenceReason,
+      appointmentType,
+      injuryBodyPart,
+      caregiverMedicalIssue,
+      symptoms,
+    },
     ACCEPT
   )
   add(
@@ -224,6 +244,7 @@ for (const absenceReason of ABSENCE_REASONS) {
       otherAbsenceReason,
       appointmentType,
       injuryBodyPart,
+      caregiverMedicalIssue,
       symptoms: [],
     },
     skipsSymptoms ? ACCEPT : RULE
@@ -233,6 +254,11 @@ add('reason Other without text', { ...myself, absenceReason: 'Other', symptoms: 
 add(
   "reason Doctor's appointment without appointment type",
   { ...myself, absenceReason: "Doctor's appointment", symptoms: [] },
+  RULE
+)
+add(
+  'reason Taking care of someone without medical issue',
+  { ...myself, absenceReason: 'Taking care of someone', symptoms: ['Parent'] },
   RULE
 )
 add(

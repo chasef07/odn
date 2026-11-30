@@ -138,12 +138,14 @@ export const intakeSubmissionSchema = z.object({
   ),
   notePurpose: requiredText,
   otherNotePurpose: optionalText,
+  travelInsuranceClaim: optionalText,
   firstDayOff: requiredDate,
   lastDayOff: requiredDate,
   absenceReason: requiredText,
   otherAbsenceReason: optionalText,
   appointmentType: optionalText,
   injuryBodyPart: optionalText,
+  caregiverMedicalIssue: optionalText,
   symptoms: z
     .array(z.string({ error: 'Expected text' }), { error: 'Expected a list of text' })
     .nullish()

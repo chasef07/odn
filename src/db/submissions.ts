@@ -554,6 +554,8 @@ export type SubmissionInsert = {
   otherAbsenceReason?: string | null
   appointmentType?: string | null
   injuryBodyPart?: string | null
+  caregiverMedicalIssue?: string | null
+  travelInsuranceClaim?: string | null
   symptoms?: JsonValue
   otherSymptomText?: string | null
   additionalInformation?: string | null

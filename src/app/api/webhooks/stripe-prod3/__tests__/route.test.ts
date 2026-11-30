@@ -731,6 +731,74 @@ describe('POST /api/webhooks/stripe-prod3 - server-side re-validation', () => {
     }
   )
 
+  it.each([
+    ['Taking care of someone', ' Flu ', 'Flu'],
+    ['Feeling sick', 'Flu', null],
+  ])(
+    'stores the medical issue only when taking care of someone (%s)',
+    async (absenceReason, caregiverMedicalIssue, stored) => {
+      mockWebhookConstructEvent.mockReturnValue(buildEvent())
+      mockFindTempByPaymentIntent.mockResolvedValue({
+        id: 'temp_caregiver',
+        paymentIntentId: 'pi_test_123',
+        formData: {
+          ...validFormData,
+          absenceReason,
+          caregiverMedicalIssue,
+          symptoms:
+            absenceReason === 'Taking care of someone' ? ['Parent'] : validFormData.symptoms,
+        },
+      })
+      mockInsertSubmission.mockResolvedValue({
+        submission: {
+          id: 'sub_caregiver',
+          email: validFormData.email,
+          patientFirstName: validFormData.patientFirstName,
+        },
+        inserted: true,
+      })
+
+      const response = await POST(buildRequest())
+
+      expect(response.status).toBe(200)
+      const createArg = mockInsertSubmission.mock.calls[0][0]
+      expect(createArg.status).toBe('PENDING_REVIEW')
+      expect(createArg.absenceReason).toBe(absenceReason)
+      expect(createArg.caregiverMedicalIssue).toBe(stored)
+    }
+  )
+
+  it.each([
+    ['travel', 'no', 'no'],
+    ['work', 'no', null],
+  ])(
+    'stores the insurance-claim answer only for a travel note (%s)',
+    async (notePurpose, travelInsuranceClaim, stored) => {
+      mockWebhookConstructEvent.mockReturnValue(buildEvent())
+      mockFindTempByPaymentIntent.mockResolvedValue({
+        id: 'temp_travel',
+        paymentIntentId: 'pi_test_123',
+        formData: { ...validFormData, notePurpose, travelInsuranceClaim },
+      })
+      mockInsertSubmission.mockResolvedValue({
+        submission: {
+          id: 'sub_travel',
+          email: validFormData.email,
+          patientFirstName: validFormData.patientFirstName,
+        },
+        inserted: true,
+      })
+
+      const response = await POST(buildRequest())
+
+      expect(response.status).toBe(200)
+      const createArg = mockInsertSubmission.mock.calls[0][0]
+      expect(createArg.status).toBe('PENDING_REVIEW')
+      expect(createArg.notePurpose).toBe(notePurpose)
+      expect(createArg.travelInsuranceClaim).toBe(stored)
+    }
+  )
+
   it('keeps malformed paid submissions retryable when required persisted fields are missing', async () => {
     mockWebhookConstructEvent.mockReturnValue(buildEvent())
     mockFindTempByPaymentIntent.mockResolvedValue({

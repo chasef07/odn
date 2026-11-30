@@ -19,7 +19,11 @@ import {
 } from '@/components/ui/dialog'
 import { saveFormData, getFormData } from '@/lib/form-storage'
 import { backRoute, nextRoute } from '@/lib/intake'
-import { LEGAL_NOTE_PURPOSE_ERROR, notePurposeSchema } from '@/lib/validation-schemas'
+import {
+  INSURANCE_CLAIM_NOTE_PURPOSE_ERROR,
+  LEGAL_NOTE_PURPOSE_ERROR,
+  notePurposeSchema,
+} from '@/lib/validation-schemas'
 import { NOTE_PURPOSES } from '@/lib/form-constants'
 import { useI18n } from '@/components/i18n/I18nProvider'
 import type { z } from 'zod'
@@ -51,6 +55,13 @@ const NOTE_PURPOSE_OPTIONS = [
   },
 ]
 
+const INSURANCE_CLAIM_OPTIONS = [
+  { value: 'yes' as const, label: 'Yes' },
+  { value: 'no' as const, label: 'No' },
+]
+
+const INSURANCE_CLAIM_QUESTION = 'Is this for an insurance claim?'
+
 const ROUTE = '/note-purpose'
 
 type FormData = z.input<typeof notePurposeSchema>
@@ -61,6 +72,9 @@ export default function NotePurposePage() {
   const patientFirstName = savedData.patientFirstName || ''
   const [showLegalMatterDialog, setShowLegalMatterDialog] = useState(
     savedData.notePurpose === 'legal'
+  )
+  const [showInsuranceClaimDialog, setShowInsuranceClaimDialog] = useState(
+    savedData.notePurpose === 'travel' && savedData.travelInsuranceClaim === 'yes'
   )
   const { locale } = useI18n()
 
@@ -76,10 +90,12 @@ export default function NotePurposePage() {
     defaultValues: {
       notePurpose: savedData.notePurpose || null,
       otherNotePurpose: savedData.otherNotePurpose || '',
+      travelInsuranceClaim: savedData.travelInsuranceClaim || null,
     },
   })
 
   const selectedPurpose = useWatch({ control, name: 'notePurpose' })
+  const selectedInsuranceClaim = useWatch({ control, name: 'travelInsuranceClaim' })
   const notePurposeRegister = register('notePurpose', {
     onChange: (event) => {
       if (event.target.value === 'legal') {
@@ -87,6 +103,20 @@ export default function NotePurposePage() {
       }
     },
   })
+
+  const insuranceClaimRegister = register('travelInsuranceClaim', {
+    onChange: (event) => {
+      if (event.target.value === 'yes') {
+        setShowInsuranceClaimDialog(true)
+      }
+    },
+  })
+
+  const dismissInsuranceClaimDialog = () => {
+    setShowInsuranceClaimDialog(false)
+    setValue('travelInsuranceClaim', null, { shouldDirty: true })
+    clearErrors('travelInsuranceClaim')
+  }
 
   const dismissLegalMatterDialog = () => {
     setShowLegalMatterDialog(false)
@@ -104,7 +134,10 @@ export default function NotePurposePage() {
   }
 
   const onSubmit = (data: FormData) => {
-    saveFormData(data)
+    saveFormData({
+      ...data,
+      travelInsuranceClaim: data.notePurpose === 'travel' ? data.travelInsuranceClaim : null,
+    })
 
     router.push(nextRoute(ROUTE, getFormData()))
   }
@@ -147,6 +180,23 @@ export default function NotePurposePage() {
           </div>
         )}
 
+        {selectedPurpose === 'travel' && (
+          <div className="space-y-3">
+            <p className="text-base font-medium" aria-hidden="true">
+              {INSURANCE_CLAIM_QUESTION}
+            </p>
+            <FormRadioGroup
+              fieldName="travelInsuranceClaim"
+              legend={INSURANCE_CLAIM_QUESTION}
+              options={INSURANCE_CLAIM_OPTIONS}
+              register={insuranceClaimRegister}
+              error={errors.travelInsuranceClaim}
+              selectedValue={selectedInsuranceClaim ?? undefined}
+              gridClassName="grid grid-cols-2 gap-2.5"
+            />
+          </div>
+        )}
+
         <FormNavigation backRoute={backRoute(ROUTE, savedData)} isSubmitting={isSubmitting} />
       </form>
 
@@ -161,6 +211,27 @@ export default function NotePurposePage() {
           <DialogFooter>
             <Button type="button" onClick={dismissLegalMatterDialog}>
               Choose another reason
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={showInsuranceClaimDialog}
+        onOpenChange={(open) =>
+          open ? setShowInsuranceClaimDialog(true) : dismissInsuranceClaimDialog()
+        }
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Insurance claims are not eligible</DialogTitle>
+            <DialogDescription className="text-base leading-6">
+              {INSURANCE_CLAIM_NOTE_PURPOSE_ERROR}
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" onClick={dismissInsuranceClaimDialog}>
+              Go back
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -25,7 +25,12 @@ import {
   todayUTC,
 } from '@/lib/dates'
 import { DATE_LIMITS } from '@/lib/validation-constants'
-import { absenceReasonAnswer, notePurposeAnswer, symptomAnswers } from '@/lib/intake-answers'
+import {
+  absenceReasonAnswer,
+  insuranceClaimAnswer,
+  notePurposeAnswer,
+  symptomAnswers,
+} from '@/lib/intake-answers'
 
 interface SubmissionCardProps {
   submission: Submission
@@ -198,6 +203,12 @@ export function SubmissionCard({
               <span className="text-muted-foreground">Purpose: </span>
               <span>{notePurposeAnswer(submission.notePurpose, submission.otherNotePurpose)}</span>
             </div>
+            {submission.notePurpose === 'travel' && submission.travelInsuranceClaim && (
+              <div>
+                <span className="text-muted-foreground">Insurance claim: </span>
+                <span>{insuranceClaimAnswer(submission.travelInsuranceClaim)}</span>
+              </div>
+            )}
             <div>
               <span className="text-muted-foreground">Dates: </span>
               <span>
@@ -222,6 +233,15 @@ export function SubmissionCard({
                 <span className="break-words">{submission.injuryBodyPart}</span>
               </div>
             )}
+            {submission.absenceReason === 'Taking care of someone' &&
+              submission.caregiverMedicalIssue && (
+                <div>
+                  <span className="text-muted-foreground">
+                    Care recipient&apos;s medical issue:{' '}
+                  </span>
+                  <span className="break-words">{submission.caregiverMedicalIssue}</span>
+                </div>
+              )}
             {symptoms.length > 0 && (
               <div>
                 <span className="text-muted-foreground">Symptoms: </span>

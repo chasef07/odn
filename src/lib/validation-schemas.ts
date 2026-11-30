@@ -177,7 +177,11 @@ export const stateSchema = z.object({
 export const LEGAL_NOTE_PURPOSE_ERROR =
   'Thank you for your interest in our services. Unfortunately, our notes cannot be used for legal matters, including jury duty, court, probation, or similar obligations. We apologize for any inconvenience.'
 
+export const INSURANCE_CLAIM_NOTE_PURPOSE_ERROR =
+  'Thank you for your interest in our services. Unfortunately, we are not able to assist you with a note for an insurance claim. We apologize for any inconvenience.'
+
 const NOTE_PURPOSE_REQUIRED = 'Please select the purpose of this note'
+const INSURANCE_CLAIM_ANSWER_REQUIRED = 'Please tell us if this is for an insurance claim'
 
 export const notePurposeSchema = z
   .object({
@@ -189,6 +193,9 @@ export const notePurposeSchema = z
     otherNotePurpose: z
       .string({ error: 'Please specify the purpose' })
       .max(500, 'Purpose description must be less than 500 characters')
+      .nullish(),
+    travelInsuranceClaim: z
+      .enum(['yes', 'no'], { error: INSURANCE_CLAIM_ANSWER_REQUIRED })
       .nullish(),
   })
   .refine((data) => data.notePurpose !== null, {
@@ -205,6 +212,16 @@ export const notePurposeSchema = z
     message: 'Please specify the purpose',
     path: ['otherNotePurpose'],
     params: rule('purpose_other_text'),
+  })
+  .refine((data) => data.notePurpose !== 'travel' || !!data.travelInsuranceClaim, {
+    message: INSURANCE_CLAIM_ANSWER_REQUIRED,
+    path: ['travelInsuranceClaim'],
+    params: rule('purpose_travel_insurance_answer'),
+  })
+  .refine((data) => data.notePurpose !== 'travel' || data.travelInsuranceClaim !== 'yes', {
+    message: INSURANCE_CLAIM_NOTE_PURPOSE_ERROR,
+    path: ['travelInsuranceClaim'],
+    params: rule('purpose_insurance_claim'),
   })
 
 export const absenceDatesSchema = z
@@ -246,6 +263,7 @@ const ABSENCE_REASON_SET = new Set<string>(ABSENCE_REASONS)
 const ABSENCE_REASON_REQUIRED = 'Please select a reason for your absence'
 const APPOINTMENT_TYPE_REQUIRED = 'Please tell us what kind of appointment you had'
 const INJURY_BODY_PART_REQUIRED = 'Please tell us what part of your body is affected'
+const CAREGIVER_MEDICAL_ISSUE_REQUIRED = 'Please tell us what medical issue they are experiencing'
 
 export const absenceReasonSchema = z
   .object({
@@ -261,6 +279,10 @@ export const absenceReasonSchema = z
     injuryBodyPart: z
       .string({ error: INJURY_BODY_PART_REQUIRED })
       .max(200, 'Body part must be less than 200 characters')
+      .nullish(),
+    caregiverMedicalIssue: z
+      .string({ error: CAREGIVER_MEDICAL_ISSUE_REQUIRED })
+      .max(200, 'Medical issue must be less than 200 characters')
       .nullish(),
   })
   .refine((data) => data.absenceReason !== null && ABSENCE_REASON_SET.has(data.absenceReason), {
@@ -286,6 +308,15 @@ export const absenceReasonSchema = z
     path: ['injuryBodyPart'],
     params: rule('reason_injury_text'),
   })
+  .refine(
+    (data) =>
+      data.absenceReason !== 'Taking care of someone' || !!data.caregiverMedicalIssue?.trim(),
+    {
+      message: CAREGIVER_MEDICAL_ISSUE_REQUIRED,
+      path: ['caregiverMedicalIssue'],
+      params: rule('reason_caregiver_text'),
+    }
+  )
 
 const SYMPTOMS_REQUIRED = 'Please select at least one option'
 const OTHER_SYMPTOM_REQUIRED = 'Please describe your other symptoms'
