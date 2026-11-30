@@ -62,3 +62,43 @@ describe('verification host routing', () => {
     expect(response.headers.get('x-middleware-next')).toBe('1')
   })
 })
+
+describe('legacy blog post URLs', () => {
+  it('permanently redirects an English query-string post to its own path', () => {
+    const response = proxy(
+      new NextRequest('https://onlinedoctornote.com/blog?post=are-online-doctors-notes-legit')
+    )
+
+    expect(response.status).toBe(308)
+    expect(response.headers.get('location')).toBe(
+      'https://onlinedoctornote.com/blog/are-online-doctors-notes-legit'
+    )
+  })
+
+  it('sends a Spanish query-string post to the English post, the only one Soro publishes', () => {
+    const response = proxy(
+      new NextRequest('https://onlinedoctornote.com/es/blog?post=school-absence-doctor-note')
+    )
+
+    expect(response.status).toBe(308)
+    expect(response.headers.get('location')).toBe(
+      'https://onlinedoctornote.com/blog/school-absence-doctor-note'
+    )
+  })
+
+  it('drops other query parameters and encodes the slug', () => {
+    const response = proxy(
+      new NextRequest('https://onlinedoctornote.com/blog?utm_source=x&post=a%2Fb%20c')
+    )
+
+    expect(response.headers.get('location')).toBe('https://onlinedoctornote.com/blog/a%2Fb%20c')
+  })
+
+  it('leaves the blog index alone', () => {
+    const plain = proxy(new NextRequest('https://onlinedoctornote.com/blog'))
+    const empty = proxy(new NextRequest('https://onlinedoctornote.com/blog?post='))
+
+    expect(plain.headers.get('x-middleware-next')).toBe('1')
+    expect(empty.headers.get('x-middleware-next')).toBe('1')
+  })
+})

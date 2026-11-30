@@ -1,4 +1,5 @@
 import { NextResponse, type NextRequest } from 'next/server'
+import { blogPostPath } from '@/lib/blog'
 import {
   getVerificationBaseUrl,
   isOnlineDoctorHostname,
@@ -67,6 +68,14 @@ export function proxy(request: NextRequest) {
     }
 
     return verificationResponse(request)
+  }
+
+  const legacyPostSlug = request.nextUrl.searchParams.get('post')
+  if ((pathname === '/blog' || pathname === '/es/blog') && legacyPostSlug) {
+    const destination = request.nextUrl.clone()
+    destination.pathname = blogPostPath(legacyPostSlug)
+    destination.search = ''
+    return NextResponse.redirect(destination, 308)
   }
 
   const requestHeaders = new Headers(request.headers)
