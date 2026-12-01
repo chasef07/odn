@@ -124,6 +124,8 @@ export const submissions = defineTable<Submission>('submissions', {
   otherAbsenceReason: nullable('other_absence_reason', 'text'),
   appointmentType: nullable('appointment_type', 'text'),
   injuryBodyPart: nullable('injury_body_part', 'text'),
+  caregiverMedicalIssue: nullable('caregiver_medical_issue', 'text'),
+  travelInsuranceClaim: nullable('travel_insurance_claim', 'text'),
   symptoms: nullableJson('symptoms'),
   otherSymptomText: nullable('other_symptom_text', 'text'),
   additionalInformation: nullable('additional_information', 'text'),

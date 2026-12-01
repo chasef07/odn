@@ -137,6 +137,32 @@ export default function AbsenceReasonPage() {
           </div>
         )}
 
+        {selectedReason === 'Taking care of someone' && (
+          <div className="space-y-2">
+            <Label htmlFor="caregiverMedicalIssue" className="text-base">
+              What is the medical issue they are experiencing?
+            </Label>
+            <Input
+              id="caregiverMedicalIssue"
+              type="text"
+              maxLength={200}
+              {...register('caregiverMedicalIssue')}
+              className="border-border/60 focus-visible:ring-primary/40 h-12 rounded-xl text-base focus-visible:ring-2"
+              placeholder="For example: flu, surgery recovery"
+              aria-required="true"
+              aria-invalid={!!errors.caregiverMedicalIssue}
+              aria-describedby={
+                errors.caregiverMedicalIssue ? 'caregiverMedicalIssue-error' : undefined
+              }
+            />
+            {errors.caregiverMedicalIssue && (
+              <p id="caregiverMedicalIssue-error" className="text-sm text-red-500">
+                {errors.caregiverMedicalIssue.message}
+              </p>
+            )}
+          </div>
+        )}
+
         <FormNavigation backRoute={backRoute(ROUTE, savedData)} isSubmitting={isSubmitting} />
       </form>
     </FormLayout>

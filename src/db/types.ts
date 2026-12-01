@@ -89,6 +89,8 @@ export type Submission = {
   otherAbsenceReason: string | null
   appointmentType: string | null
   injuryBodyPart: string | null
+  caregiverMedicalIssue: string | null
+  travelInsuranceClaim: string | null
   symptoms: JsonValue | null
   otherSymptomText: string | null
   additionalInformation: string | null

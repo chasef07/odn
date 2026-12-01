@@ -41,6 +41,8 @@ const submission: Submission = {
   otherAbsenceReason: null,
   appointmentType: null,
   injuryBodyPart: null,
+  caregiverMedicalIssue: null,
+  travelInsuranceClaim: null,
   symptoms: ['Sore throat', 'Cough'],
   otherSymptomText: null,
   additionalInformation: 'Saw urgent care yesterday',
@@ -272,6 +274,32 @@ describe('buildAfterVisitSummary', () => {
         })
       )
     ).toThrow('This chart has no injured body part')
+  })
+
+  it("names the care recipient's medical issue only when the doctor includes it", () => {
+    const caregiving = {
+      ...submission,
+      absenceReason: 'Taking care of someone',
+      caregiverMedicalIssue: 'Flu',
+      symptoms: ['Parent'],
+    }
+
+    expect(buildAfterVisitSummary(input({ submission: caregiving })).symptoms).toBe(
+      'Taking care of someone; symptoms: Parent'
+    )
+    expect(
+      buildAfterVisitSummary(
+        input({ submission: caregiving, freeText: { caregiverMedicalIssue: 'Flu' } })
+      ).symptoms
+    ).toBe('Taking care of someone: Flu; symptoms: Parent')
+    expect(() =>
+      buildAfterVisitSummary(
+        input({
+          submission: { ...caregiving, absenceReason: 'Feeling sick' },
+          freeText: { caregiverMedicalIssue: 'Flu' },
+        })
+      )
+    ).toThrow("This chart has no care recipient's medical issue")
   })
 
   it('flags the 30-day limit the review page warns about', () => {
@@ -531,6 +559,7 @@ describe('freeTextAnswers', () => {
         otherSymptomText: 'jaw swelling',
         appointmentType: 'Eye exam',
         injuryBodyPart: 'Left ankle',
+        caregiverMedicalIssue: 'Flu',
         additionalInformation: '  ',
       })
     ).toEqual({})
@@ -558,5 +587,17 @@ describe('freeTextAnswers', () => {
         additionalInformation: null,
       })
     ).toEqual({ injuryBodyPart: 'Left ankle' })
+  })
+
+  it("lists the care recipient's medical issue, trimmed", () => {
+    expect(
+      freeTextAnswers({
+        ...submission,
+        absenceReason: 'Taking care of someone',
+        caregiverMedicalIssue: ' Flu ',
+        symptoms: ['Parent'],
+        additionalInformation: null,
+      })
+    ).toEqual({ caregiverMedicalIssue: 'Flu' })
   })
 })

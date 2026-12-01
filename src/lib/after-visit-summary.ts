@@ -28,6 +28,7 @@ export const FREE_TEXT_ANSWER_LABELS = {
   otherAbsenceReason: 'Other absence reason',
   appointmentType: 'Appointment type',
   injuryBodyPart: 'Injured body part',
+  caregiverMedicalIssue: "Care recipient's medical issue",
   otherSymptomText: 'Other symptom',
   additionalInformation: 'Additional information',
 } as const
@@ -44,6 +45,7 @@ type FreeTextSource = Pick<
   | 'otherAbsenceReason'
   | 'appointmentType'
   | 'injuryBodyPart'
+  | 'caregiverMedicalIssue'
   | 'symptoms'
   | 'otherSymptomText'
   | 'additionalInformation'
@@ -57,6 +59,10 @@ export function freeTextAnswers(submission: FreeTextSource): FreeTextChoices {
       submission.absenceReason === "Doctor's appointment" ? submission.appointmentType : null,
     injuryBodyPart:
       submission.absenceReason === 'Accident or injury' ? submission.injuryBodyPart : null,
+    caregiverMedicalIssue:
+      submission.absenceReason === 'Taking care of someone'
+        ? submission.caregiverMedicalIssue
+        : null,
     otherSymptomText:
       Array.isArray(submission.symptoms) && submission.symptoms.includes('Other')
         ? submission.otherSymptomText
@@ -190,7 +196,7 @@ export function buildAfterVisitSummary({
   const absentFrom = childWorkAndSchool ? workOrSchool : purpose
 
   const symptoms = symptomAnswers(submission.symptoms, chosen.otherSymptomText)
-  const followUp = chosen.appointmentType ?? chosen.injuryBodyPart
+  const followUp = chosen.appointmentType ?? chosen.injuryBodyPart ?? chosen.caregiverMedicalIssue
   const reason = followUp
     ? `${submission.absenceReason}: ${followUp}`
     : reasonText(submission.absenceReason, chosen.otherAbsenceReason ?? null)

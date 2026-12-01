@@ -50,7 +50,12 @@ import { smsStatusLabel } from '@/lib/sms-status'
 import { SubmissionStatus, type DenialChoice } from '@/db/types'
 import { DATE_LIMITS } from '@/lib/validation-constants'
 import { formatDenialReason } from '@/lib/admin-utils'
-import { absenceReasonAnswer, notePurposeAnswer, symptomAnswers } from '@/lib/intake-answers'
+import {
+  absenceReasonAnswer,
+  insuranceClaimAnswer,
+  notePurposeAnswer,
+  symptomAnswers,
+} from '@/lib/intake-answers'
 
 interface SearchSubmissionDetailProps {
   submission: FormattedSubmission
@@ -807,6 +812,14 @@ export function SearchSubmissionDetail({ submission }: SearchSubmissionDetailPro
                 </p>
               )}
             </div>
+            {notePurpose === 'travel' && submission.travelInsuranceClaim && (
+              <div className="space-y-2">
+                <Label>Insurance claim</Label>
+                <p className="rounded-md bg-gray-50 px-3 py-2 text-sm">
+                  {insuranceClaimAnswer(submission.travelInsuranceClaim)}
+                </p>
+              </div>
+            )}
             {isEditing && notePurpose === 'other' && (
               <div className="space-y-2 sm:col-span-2">
                 <Label>Other Purpose</Label>
@@ -928,6 +941,14 @@ export function SearchSubmissionDetail({ submission }: SearchSubmissionDetailPro
               <Label>Injured body part</Label>
               <p className="rounded-md bg-gray-50 px-3 py-2 text-sm break-words">
                 {submission.injuryBodyPart}
+              </p>
+            </div>
+          )}
+          {absenceReason === 'Taking care of someone' && submission.caregiverMedicalIssue && (
+            <div className="space-y-2">
+              <Label>Care recipient&apos;s medical issue</Label>
+              <p className="rounded-md bg-gray-50 px-3 py-2 text-sm break-words">
+                {submission.caregiverMedicalIssue}
               </p>
             </div>
           )}

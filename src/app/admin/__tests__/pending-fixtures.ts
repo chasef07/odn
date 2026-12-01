@@ -35,6 +35,8 @@ export function pendingSubmission(overrides: Partial<Submission>): Submission {
     otherAbsenceReason: null,
     appointmentType: null,
     injuryBodyPart: null,
+    caregiverMedicalIssue: null,
+    travelInsuranceClaim: null,
     symptoms: ['Fever'],
     otherSymptomText: null,
     additionalInformation: null,

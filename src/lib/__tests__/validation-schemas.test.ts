@@ -11,6 +11,7 @@ import {
   symptomsSchema,
   additionalInfoSchema,
   termsSchema,
+  INSURANCE_CLAIM_NOTE_PURPOSE_ERROR,
   LEGAL_NOTE_PURPOSE_ERROR,
 } from '../validation-schemas'
 
@@ -578,6 +579,86 @@ describe('Validation Schemas', () => {
       }
     })
 
+    it('requires the insurance-claim answer for travel', () => {
+      for (const travelInsuranceClaim of [undefined, null]) {
+        const result = notePurposeSchema.safeParse({ notePurpose: 'travel', travelInsuranceClaim })
+        expect(result.success, String(travelInsuranceClaim)).toBe(false)
+        if (!result.success) {
+          expect(result.error.issues).toEqual([
+            expect.objectContaining({
+              path: ['travelInsuranceClaim'],
+              message: 'Please tell us if this is for an insurance claim',
+              params: { rule: 'purpose_travel_insurance_answer' },
+            }),
+          ])
+        }
+      }
+    })
+
+    it('rejects an insurance-claim answer that is not yes or no', () => {
+      const result = notePurposeSchema.safeParse({
+        notePurpose: 'travel',
+        travelInsuranceClaim: 'maybe',
+      })
+      expect(result.success).toBe(false)
+      if (!result.success) {
+        expect(result.error.issues).toEqual([
+          expect.objectContaining({
+            path: ['travelInsuranceClaim'],
+            params: { rule: 'purpose_travel_insurance_answer' },
+          }),
+        ])
+      }
+    })
+
+    it('still refuses legal matters when the insurance-claim answer is unknown', () => {
+      const result = notePurposeSchema.safeParse({
+        notePurpose: 'legal',
+        travelInsuranceClaim: 'maybe',
+      })
+      expect(result.success).toBe(false)
+      if (!result.success) {
+        expect(result.error.issues).toEqual([
+          expect.objectContaining({ params: { rule: 'purpose_legal' } }),
+        ])
+      }
+    })
+
+    it('accepts travel that is not for an insurance claim', () => {
+      const result = notePurposeSchema.safeParse({
+        notePurpose: 'travel',
+        travelInsuranceClaim: 'no',
+      })
+      expect(result.success).toBe(true)
+    })
+
+    it('rejects travel for an insurance claim', () => {
+      const result = notePurposeSchema.safeParse({
+        notePurpose: 'travel',
+        travelInsuranceClaim: 'yes',
+      })
+      expect(result.success).toBe(false)
+      if (!result.success) {
+        expect(result.error.issues).toEqual([
+          expect.objectContaining({
+            path: ['travelInsuranceClaim'],
+            message: INSURANCE_CLAIM_NOTE_PURPOSE_ERROR,
+            params: { rule: 'purpose_insurance_claim' },
+          }),
+        ])
+      }
+      expect(INSURANCE_CLAIM_NOTE_PURPOSE_ERROR).toBe(
+        'Thank you for your interest in our services. Unfortunately, we are not able to assist you with a note for an insurance claim. We apologize for any inconvenience.'
+      )
+    })
+
+    it('ignores a leftover insurance-claim answer when another purpose is chosen', () => {
+      for (const travelInsuranceClaim of [undefined, 'yes', 'no']) {
+        const result = notePurposeSchema.safeParse({ notePurpose: 'work', travelInsuranceClaim })
+        expect(result.success, String(travelInsuranceClaim)).toBe(true)
+      }
+    })
+
     it('should reject null note purpose', () => {
       const result = notePurposeSchema.safeParse({ notePurpose: null })
       expect(result.success).toBe(false)
@@ -848,6 +929,60 @@ describe('Validation Schemas', () => {
           injuryBodyPart,
         })
         expect(result.success, String(injuryBodyPart)).toBe(true)
+      }
+    })
+
+    it('requires the medical issue when taking care of someone', () => {
+      for (const caregiverMedicalIssue of [undefined, null, '', '   ']) {
+        const result = absenceReasonSchema.safeParse({
+          absenceReason: 'Taking care of someone',
+          caregiverMedicalIssue,
+        })
+        expect(result.success, String(caregiverMedicalIssue)).toBe(false)
+        if (!result.success) {
+          expect(result.error.issues).toEqual([
+            expect.objectContaining({
+              path: ['caregiverMedicalIssue'],
+              message: 'Please tell us what medical issue they are experiencing',
+              params: { rule: 'reason_caregiver_text' },
+            }),
+          ])
+        }
+      }
+    })
+
+    it('accepts the medical issue up to 200 characters', () => {
+      const result = absenceReasonSchema.safeParse({
+        absenceReason: 'Taking care of someone',
+        caregiverMedicalIssue: 'a'.repeat(200),
+      })
+      expect(result.success).toBe(true)
+    })
+
+    it('rejects the medical issue over 200 characters', () => {
+      const result = absenceReasonSchema.safeParse({
+        absenceReason: 'Taking care of someone',
+        caregiverMedicalIssue: 'a'.repeat(201),
+      })
+      expect(result.success).toBe(false)
+      if (!result.success) {
+        expect(result.error.issues).toEqual([
+          expect.objectContaining({
+            path: ['caregiverMedicalIssue'],
+            code: 'too_big',
+            message: 'Medical issue must be less than 200 characters',
+          }),
+        ])
+      }
+    })
+
+    it('ignores a leftover medical issue when another reason is chosen', () => {
+      for (const caregiverMedicalIssue of [undefined, '', 'Flu']) {
+        const result = absenceReasonSchema.safeParse({
+          absenceReason: 'Feeling sick',
+          caregiverMedicalIssue,
+        })
+        expect(result.success, String(caregiverMedicalIssue)).toBe(true)
       }
     })
 

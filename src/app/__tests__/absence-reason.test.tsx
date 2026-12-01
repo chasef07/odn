@@ -162,3 +162,63 @@ describe('absence reason injury question', () => {
     )
   })
 })
+
+const CAREGIVER_QUESTION = 'What is the medical issue they are experiencing?'
+
+describe('absence reason caregiver question', () => {
+  beforeEach(() => {
+    navigation.pathname = '/absence-reason'
+    navigation.push.mockReset()
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 204 })))
+  })
+
+  it('asks for the medical issue only once Taking care of someone is chosen', async () => {
+    const user = userEvent.setup()
+    renderWithDraft({ recipient: 'myself' })
+
+    expect(screen.queryByLabelText(CAREGIVER_QUESTION)).not.toBeInTheDocument()
+
+    await user.click(screen.getByLabelText('Taking care of someone'))
+    const input = screen.getByLabelText(CAREGIVER_QUESTION)
+    expect(input).toHaveAttribute('aria-required', 'true')
+    expect(input).toHaveAttribute('placeholder', 'For example: flu, surgery recovery')
+
+    await user.click(screen.getByLabelText('Feeling sick'))
+    expect(screen.queryByLabelText(CAREGIVER_QUESTION)).not.toBeInTheDocument()
+  })
+
+  it('blocks Continue until the medical issue is given, then saves the answer', async () => {
+    const user = userEvent.setup()
+    renderWithDraft({ recipient: 'myself' })
+
+    await user.click(screen.getByLabelText('Taking care of someone'))
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+
+    expect(
+      await screen.findByText('Please tell us what medical issue they are experiencing')
+    ).toBeInTheDocument()
+    expect(navigation.push).not.toHaveBeenCalled()
+
+    await user.type(screen.getByLabelText(CAREGIVER_QUESTION), 'Flu')
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+
+    await waitFor(() => expect(navigation.push).toHaveBeenCalledWith('/symptoms'))
+    expect(savedDraft()).toMatchObject({
+      absenceReason: 'Taking care of someone',
+      caregiverMedicalIssue: 'Flu',
+    })
+  })
+
+  it('asks the question in Spanish on the Spanish flow', async () => {
+    const user = userEvent.setup()
+    navigation.pathname = '/es/absence-reason'
+    renderWithDraft({ recipient: 'myself' })
+
+    await user.click(screen.getByLabelText('Cuidado de otra persona'))
+
+    expect(screen.getByLabelText('¿Qué problema médico tiene esa persona?')).toHaveAttribute(
+      'placeholder',
+      'Por ejemplo: gripe, recuperación de una cirugía'
+    )
+  })
+})

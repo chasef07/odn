@@ -31,3 +31,9 @@ export function symptomAnswers(
     .filter((symptom): symptom is string => typeof symptom === 'string')
     .map((symptom) => (symptom === 'Other' ? withOtherText(symptom, otherSymptomText) : symptom))
 }
+
+const INSURANCE_CLAIM_LABELS: Record<string, string> = { yes: 'Yes', no: 'No' }
+
+export function insuranceClaimAnswer(travelInsuranceClaim: string): string {
+  return INSURANCE_CLAIM_LABELS[travelInsuranceClaim] ?? travelInsuranceClaim
+}

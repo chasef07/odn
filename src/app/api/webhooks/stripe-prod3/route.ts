@@ -194,11 +194,14 @@ export async function POST(request: NextRequest) {
         smsPhoneE164: data.smsOptIn ? toE164UsPhone(data.phone) : null,
         notePurpose: data.notePurpose,
         otherNotePurpose: data.otherNotePurpose,
+        travelInsuranceClaim: data.notePurpose === 'travel' ? data.travelInsuranceClaim : null,
         absenceReason: data.absenceReason,
         otherAbsenceReason: data.otherAbsenceReason,
         appointmentType:
           data.absenceReason === "Doctor's appointment" ? data.appointmentType : null,
         injuryBodyPart: data.absenceReason === 'Accident or injury' ? data.injuryBodyPart : null,
+        caregiverMedicalIssue:
+          data.absenceReason === 'Taking care of someone' ? data.caregiverMedicalIssue : null,
         symptoms: data.symptoms ?? undefined,
         otherSymptomText: data.otherSymptomText,
         additionalInformation: data.additionalInformation,
