@@ -103,12 +103,6 @@ describe('note purpose travel insurance question', () => {
     expect(navigation.push).not.toHaveBeenCalled()
   })
 
-  it('shows the refusal again for a saved insurance-claim travel draft', async () => {
-    renderWithDraft({ recipient: 'myself', notePurpose: 'travel', travelInsuranceClaim: 'yes' })
-
-    expect(await screen.findByRole('dialog')).toHaveTextContent(REFUSAL)
-  })
-
   it('drops the insurance answer when the purpose is not travel', async () => {
     const user = userEvent.setup()
     renderWithDraft({ recipient: 'myself', notePurpose: 'travel', travelInsuranceClaim: 'no' })

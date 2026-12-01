@@ -73,9 +73,7 @@ export default function NotePurposePage() {
   const [showLegalMatterDialog, setShowLegalMatterDialog] = useState(
     savedData.notePurpose === 'legal'
   )
-  const [showInsuranceClaimDialog, setShowInsuranceClaimDialog] = useState(
-    savedData.notePurpose === 'travel' && savedData.travelInsuranceClaim === 'yes'
-  )
+  const [showInsuranceClaimDialog, setShowInsuranceClaimDialog] = useState(false)
   const { locale } = useI18n()
 
   const {
