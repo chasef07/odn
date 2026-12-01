@@ -1,5 +1,17 @@
 # Changelog
 
+## [6.10.0](https://github.com/chasef07/odn/compare/v6.9.1...v6.10.0) (2026-12-01)
+
+
+### Features
+
+* **intake:** ask a caregiver's medical issue and refuse travel notes for insurance claims ([#110](https://github.com/chasef07/odn/issues/110)) ([ed68b02](https://github.com/chasef07/odn/commit/ed68b02c6d754e68b9645396915f77713623f6f3))
+
+
+### Bug Fixes
+
+* **blog:** server-render each post at /blog/[slug] so Google can index it ([#108](https://github.com/chasef07/odn/issues/108)) ([957a87b](https://github.com/chasef07/odn/commit/957a87b1dcfb4326a443abd4a981148e50f3f958))
+
 ## [6.9.1](https://github.com/chasef07/odn/compare/v6.9.0...v6.9.1) (2026-11-29)
 
 
