@@ -194,9 +194,7 @@ export const notePurposeSchema = z
       .string({ error: 'Please specify the purpose' })
       .max(500, 'Purpose description must be less than 500 characters')
       .nullish(),
-    travelInsuranceClaim: z
-      .enum(['yes', 'no'], { error: INSURANCE_CLAIM_ANSWER_REQUIRED })
-      .nullish(),
+    travelInsuranceClaim: z.string({ error: INSURANCE_CLAIM_ANSWER_REQUIRED }).nullish(),
   })
   .refine((data) => data.notePurpose !== null, {
     message: NOTE_PURPOSE_REQUIRED,
@@ -213,11 +211,17 @@ export const notePurposeSchema = z
     path: ['otherNotePurpose'],
     params: rule('purpose_other_text'),
   })
-  .refine((data) => data.notePurpose !== 'travel' || !!data.travelInsuranceClaim, {
-    message: INSURANCE_CLAIM_ANSWER_REQUIRED,
-    path: ['travelInsuranceClaim'],
-    params: rule('purpose_travel_insurance_answer'),
-  })
+  .refine(
+    (data) =>
+      data.notePurpose !== 'travel' ||
+      data.travelInsuranceClaim === 'yes' ||
+      data.travelInsuranceClaim === 'no',
+    {
+      message: INSURANCE_CLAIM_ANSWER_REQUIRED,
+      path: ['travelInsuranceClaim'],
+      params: rule('purpose_travel_insurance_answer'),
+    }
+  )
   .refine((data) => data.notePurpose !== 'travel' || data.travelInsuranceClaim !== 'yes', {
     message: INSURANCE_CLAIM_NOTE_PURPOSE_ERROR,
     path: ['travelInsuranceClaim'],

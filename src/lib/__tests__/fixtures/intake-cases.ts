@@ -181,6 +181,16 @@ add(
 )
 add('note purpose travel without insurance answer', { ...myself, notePurpose: 'travel' }, RULE)
 add(
+  'note purpose travel with an unknown insurance answer',
+  { ...myself, notePurpose: 'travel', travelInsuranceClaim: 'maybe' },
+  RULE
+)
+add(
+  'note purpose legal with an unknown insurance answer',
+  { ...myself, notePurpose: 'legal', travelInsuranceClaim: 'maybe' },
+  RULE
+)
+add(
   'note purpose other with text',
   { ...myself, notePurpose: 'other', otherNotePurpose: 'Gym' },
   ACCEPT

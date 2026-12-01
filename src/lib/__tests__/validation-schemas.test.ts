@@ -595,6 +595,35 @@ describe('Validation Schemas', () => {
       }
     })
 
+    it('rejects an insurance-claim answer that is not yes or no', () => {
+      const result = notePurposeSchema.safeParse({
+        notePurpose: 'travel',
+        travelInsuranceClaim: 'maybe',
+      })
+      expect(result.success).toBe(false)
+      if (!result.success) {
+        expect(result.error.issues).toEqual([
+          expect.objectContaining({
+            path: ['travelInsuranceClaim'],
+            params: { rule: 'purpose_travel_insurance_answer' },
+          }),
+        ])
+      }
+    })
+
+    it('still refuses legal matters when the insurance-claim answer is unknown', () => {
+      const result = notePurposeSchema.safeParse({
+        notePurpose: 'legal',
+        travelInsuranceClaim: 'maybe',
+      })
+      expect(result.success).toBe(false)
+      if (!result.success) {
+        expect(result.error.issues).toEqual([
+          expect.objectContaining({ params: { rule: 'purpose_legal' } }),
+        ])
+      }
+    })
+
     it('accepts travel that is not for an insurance claim', () => {
       const result = notePurposeSchema.safeParse({
         notePurpose: 'travel',
