@@ -98,7 +98,7 @@ Steps for one inbound email:
      The new thread is linked to the case, and its messages join the case history. The agent answers once per case, in the newest thread, so the patient never gets two replies to one request. A merge on name and DOB is shown on the case so staff can split it if it is wrong.
 3. **Queue a job.** One job per case at a time, so several emails in a row are read together.
 4. **Safety.** A `noul` question to the jury: does this email describe self-harm, suicidal thoughts, a seizure, or another emergency? A yes from the majority (or any juror above a low threshold, since a miss costs more than a false alarm) sends the approved safety reply, flags the case urgent, alerts the team, and stops.
-5. **Classify.** A `choice` question to the jury over the intents in section 4, plus `other`. Each juror returns a probability for every intent. The input is the case's new messages plus the last system email we sent (whether it was a reply to a maybe, approval or payment email is a strong signal: 40% of threads were replies to one of ours).
+5. **Classify.** A `choice` question to the jury over the intent tags below. Each juror returns a probability for every intent. The input is the case's new messages plus the last system email we sent (whether it was a reply to a maybe, approval or payment email is a strong signal: 40% of threads were replies to one of ours).
 6. **Gate.** The workflow runs only when all three hold: the top intent's probability clears that intent's threshold, the jurors agree on it, and that intent's workflow is switched on. Otherwise the case goes to Jason's queue with the jury's top guesses, and the patient gets an acknowledgement. Thresholds are set per intent from the test set (section 10).
 7. **Extract.** An LLM call with structured output (AI SDK, a Zod schema per intent) reads the details the workflow needs: names, DOB, dates, purpose, submission reference. Nothing else. Fields it cannot fill stay empty.
 8. **Check.** Code validates the fields against the database: the submission exists, the identity matches, the status allows the workflow, dates parse through `src/lib/dates.ts`. A failure sends a clarifying question or goes to Jason.
@@ -109,6 +109,44 @@ Steps for one inbound email:
 **Learning loop.** Every case that reaches Jason is labelled by what he does: the intent he treats it as, and the action he takes. Those labels join the test set, the thresholds are re-tuned, and an intent is switched on once the jury handles it reliably. Questions the jury keeps getting wrong are reworded, the same way the nightly judge improvement works for the voice agent.
 
 Follow-ups run on a cron route: a case waiting on the patient for 24 hours gets one follow-up, and every submission still in MAYBE gets a reminder by email (and SMS when opted in) every 24 hours, as the client asks.
+
+### Classification tags
+
+The jury answers two questions per case. Tags are split only where the workflow differs; anything code can see (whether the email replies to one of our system emails, duplicate threads, the submission's status) is passed in as context and is not a tag, the same rule abita_s2s uses for its judges.
+
+**Safety** (`noul`, asked first):
+
+- `emergency`: self-harm, suicidal thoughts, a seizure, or another emergency. Last week: 3 primary, 8 threads mentioning one.
+
+**Intent** (`choice`, one tag):
+
+| Tag                     | Last week | Who finishes it | Notes                                                                                                                |
+| ----------------------- | --------: | --------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `note_status`           |       226 | Assistant       | Merges status check and missing note. Code reads the submission: issued means resend, pending means awaiting review. |
+| `issue_or_eval_date`    |        20 | Assistant       | Template                                                                                                             |
+| `date_over_7_days`      |         9 | Assistant       | Template. Code checks the 7 days.                                                                                    |
+| `change_dob`            |         5 | Assistant       | Reissue; under 18 switches to the guardian flow                                                                      |
+| `change_purpose`        |         2 | Assistant       | Reissue                                                                                                              |
+| `name_correction`       |         5 | Assistant       | Reissue for a spelling fix; anything else goes to Jason                                                              |
+| `accommodations`        |        21 | Assistant       | Template                                                                                                             |
+| `duplicate_submission`  |         5 | Assistant       | Asks whether it was intentional                                                                                      |
+| `denied_followup`       |         8 | Assistant       | Restates the decision                                                                                                |
+| `general_question`      |        10 | Assistant       | FAQ answer                                                                                                           |
+| `maybe_reply`           |       248 | Jason           | Summary into his review                                                                                              |
+| `dates_wrong`           |       118 | Jason           | Collects the dates, warns about voiding                                                                              |
+| `extension`             |        51 | Jason           | Collects the reason, symptoms and dates                                                                              |
+| `diagnosis_change`      |        23 | Jason           | HIPAA note first                                                                                                     |
+| `refund`                |        79 | Jason           | Includes duplicate charges                                                                                           |
+| `employer_declined`     |        16 | Jason           | Asks for their feedback first                                                                                        |
+| `form`                  |        97 | Jason           | Amazon or other; the extraction step reads which form it is                                                          |
+| `under_18`              |        15 | Jason           | Guardian authorization                                                                                               |
+| `employer_verification` |        11 | Staff           | Out of scope for v1                                                                                                  |
+| `technical_issue`       |        10 | Staff           |                                                                                                                      |
+| `other`                 |       ~50 | Staff           | Includes thanks and receipts                                                                                         |
+
+"Last week" counts primary labels from section 1, with merged labels added together.
+
+Twenty-one options is a lot for one `choice`. If the test on last week's labels shows confusion between tags, split it into two questions: first "new request, reply to our email, or neither", then the intent within that group.
 
 ### Business hours
 
