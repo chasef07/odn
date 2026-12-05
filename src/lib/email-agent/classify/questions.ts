@@ -1,0 +1,101 @@
+import type { ChoiceQuestion, NoulQuestion } from './decision-client'
+
+export const INTENT_TAGS = [
+  'note_status',
+  'issue_or_eval_date',
+  'date_over_7_days',
+  'change_dob',
+  'change_purpose',
+  'name_correction',
+  'accommodations',
+  'duplicate_submission',
+  'denied_followup',
+  'general_question',
+  'maybe_reply',
+  'dates_wrong',
+  'extension',
+  'diagnosis_change',
+  'refund',
+  'employer_declined',
+  'form',
+  'under_18',
+  'employer_verification',
+  'technical_issue',
+  'other',
+] as const
+
+export type IntentTag = (typeof INTENT_TAGS)[number]
+
+export const SYSTEM_EMAILS = ['maybe', 'approval', 'denial', 'payment', 'update'] as const
+
+export type ClassifyInput = {
+  messages: { from: 'patient' | 'us'; text: string; sentAt: string }[]
+  lastSystemEmail: (typeof SYSTEM_EMAILS)[number] | null
+}
+
+export type IntentVerdict = {
+  tag: IntentTag
+  probabilities: Record<IntentTag, number>
+  model: string
+}
+
+export type SafetyVerdict = { emergency: number; model: string }
+
+export const INTENT_CRITERIA: Record<IntentTag, string> = {
+  note_status:
+    'Asks where their note is, whether it has been reviewed or issued, says they did not receive it, or asks us to resend it or send a copy.',
+  issue_or_eval_date:
+    'Asks to change the date the note was issued or the evaluation date printed on it, not the days the note excuses.',
+  date_over_7_days:
+    'Asks for a note that excuses days more than a week before they submitted the request, or asks why we cannot cover those past days.',
+  change_dob: 'Says the date of birth on the note or request is wrong and asks to correct it.',
+  change_purpose:
+    'Asks to change what the note is for, between work, school and travel, without changing the dates.',
+  name_correction:
+    "Says the patient's name on the note is misspelled or wrong and asks to correct it.",
+  accommodations:
+    'Asks the note to add accommodations, restrictions or limits on duties, such as light duty, no lifting or working from home.',
+  duplicate_submission:
+    'Says they submitted the same request more than once, or asks which of two submissions counts, without asking for money back.',
+  denied_followup:
+    'Writes about a request we denied or said we cannot help with: asks why, disagrees or asks again, without asking for a refund or a specific change.',
+  general_question:
+    'Asks a general question about our service, process, price, hours or what a note can include, not about a change to their own note.',
+  maybe_reply:
+    'Answers our email that asked for more information about their request, giving the symptoms, dates or details the doctor asked for.',
+  dates_wrong:
+    'Says the days the note excuses are wrong and asks for a different first or last day, other than adding days because they are still sick.',
+  extension:
+    'Asks to extend the note to cover more days because they are still sick or recovering.',
+  diagnosis_change: 'Asks to add, show or change a diagnosis or medical condition on the note.',
+  refund: 'Asks for their money back, a refund or a cancellation, or says they were charged twice.',
+  employer_declined:
+    'Says their employer, school or another party rejected or did not accept the note.',
+  form: 'Asks the doctor to fill out, sign or complete a form, such as an Amazon form, FMLA, disability, insurance, employer or school form.',
+  under_18:
+    'Says the patient is under 18, or a parent or guardian writes about a note for their child.',
+  employer_verification:
+    'An employer, school or other third party asks us to confirm a note is genuine, or the patient asks how their employer can verify it.',
+  technical_issue:
+    'Reports a problem with the website, payment page, a link, an upload, or opening or downloading the note.',
+  other:
+    'Anything else: thanks, a receipt or invoice request, an unrelated message, or an email that fits none of the other options.',
+}
+
+const THREAD_CONTEXT =
+  'The state is a support email thread sent to OnlineDoctorNote, a telehealth service where a doctor issues notes for work, school and travel. state.messages is the thread, oldest first: "patient" messages are from the person writing to us and "us" messages are our replies. state.lastSystemEmail is the last automated email we sent them before they wrote: "maybe" asked for more information, "approval" sent the note, "denial" declined the request, "payment" confirmed payment, "update" sent an updated note, and null means none.'
+
+export const EMERGENCY_QUESTION: NoulQuestion = {
+  type: 'noul',
+  instructions: `${THREAD_CONTEXT} Do the patient's messages describe self-harm, suicidal thoughts, a seizure, or another medical emergency or danger to someone's life? Answer yes even when the email is mainly asking about a note.`,
+}
+
+export const INTENT_QUESTION: ChoiceQuestion<IntentTag> = {
+  type: 'choice',
+  instructions: `${THREAD_CONTEXT} Pick the one option that best describes what the patient's newest messages ask us to do. If they ask for several things, pick the main request.`,
+  criteria: INTENT_CRITERIA,
+}
+
+export function decisionState(input: ClassifyInput) {
+  return { lastSystemEmail: input.lastSystemEmail, messages: input.messages }
+}
