@@ -46,34 +46,34 @@ Across all threads: 285 auto (28%), 573 need a queue item for Jason (55%), 178 n
 
 ## 2. Decisions already made
 
-| Decision      | Choice                                                                                                                                                          |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Where it is   | This repo, same Next.js app, same database, same Cloud Run services.                                                                                            |
-| Design        | Decision models classify, code decides and acts, an LLM only reads details out and writes free text (section 3). There is no open-ended agent loop.             |
-| Classifier    | A jury of decision models through the OpenRouter Decisions API, led by Typesafe `jev-1.14`, the same jurors the voice agent's judges use in abita_s2s.          |
-| LLM           | Vercel AI SDK v7 (`ai`), already used by the data agent in `src/lib/agent`, on Telnyx inference, covered by our BAA (to confirm it covers inference).           |
-| Launch mode   | Live from day one, no draft mode. Start with the few intents the jury classifies reliably; everything unsure goes to Jason, and his decisions train the system. |
-| Support cases | Email and SMS share one support case model.                                                                                                                     |
-| Refunds       | Only Jason, in the app, approves or denies a refund. The agent never offers or promises one. It collects the reason and queues the request.                     |
-| Agent scope   | Approved FAQs plus approved workflows. Anything else is flagged for a human.                                                                                    |
-| SMS           | Stays the existing menu bot. We only add what the client spec asks: linking SMS and email cases, and closing one when the other resolves.                       |
-| Under 18      | A note for a minor is reissued in the parent or guardian format once the guardian authorizes.                                                                   |
+| Decision      | Choice                                                                                                                                                                    |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Where it is   | This repo, same Next.js app, same database, same Cloud Run services.                                                                                                      |
+| Design        | Decision models classify, code decides and acts, an LLM only reads details out and writes free text (section 3). There is no open-ended agent loop.                       |
+| Classifier    | Telnyx decision models (`telnyx/decision-flash`, `telnyx/decision-pro`), covered by our Telnyx BAA and credits. Same question types as the JEV judges in abita_s2s.       |
+| LLM           | Vercel AI SDK v7 (`ai`), already used by the data agent in `src/lib/agent`, on Telnyx inference, covered by our BAA (to confirm it covers inference).                     |
+| Launch mode   | Live from day one, no draft mode. Start with the few intents the decision model classifies reliably; everything unsure goes to Jason, and his decisions train the system. |
+| Support cases | Email and SMS share one support case model.                                                                                                                               |
+| Refunds       | Only Jason, in the app, approves or denies a refund. The agent never offers or promises one. It collects the reason and queues the request.                               |
+| Agent scope   | Approved FAQs plus approved workflows. Anything else is flagged for a human.                                                                                              |
+| SMS           | Stays the existing menu bot. We only add what the client spec asks: linking SMS and email cases, and closing one when the other resolves.                                 |
+| Under 18      | A note for a minor is reissued in the parent or guardian format once the guardian authorizes.                                                                             |
 
 ## 3. How it works: classify, then run a workflow
 
 The LLM never decides what to do. Decision models put each email in a bucket, code runs the workflow for that bucket, and an LLM is used only to read details out of the email and to write the replies that are not templates.
 
 ```
-Gmail (hello@) ── Pub/Sub push ──► /api/webhooks/gmail ──► support_messages
+Gmail (hello@) ◄── poll every minute ── /api/cron/poll-gmail ──► customer emails only
                                                                 │
                                          attach to a case, merging duplicate threads
                                                                 │
                                                                 ▼
-                            safety      jury: emergency?  ── yes ──► safety reply, urgent flag, alert
+                            safety      model: emergency? ── yes ──► safety reply, urgent flag, alert
                                                                 │ no
-                            classify    jury: which intent? (choice over section 4)
+                            classify    model: which intent? (choice over the tags)
                                                                 │
-                            gate        clear winner, jurors agree, intent switched on?
+                            gate        clear winner, intent switched on?
                                           │ no                         │ yes
                                           ▼                            ▼
                                    Jason's queue             extract  LLM, typed fields only
@@ -90,29 +90,29 @@ Gmail (hello@) ── Pub/Sub push ──► /api/webhooks/gmail ──► suppo
 
 Steps for one inbound email:
 
-1. **Ingest.** Gmail `users.watch` sends a Pub/Sub push to `/api/webhooks/gmail`. The route verifies the push token, reads `history.list` from the stored history id, fetches new messages, and stores each once by Gmail message id. Mail from our own sending addresses, bounces, voicemail alerts and auto-replies is stored but not answered.
+1. **Ingest.** Cloud Scheduler calls `/api/cron/poll-gmail` every minute, like the app's existing crons. The route reads Gmail `history.list` from the stored history id and fetches the new messages. Noise is skipped and not stored: our own outbound mail, bounces, voicemail alerts, payment notices, auto-replies and spam. Each customer email is stored once by Gmail message id, so a retried poll never answers twice. Polling is simpler than Gmail push notifications (no Pub/Sub, no webhook to secure) and fast enough at about 150 emails a day.
 2. **Attach to a case, merging duplicate threads.** Patients open several threads for one request, sometimes from a second address. In order:
    - same Gmail thread → same case;
    - same sender address with an open case → that case;
    - otherwise, once step 4 has read a name and DOB that match one submission, and that submission has an open case → that case.
      The new thread is linked to the case, and its messages join the case history. The agent answers once per case, in the newest thread, so the patient never gets two replies to one request. A merge on name and DOB is shown on the case so staff can split it if it is wrong.
 3. **Queue a job.** One job per case at a time, so several emails in a row are read together.
-4. **Safety.** A `noul` question to the jury: does this email describe self-harm, suicidal thoughts, a seizure, or another emergency? A yes from the majority (or any juror above a low threshold, since a miss costs more than a false alarm) sends the approved safety reply, flags the case urgent, alerts the team, and stops.
-5. **Classify.** A `choice` question to the jury over the intent tags below. Each juror returns a probability for every intent. The input is the case's new messages plus the last system email we sent (whether it was a reply to a maybe, approval or payment email is a strong signal: 40% of threads were replies to one of ours).
-6. **Gate.** The workflow runs only when all three hold: the top intent's probability clears that intent's threshold, the jurors agree on it, and that intent's workflow is switched on. Otherwise the case goes to Jason's queue with the jury's top guesses, and the patient gets an acknowledgement. Thresholds are set per intent from the test set (section 10).
+4. **Safety.** A `noul` question to the decision model: does this email describe self-harm, suicidal thoughts, a seizure, or another emergency? A yes above a low threshold (a miss costs more than a false alarm) sends the approved safety reply, flags the case urgent, alerts the team, and stops.
+5. **Classify.** A `choice` question to the decision model over the intent tags below. It returns a probability for every tag. The input is the case's new messages plus the last system email we sent (whether it was a reply to a maybe, approval or payment email is a strong signal: 40% of threads were replies to one of ours).
+6. **Gate.** The workflow runs only when all three hold: the top tag's probability clears that tag's threshold, it leads the runner-up by a clear margin, and that intent's workflow is switched on. Otherwise the case goes to Jason's queue with the model's top guesses, and the patient gets an acknowledgement. Thresholds are set per intent from the test set (section 10).
 7. **Extract.** An LLM call with structured output (AI SDK, a Zod schema per intent) reads the details the workflow needs: names, DOB, dates, purpose, submission reference. Nothing else. Fields it cannot fill stay empty.
 8. **Check.** Code validates the fields against the database: the submission exists, the identity matches, the status allows the workflow, dates parse through `src/lib/dates.ts`. A failure sends a clarifying question or goes to Jason.
 9. **Workflow.** Code runs the intent's workflow: look up, verify, resend, reissue, or create a queue item (section 6).
 10. **Reply.** An approved template with typed slots. An LLM writes free text only for FAQ answers (grounded in the approved FAQ) and clarifying questions.
 11. **Reply check, then send** (section 7), through the Gmail API in the newest thread of the case, from `hello@`.
 
-**Learning loop.** Every case that reaches Jason is labelled by what he does: the intent he treats it as, and the action he takes. Those labels join the test set, the thresholds are re-tuned, and an intent is switched on once the jury handles it reliably. Questions the jury keeps getting wrong are reworded, the same way the nightly judge improvement works for the voice agent.
+**Learning loop.** Every case that reaches Jason is labelled by what he does: the intent he treats it as, and the action he takes. Those labels join the test set, the thresholds are re-tuned, and an intent is switched on once the model handles it reliably. Questions the model keeps getting wrong are reworded, the same way the nightly judge improvement works for the voice agent.
 
 Follow-ups run on a cron route: a case waiting on the patient for 24 hours gets one follow-up, and every submission still in MAYBE gets a reminder by email (and SMS when opted in) every 24 hours, as the client asks.
 
 ### Classification tags
 
-The jury answers two questions per case. Tags are split only where the workflow differs; anything code can see (whether the email replies to one of our system emails, duplicate threads, the submission's status) is passed in as context and is not a tag, the same rule abita_s2s uses for its judges.
+The decision model answers two questions per case. Tags are split only where the workflow differs; anything code can see (whether the email replies to one of our system emails, duplicate threads, the submission's status) is passed in as context and is not a tag, the same rule abita_s2s uses for its judges.
 
 **Safety** (`noul`, asked first):
 
@@ -222,7 +222,7 @@ Queue (create an item, change nothing):
 - `requestRefund(reason, details)`.
 - `submitMaybeReply(summary)`.
 - `createFormRequest(attachmentId, details)`.
-- `sendToJason(reason, juryGuesses)`: the default for anything the gate or a check refuses.
+- `sendToJason(reason, modelGuesses)`: the default for anything the gate or a check refuses.
 
 Replies:
 
@@ -240,7 +240,7 @@ Replies:
 6. **Kill switches.** Each workflow in section 4 can be turned off without a deploy (a settings row). Off → those emails are flagged.
 7. **Human takeover.** A pause button per case. While paused the agent does not reply; staff reply from the case page.
 8. **Rate limits.** At most N agent replies per case per day; a loop between our address and an auto-responder stops and flags.
-9. **Audit.** Every jury verdict, extraction, action, reply check and sent message is stored on the case.
+9. **Audit.** Every model verdict, extraction, action, reply check and sent message is stored on the case.
 
 ## 8. Data model
 
@@ -251,7 +251,7 @@ Proposed tables, each with a lifecycle module in `src/db` written in the same pa
 - `support_jobs`: the agent's job queue, generalized from `sms_support_jobs`.
 - `change_requests`: the Changes for Review queue. Kind (DATES, EXTENSION, DIAGNOSIS, REFUND, MAYBE_REPLY), the proposed values, AI summary, status (PENDING, NEEDS_INFO, APPROVED, DECLINED, APPLIED, FAILED), decided by and when.
 - `form_requests`: the Forms queue. Stored PDF, status (REQUESTED, RECEIVED, COMPLETED, SENT), requested, completed and sent times.
-- `gmail_sync`: the mailbox's last history id and watch expiry.
+- `gmail_sync`: the mailbox's last history id, so each poll reads only what is new.
 
 Merging `sms_support_tickets` into `support_cases` means updating the SMS code, its tests and the `local/sms-lifecycle-owner` lint rule, which names the old tables. That is a migration project of its own (phase 1).
 
@@ -273,10 +273,10 @@ Independent of the agent, can ship first:
 
 ## 10. Models and evaluation
 
-- **Safety and classification**: the decision-model jury through the OpenRouter Decisions API (`noul` for safety, `choice` for intent), led by Typesafe `jev-1.14`, with the other jurors abita_s2s seats. A decision model returns a probability for each label, which is the confidence signal the gate needs; an LLM's own confidence is not reliable. Open item: confirm a BAA covers OpenRouter and the juror providers for patient email (the voice agent already sends calls there with zero data retention).
+- **Safety and classification**: Telnyx decision models (`noul` for safety, `choice` for intent). `telnyx/decision-flash` by default for cost and speed; `telnyx/decision-pro` where the eval shows it is needed, such as long threads. A decision model returns a probability for each label, which is the confidence signal the gate needs; an LLM's own confidence is not reliable. A second model as a juror is added only if the eval shows it helps.
 - **Extraction and free text**: an LLM on Telnyx through the AI SDK. GLM-5.3 (already used by the data agent) or Kimi K3, picked on the extraction test.
 - **Test set**: the week of Nov 28 – Dec 4: 1,036 labelled threads (section 1). Before go-live, a person confirms the labels for the intents being switched on, starting with the 168 marked unsure.
-- **Measure**: run the jury on every labelled thread; per intent, precision and recall at each threshold, and how many threads would go to Jason. Pick each threshold for near-perfect precision; recall can grow later.
+- **Measure**: run the decision model on every labelled thread; per intent, precision and recall at each threshold, and how many threads would go to Jason. Pick each threshold for near-perfect precision; recall can grow later.
 - **Extraction test**: for each switched-on intent, the extracted fields against the true values.
 - **Gate**: an intent's workflow turns on only when its precision meets the agreed bar (Q7) with zero unsafe replies. The test runs in CI on question, template or workflow changes, and every new label from Jason's queue joins it.
 
@@ -303,8 +303,9 @@ Independent of the agent, can ship first:
 ## 13. Needed from Kyle
 
 - [x] Past email threads for the test set: one week labelled (section 1). Labels for the first intents still need a person to confirm them.
-- [ ] Confirmation that a BAA covers OpenRouter and the juror providers for patient email.
-- [ ] Google Workspace: a service account with access to `hello@onlinedoctornote.com` and a Pub/Sub topic in `acuity-health-prod`.
+- [ ] Google Workspace: a service account with domain-wide delegation to read and send as `hello@onlinedoctornote.com`.
+- [ ] A demo Gmail inbox for staging, so no patient email reaches the staging database.
+- [ ] A Telnyx inference key on this machine for local evals.
 - [ ] Confirmation that the Telnyx BAA covers the inference API, not only voice and SMS.
 - [ ] Business hours.
 - [ ] Client answers to section 12.
