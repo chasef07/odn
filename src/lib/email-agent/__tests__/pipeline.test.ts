@@ -183,16 +183,11 @@ describe('processEmail: safety, classify, gate', () => {
 })
 
 describe('processEmail: finding the submission', () => {
-  it('asks for the reference when nothing matches', async () => {
-    const deps = fakeDeps({ extracted: { reference: '914645E0' } })
+  it('asks for the reference when the address has no submission', async () => {
+    const deps = fakeDeps()
     const outcome = await processEmail(EMAIL, deps, dryRun)
     expect(outcome.reply?.templateId).toBe('ask_reference')
     expect(outcome.toJason).toBeNull()
-    expect(deps.findSubmissions).toHaveBeenCalledWith({
-      by: 'reference',
-      email: SENDER,
-      reference: '914645E0',
-    })
     expect(deps.findSubmissions).toHaveBeenCalledWith({ by: 'email', email: SENDER })
   })
 
@@ -206,13 +201,35 @@ describe('processEmail: finding the submission', () => {
     expect(deps.findSubmissions).toHaveBeenCalledTimes(1)
   })
 
-  it("falls back to the sender's address when the reference does not match", async () => {
+  it("asks again and never resends when the reference matches nothing of the sender's", async () => {
     const deps = fakeDeps({
       extracted: { reference: 'FFFFFFFF' },
-      rows: { email: [submission({ status: 'PENDING_REVIEW' })] },
+      rows: { email: [submission()] },
     })
-    const outcome = await processEmail(EMAIL, deps, dryRun)
-    expect(outcome.reply?.templateId).toBe('awaiting_review')
+    const outcome = await processEmail(EMAIL, deps, live)
+    expect(outcome.reply?.templateId).toBe('ask_reference')
+    expect(outcome.toJason).toBeNull()
+    expect(outcome.actions).toEqual([])
+    expect(deps.findSubmissions).toHaveBeenCalledWith({
+      by: 'reference',
+      email: SENDER,
+      reference: 'FFFFFFFF',
+    })
+    expect(deps.findSubmissions).toHaveBeenCalledTimes(1)
+    expect(deps.getActiveVerification).not.toHaveBeenCalled()
+    expect(deps.resendNote).not.toHaveBeenCalled()
+  })
+
+  it("asks which one when a reference matches several of the sender's submissions", async () => {
+    const deps = fakeDeps({
+      extracted: { reference: '914645E0' },
+      rows: {
+        reference: [submission(), submission({ id: '914645e0-0000-4000-8000-000000000009' })],
+      },
+    })
+    const outcome = await processEmail(EMAIL, deps, live)
+    expect(outcome.reply?.templateId).toBe('ask_which_submission')
+    expect(deps.resendNote).not.toHaveBeenCalled()
   })
 
   it('asks which submission when the address has several and the email does not say', async () => {
@@ -254,15 +271,33 @@ describe('processEmail: finding the submission', () => {
     expect(outcome.reply?.templateId).toBe('ask_which_submission')
   })
 
-  it('sends a name and date of birth match from another address to Jason', async () => {
+  it('flags a name and date of birth match from another address to Jason', async () => {
     const deps = fakeDeps({
       extracted: { firstName: 'Pat', lastName: 'Example', dateOfBirth: day('1990-01-01') },
       rows: { identity: [submission({ email: 'someone.else@example.com' })] },
     })
-    const outcome = await processEmail(EMAIL, deps, dryRun)
+    const outcome = await processEmail(EMAIL, deps, live)
     expect(outcome.toJason).toEqual({ reason: 'unverified sender' })
-    expect(outcome.reply).toBeNull()
+    expect(outcome.reply?.templateId).toBe('ask_reference')
+    expect(outcome.actions).toEqual([])
     expect(deps.getActiveVerification).not.toHaveBeenCalled()
+  })
+
+  it('gives a stranger the same reply whether or not the name and date of birth match', async () => {
+    const extracted = { firstName: 'Pat', lastName: 'Example', dateOfBirth: day('1990-01-01') }
+    const matched = await processEmail(
+      EMAIL,
+      fakeDeps({
+        extracted,
+        rows: { identity: [submission({ email: 'someone.else@example.com' })] },
+      }),
+      live
+    )
+    const unmatched = await processEmail(EMAIL, fakeDeps({ extracted }), live)
+    expect(matched.toJason).toEqual({ reason: 'unverified sender' })
+    expect(unmatched.toJason).toBeNull()
+    expect(matched.reply).toEqual(unmatched.reply)
+    expect(matched.reply?.text).toContain('reply from the email address you used when you ordered')
   })
 
   it('skips the identity lookup when part of the identity is missing', async () => {

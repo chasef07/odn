@@ -26,7 +26,7 @@ export const TEMPLATES = {
     status: DRAFT,
   },
   ask_reference: {
-    body: "We couldn't find a request under this email address. Could you reply with the reference number from your payment confirmation email (it looks like #1A2B3C4D), or the email address you used when you submitted your request?",
+    body: "We couldn't match this email to a request. Could you reply from the email address you used when you ordered, or include your reference number? You'll find it in your payment confirmation email, and it looks like #1A2B3C4D.",
     status: DRAFT,
   },
   ask_which_submission: {

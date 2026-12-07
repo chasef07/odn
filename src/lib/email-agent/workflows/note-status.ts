@@ -17,8 +17,7 @@ export const REFERENCE_LENGTH = 8
 type Lookup =
   | { kind: 'found'; submission: EmailAgentSubmission }
   | { kind: 'several'; submissions: EmailAgentSubmission[] }
-  | { kind: 'unverified' }
-  | { kind: 'none' }
+  | { kind: 'none'; identityMatchedElsewhere: boolean }
 
 export function senderAddress(from: string): string {
   const bracketed = /<([^<>]+)>\s*$/.exec(from)
@@ -38,8 +37,13 @@ export async function runNoteStatus(
   const sender = senderAddress(email.from)
   const lookup = await findSubmission(sender, extracted, deps)
 
-  if (lookup.kind === 'none') return replyOnly('ask_reference')
-  if (lookup.kind === 'unverified') return toJason('unverified sender')
+  if (lookup.kind === 'none') {
+    return {
+      actions: [],
+      reply: renderTemplate('ask_reference'),
+      toJason: lookup.identityMatchedElsewhere ? { reason: 'unverified sender' } : null,
+    }
+  }
   if (lookup.kind === 'several') {
     return replyOnly('ask_which_submission', { submissions: listSubmissions(lookup.submissions) })
   }
@@ -72,6 +76,8 @@ async function findSubmission(
       reference: extracted.reference,
     })
     if (byReference.length === 1) return { kind: 'found', submission: byReference[0] }
+    if (byReference.length > 1) return { kind: 'several', submissions: byReference }
+    return { kind: 'none', identityMatchedElsewhere: false }
   }
 
   const byEmail = await deps.findSubmissions({ by: 'email', email: sender })
@@ -91,8 +97,8 @@ async function findSubmission(
     return { kind: 'several', submissions: byEmail }
   }
 
-  if (identity && (await deps.findSubmissions(identity)).length > 0) return { kind: 'unverified' }
-  return { kind: 'none' }
+  const matchedElsewhere = identity !== null && (await deps.findSubmissions(identity)).length > 0
+  return { kind: 'none', identityMatchedElsewhere: matchedElsewhere }
 }
 
 async function resend(
