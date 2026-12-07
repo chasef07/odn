@@ -26,8 +26,12 @@ const noteStatusSchema = z.object({
     .describe("The patient's date of birth as YYYY-MM-DD if the email gives it."),
 })
 
-const INSTRUCTIONS =
-  'You read one support email sent to OnlineDoctorNote, a telehealth service that issues doctor notes. Fill in only what the email itself states. Leave a field null when the email does not contain it. Never guess.'
+const INSTRUCTIONS = [
+  'You read one support email sent to OnlineDoctorNote, a telehealth service that issues doctor notes.',
+  'Fill in only what the email itself states. Leave a field null when the email does not contain it. Never guess.',
+  'reference: patients often put their 8-character request reference only in the subject line, with or without a "#", such as "Order A3B4C5D6 status" or "Missing note #E3F4A5B6". Check the subject as well as the body.',
+  'dateOfBirth: always write it as YYYY-MM-DD, converting from however the email writes it, such as 03/03/2013 (month/day/year) or October 10, 1990.',
+].join(' ')
 
 const REFERENCE_PATTERN = /^[0-9A-F]{8}$/
 
@@ -36,6 +40,7 @@ export async function extractNoteStatus(email: InboundEmail): Promise<NoteStatus
     model: structuredOutputModel(),
     output: Output.object({ schema: noteStatusSchema }),
     system: INSTRUCTIONS,
+    temperature: 0,
     prompt: `Subject: ${email.subject}\n\n${email.bodyText}`,
   })
   return validateExtraction(output, email)
