@@ -34,7 +34,7 @@ A read-only pass over `hello@` labelled every customer thread (spam, payment not
 | Other or unclear                                                        |      45 |    4% | Human                                               |
 | Amazon form                                                             |      29 |    3% | Queue or human                                      |
 | Diagnosis change                                                        |      23 |    2% | Queue                                               |
-| Accommodations                                                          |      21 |    2% | Mostly queue                                        |
+| Accommodations                                                          |      21 |    2% | Mostly auto (template)                              |
 | Issue or evaluation date                                                |      20 |    2% | Mostly auto (template)                              |
 | Employer declined                                                       |      16 |    2% | Queue or human                                      |
 | Under 18                                                                |      15 |    1% | Queue or human                                      |
@@ -94,7 +94,7 @@ Steps for one inbound email:
 2. **Attach to a case, merging duplicate threads.** Patients open several threads for one request, sometimes from a second address. In order:
    - same Gmail thread → same case;
    - same sender address with an open case → that case;
-   - otherwise, once step 4 has read a name and DOB that match one submission, and that submission has an open case → that case.
+   - otherwise, once step 7 has extracted a name and DOB that match one submission, and that submission has an open case → that case.
      The new thread is linked to the case, and its messages join the case history. The agent answers once per case, in the newest thread, so the patient never gets two replies to one request. A merge on name and DOB is shown on the case so staff can split it if it is wrong.
 3. **Queue a job.** One job per case at a time, so several emails in a row are read together.
 4. **Safety.** A `noul` question to the decision model: does this email describe self-harm, suicidal thoughts, a seizure, or another emergency? A yes above a low threshold (a miss costs more than a false alarm) sends the approved safety reply, flags the case urgent, alerts the team, and stops.
@@ -112,7 +112,7 @@ Follow-ups run on a cron route: a case waiting on the patient for 24 hours gets 
 
 ### Classification tags
 
-The decision model answers two questions per case. Tags are split only where the workflow differs; anything code can see (whether the email replies to one of our system emails, duplicate threads, the submission's status) is passed in as context and is not a tag, the same rule abita_s2s uses for its judges.
+The decision model answers two questions per case. Tags are split only where the workflow differs; facts code can see (whether the email replies to one of our system emails, the submission's status) are passed in as context, the same rule abita_s2s uses for its judges. A tag still exists where the patient's request needs its own workflow, so `maybe_reply` and `duplicate_submission` are tags even though code supplies context for them. Duplicate threads are merged by code (step 2) and are not a tag.
 
 **Safety** (`noul`, asked first):
 
@@ -198,7 +198,7 @@ Today every reissue creates a new `note_verifications` row (new MRN and QR code)
 Work needed:
 
 - **Resend** is new: render the PDF from the submission and its active verification without creating one. `scripts/resend-approval-by-email.ts` is close to this.
-- **Reissue** reuses the SMS automation path (`regenerateApprovedSubmission` in `src/lib/sms-support-automation.ts`), generalized so the agent and Jason's approvals both call it. It keeps the under-18 guard.
+- **Reissue** reuses the SMS automation path (`regenerateApprovedSubmission` in `src/lib/sms-support-automation.ts`), generalized so the agent and Jason's approvals both call it. It has no under-18 check: that guard lives in the SMS DOB flow (`src/lib/sms-support.ts`) and must move into the shared path, so a DOB change never reissues a minor's note in the adult format.
 - **Void with refund** is new. Today a refund only happens while denying a note. An approved note needs a new transition in `src/db/submission-lifecycle.ts` (the only writer of `status` and refund columns) that revokes the verification and records the refund, run from Jason's approval.
 - Every patient-facing confirmation is sent only after the action returns success. A failure leaves the case open and flagged with the error.
 
@@ -252,6 +252,7 @@ Proposed tables, each with a lifecycle module in `src/db` written in the same pa
 - `change_requests`: the Changes for Review queue. Kind (DATES, EXTENSION, DIAGNOSIS, REFUND, MAYBE_REPLY), the proposed values, AI summary, status (PENDING, NEEDS_INFO, APPROVED, DECLINED, APPLIED, FAILED), decided by and when.
 - `form_requests`: the Forms queue. Stored PDF, status (REQUESTED, RECEIVED, COMPLETED, SENT), requested, completed and sent times.
 - `gmail_sync`: the mailbox's last history id, so each poll reads only what is new.
+- `support_email_messages`: each stored customer email, keyed by Gmail message id (added with the Gmail poller). It folds into `support_messages` when cases land.
 
 Merging `sms_support_tickets` into `support_cases` means updating the SMS code, its tests and the `local/sms-lifecycle-owner` lint rule, which names the old tables. That is a migration project of its own (phase 1).
 
