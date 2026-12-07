@@ -45,7 +45,7 @@ export const INTENT_CRITERIA: Record<IntentTag, string> = {
   note_status:
     'Asks where their note is, whether it has been reviewed or issued, says they did not receive it, or asks us to resend it or send a copy.',
   issue_or_eval_date:
-    'Asks to change the date the note was issued or the evaluation date printed on it, not the days the note excuses.',
+    'Asks about or asks to change the date the note was issued or the evaluation date printed on it, not the days the note excuses.',
   date_over_7_days:
     'Asks for a note that excuses days more than a week before they submitted the request, or asks why we cannot cover those past days.',
   change_dob: 'Says the date of birth on the note or request is wrong and asks to correct it.',
