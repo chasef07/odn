@@ -155,11 +155,18 @@ export function hourET(at: Instant): number {
   return Number(formatInTimeZone(at, BUSINESS_TIME_ZONE, 'H'))
 }
 
-export function nextHourET(at: Instant, hour: number): Instant {
-  const today = todayET(at)
-  const day = hourET(at) < hour ? today : addDays(today, 1)
+export function weekdayET(at: Instant): number {
+  return Number(formatInTimeZone(at, BUSINESS_TIME_ZONE, 'i'))
+}
+
+export function atHourET(day: DateOnly, hour: number): Instant {
   return fromZonedTime(
     `${day}T${String(hour).padStart(2, '0')}:00:00`,
     BUSINESS_TIME_ZONE
   ) as Instant
+}
+
+export function nextHourET(at: Instant, hour: number): Instant {
+  const today = todayET(at)
+  return atHourET(hourET(at) < hour ? today : addDays(today, 1), hour)
 }

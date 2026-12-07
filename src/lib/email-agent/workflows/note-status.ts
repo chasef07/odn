@@ -1,0 +1,168 @@
+import type { EmailAgentSubmission } from '@/db/email-agent'
+import { SubmissionStatus } from '@/db/types'
+import { formatDateOnly, instantOf, todayET } from '@/lib/dates'
+import { formatReferenceId } from '@/lib/pdf/generate-pdf'
+import {
+  getMaybeEmailMessage,
+  getMaybeReasonConfig,
+  isMaybeApprovedDays,
+} from '@/lib/maybe-reasons'
+import { offlineLine } from '../business-hours'
+import type { NoteStatusExtraction } from '../extract'
+import { renderTemplate } from '../templates'
+import type { ActionRecord, InboundEmail, Mode, WorkflowDeps, WorkflowResult } from '../types'
+
+export const REFERENCE_LENGTH = 8
+
+type Lookup =
+  | { kind: 'found'; submission: EmailAgentSubmission }
+  | { kind: 'several'; submissions: EmailAgentSubmission[] }
+  | { kind: 'none'; identityMatchedElsewhere: boolean }
+
+export function senderAddress(from: string): string {
+  const bracketed = /<([^<>]+)>\s*$/.exec(from)
+  return (bracketed ? bracketed[1] : from).trim().toLowerCase()
+}
+
+export function submissionReference(submissionId: string): string {
+  return formatReferenceId(submissionId, true).slice(0, REFERENCE_LENGTH)
+}
+
+export async function runNoteStatus(
+  email: InboundEmail,
+  extracted: NoteStatusExtraction,
+  deps: WorkflowDeps,
+  mode: Mode
+): Promise<WorkflowResult> {
+  const sender = senderAddress(email.from)
+  const lookup = await findSubmission(sender, extracted, deps)
+
+  if (lookup.kind === 'none') {
+    return {
+      actions: [],
+      reply: renderTemplate('ask_reference'),
+      toJason: lookup.identityMatchedElsewhere ? { reason: 'unverified sender' } : null,
+    }
+  }
+  if (lookup.kind === 'several') {
+    return replyOnly('ask_which_submission', { submissions: listSubmissions(lookup.submissions) })
+  }
+
+  const { submission } = lookup
+  if (submission.email.trim().toLowerCase() !== sender) return toJason('unverified sender')
+
+  switch (submission.status) {
+    case SubmissionStatus.APPROVED:
+      return resend(submission, deps, mode)
+    case SubmissionStatus.PENDING_REVIEW:
+      return replyOnly('awaiting_review', { offlineLine: offlineLine(deps.now()) })
+    case SubmissionStatus.MAYBE:
+      return repeatMaybeQuestion(submission)
+    case SubmissionStatus.DENIED:
+    case SubmissionStatus.MANUAL:
+      return toJason(`submission ${submission.status}`)
+  }
+}
+
+async function findSubmission(
+  sender: string,
+  extracted: NoteStatusExtraction,
+  deps: WorkflowDeps
+): Promise<Lookup> {
+  if (extracted.reference !== null) {
+    const byReference = await deps.findSubmissions({
+      by: 'reference',
+      email: sender,
+      reference: extracted.reference,
+    })
+    if (byReference.length === 1) return { kind: 'found', submission: byReference[0] }
+    if (byReference.length > 1) return { kind: 'several', submissions: byReference }
+    return { kind: 'none', identityMatchedElsewhere: false }
+  }
+
+  const byEmail = await deps.findSubmissions({ by: 'email', email: sender })
+  const { firstName, lastName, dateOfBirth } = extracted
+  const identity =
+    firstName !== null && lastName !== null && dateOfBirth !== null
+      ? { by: 'identity' as const, firstName, lastName, dateOfBirth }
+      : null
+
+  if (byEmail.length === 1) return { kind: 'found', submission: byEmail[0] }
+  if (byEmail.length > 1) {
+    if (identity) {
+      const ids = new Set((await deps.findSubmissions(identity)).map((row) => row.id))
+      const named = byEmail.filter((row) => ids.has(row.id))
+      if (named.length === 1) return { kind: 'found', submission: named[0] }
+    }
+    return { kind: 'several', submissions: byEmail }
+  }
+
+  const matchedElsewhere = identity !== null && (await deps.findSubmissions(identity)).length > 0
+  return { kind: 'none', identityMatchedElsewhere: matchedElsewhere }
+}
+
+async function resend(
+  submission: EmailAgentSubmission,
+  deps: WorkflowDeps,
+  mode: Mode
+): Promise<WorkflowResult> {
+  const verification = await deps.getActiveVerification(submission.id)
+  if (!verification) return toJason('no active verification')
+
+  const input = { submissionId: submission.id, verificationId: verification.id }
+  if (mode === 'dry-run') {
+    return {
+      actions: [{ name: 'resendNote', input, executed: false }],
+      reply: renderTemplate('note_resent'),
+      toJason: null,
+    }
+  }
+
+  try {
+    const result = await deps.resendNote(input)
+    return {
+      actions: [{ name: 'resendNote', input, executed: true, result }],
+      reply: renderTemplate('note_resent'),
+      toJason: null,
+    }
+  } catch (error) {
+    const action: ActionRecord = {
+      name: 'resendNote',
+      input,
+      executed: true,
+      error: error instanceof Error ? error.message : String(error),
+    }
+    return { actions: [action], reply: null, toJason: { reason: 'resend failed' } }
+  }
+}
+
+function repeatMaybeQuestion(submission: EmailAgentSubmission): WorkflowResult {
+  const config = getMaybeReasonConfig(submission.maybeReason)
+  if (!config || !config.sendsEmail || submission.maybeEmailSentAt === null) {
+    return toJason('maybe question not on record')
+  }
+  const approvedDays =
+    submission.maybeApprovedDays !== null && isMaybeApprovedDays(submission.maybeApprovedDays)
+      ? submission.maybeApprovedDays
+      : null
+  const question = getMaybeEmailMessage({ reason: config.value, approvedDays }).join('\n\n')
+  if (question === '') return toJason('maybe question not on record')
+  return replyOnly('maybe_repeat', { question })
+}
+
+function listSubmissions(submissions: EmailAgentSubmission[]): string {
+  return submissions
+    .map(
+      (row) =>
+        `#${submissionReference(row.id)}, submitted ${formatDateOnly(todayET(instantOf(row.createdAt)))}`
+    )
+    .join('\n')
+}
+
+function replyOnly(...args: Parameters<typeof renderTemplate>): WorkflowResult {
+  return { actions: [], reply: renderTemplate(...args), toJason: null }
+}
+
+function toJason(reason: string): WorkflowResult {
+  return { actions: [], reply: null, toJason: { reason } }
+}

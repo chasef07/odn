@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   addDays,
+  atHourET,
   currentYearET,
   ageOn,
   businessDayStart,
@@ -19,6 +20,7 @@ import {
   todayInViewerZone,
   todayUTC,
   utcDateFromDateOnly,
+  weekdayET,
   type DateOnly,
 } from '../dates'
 import { PROCESS_TIME_ZONES, useProcessTimeZone } from './process-time-zone'
@@ -210,5 +212,20 @@ describe('nextHourET', () => {
   it('follows the clock across DST changes', () => {
     expect(nextHourET(at('2026-03-08T05:30:00Z'), 7).toISOString()).toBe('2026-03-08T11:00:00.000Z')
     expect(nextHourET(at('2026-10-31T23:00:00Z'), 7).toISOString()).toBe('2026-11-01T12:00:00.000Z')
+  })
+})
+
+describe('weekdayET', () => {
+  it('reads the ISO weekday on the business clock', () => {
+    expect(weekdayET(at('2026-12-07T04:59:59Z'))).toBe(7)
+    expect(weekdayET(at('2026-12-07T05:00:00Z'))).toBe(1)
+    expect(weekdayET(at('2026-12-12T15:00:00Z'))).toBe(6)
+  })
+})
+
+describe('atHourET', () => {
+  it('is that hour on the business clock of that day, in standard and daylight time', () => {
+    expect(atHourET(day('2026-12-07'), 9).toISOString()).toBe('2026-12-07T14:00:00.000Z')
+    expect(atHourET(day('2026-07-06'), 9).toISOString()).toBe('2026-07-06T13:00:00.000Z')
   })
 })
