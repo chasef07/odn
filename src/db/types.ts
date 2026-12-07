@@ -335,3 +335,21 @@ export type PatientFlag = {
 }
 
 export type AgentThreadSummary = Pick<AgentThread, 'id' | 'title' | 'updatedAt'>
+
+export type GmailSync = {
+  mailbox: string
+  lastHistoryId: string
+  updatedAt: Date
+}
+
+export type SupportEmailMessage = {
+  id: string
+  gmailMessageId: string
+  gmailThreadId: string
+  fromAddress: string
+  toAddress: string
+  subject: string
+  bodyText: string
+  receivedAt: Date
+  createdAt: Date
+}
