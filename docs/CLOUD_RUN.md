@@ -70,9 +70,10 @@ Staging never uses live credentials:
 - Stripe: test-mode keys and price (`sk_test_`, `pk_test_`) copied from the
   Vercel preview environment. No Stripe webhook endpoint targets staging yet;
   `odn-staging-stripe-webhook-secret` holds the preview test-mode secret.
-- Resend: `odn-staging-resend-api-key` is a non-working placeholder, so email
-  sends fail visibly in the logs. Resend has no test mode; add a key restricted
-  to a staging sending domain if staging email is needed.
+- Resend: `odn-staging-resend-api-key` is a working key that sends from
+  `updates.onlinedoctornote.com`, so email from staging really arrives. Resend
+  has no test mode: give staging test submissions an email address that belongs
+  to the team.
 - Telnyx: `TELNYX_SMS_ENABLED=false` (outbound SMS is skipped) and
   `TELNYX_WEBHOOK_ENABLED=false`. The Telnyx secrets are placeholders.
 - Admin sign-in is Google only. The OAuth client `ODN admin sign-in` and its
@@ -88,6 +89,13 @@ Staging never uses live credentials:
   `_INTAKE_VALIDATION_ENFORCED` substitution). Rule failures at checkout are logged as
   `Intake failed validation rules` and the payment proceeds. Set the substitution to
   `true` to reject them with a 400 instead.
+
+- The email agent playground, `/admin/email-agent`, is on
+  (`EMAIL_AGENT_PLAYGROUND=true`, `EMAIL_AGENT_PLAYGROUND_LIVE=true`, the
+  `_EMAIL_AGENT_PLAYGROUND` and `_EMAIL_AGENT_PLAYGROUND_LIVE` substitutions set
+  by the staging job in `.github/workflows/deploy.yml`). Its `live` mode really
+  resends a note through Resend. Production leaves both empty, which reads as
+  `false`.
 
 `/verify/staging-smoke-test-slug` reads a fake record (submission
 `staging-smoke-submission`) seeded in the staging database; use it to check

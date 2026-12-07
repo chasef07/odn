@@ -75,6 +75,8 @@ const schema = {
   GMAIL_SERVICE_ACCOUNT_KEY: serviceAccountKey.optional(),
   TELNYX_WEBHOOK_ENABLED: switchFlag.default(true),
   INTAKE_VALIDATION_ENFORCED: switchFlag.default(false),
+  EMAIL_AGENT_PLAYGROUND: switchFlag.default(false),
+  EMAIL_AGENT_PLAYGROUND_LIVE: switchFlag.default(false),
 } satisfies Record<string, z.ZodType>
 
 type Schema = typeof schema
