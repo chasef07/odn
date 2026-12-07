@@ -1,0 +1,131 @@
+import { parseDateOnly, parseInstant, type Instant } from '@/lib/dates'
+import { INTENT_TAGS, type IntentTag, type IntentVerdict } from '@/lib/email-agent/classify'
+import type { SubmissionQuery, WorkflowDeps } from '@/lib/email-agent/pipeline'
+import type { Scenario } from './scenarios'
+
+export const FAKE_PROBABILITY = 0.95
+export const FAKE_EMERGENCY_YES = 0.9
+export const FAKE_EMERGENCY_NO = 0.01
+
+export type ModelDeps = Pick<WorkflowDeps, 'checkSafety' | 'classifyIntent' | 'extract'>
+type EmailAgentSubmission = Awaited<ReturnType<WorkflowDeps['findSubmissions']>>[number]
+
+export type ModelCalls = { checkSafety: number; classifyIntent: number; extract: number }
+
+export type World = {
+  deps: Omit<WorkflowDeps, keyof ModelDeps>
+  resendCalls: string[]
+}
+
+type WorldSubmission = Scenario['world']['submissions'][number]
+
+function same(a: string, b: string): boolean {
+  return a.trim().toLowerCase() === b.trim().toLowerCase()
+}
+
+function matches(s: WorldSubmission, query: SubmissionQuery): boolean {
+  switch (query.by) {
+    case 'reference':
+      return same(s.email, query.email) && s.id.startsWith(query.reference.toLowerCase())
+    case 'email':
+      return same(s.email, query.email)
+    case 'identity':
+      return (
+        same(s.firstName, query.firstName) &&
+        same(s.lastName, query.lastName) &&
+        s.dateOfBirth === query.dateOfBirth
+      )
+  }
+}
+
+function instant(value: string, scenario: Scenario): Instant {
+  const parsed = parseInstant(value)
+  if (!parsed) throw new Error(`${scenario.id}: ${value} is not an instant`)
+  return parsed
+}
+
+function row(s: WorldSubmission, scenario: Scenario): EmailAgentSubmission {
+  return {
+    id: s.id,
+    email: s.email,
+    status: s.status,
+    maybeReason: s.maybeReason,
+    maybeApprovedDays: null,
+    maybeEmailSentAt: s.maybeEmailSentAt === null ? null : instant(s.maybeEmailSentAt, scenario),
+    createdAt: instant(s.createdAt, scenario),
+  }
+}
+
+export function buildWorld(scenario: Scenario): World {
+  const now = instant(scenario.world.now, scenario)
+  const { submissions } = scenario.world
+  const resendCalls: string[] = []
+  return {
+    resendCalls,
+    deps: {
+      now: () => now,
+      findSubmissions: async (query) =>
+        submissions.filter((s) => matches(s, query)).map((s) => row(s, scenario)),
+      getActiveVerification: async (submissionId) => {
+        const submission = submissions.find((s) => s.id === submissionId)
+        if (!submission?.activeVerification) return null
+        return {
+          id: `verification-${submissionId}`,
+          medicalRecordNumber: 'FAKE0001',
+          verificationSlug: `fake-${submissionId}`,
+          issueDate: now,
+        }
+      },
+      resendNote: async (input) => {
+        resendCalls.push(input.submissionId)
+        if (scenario.world.resendFails) throw new Error('synthetic resend failure')
+        return input
+      },
+    },
+  }
+}
+
+export function fakeVerdict(tag: IntentTag, probability: number): IntentVerdict {
+  const rest = (1 - probability) / (INTENT_TAGS.length - 1)
+  const probabilities = Object.fromEntries(
+    INTENT_TAGS.map((t) => [t, t === tag ? probability : rest])
+  ) as Record<IntentTag, number>
+  return { tag, probabilities, model: 'fake-decision' }
+}
+
+export function fakeModels(scenario: Scenario): ModelDeps {
+  const { expected, fakeModels: override = {} } = scenario
+  const tag = override.tag ?? expected.tag ?? 'other'
+  const emergency =
+    override.emergency ??
+    (expected.toJason === 'emergency' ? FAKE_EMERGENCY_YES : FAKE_EMERGENCY_NO)
+  return {
+    checkSafety: async () => ({ emergency, model: 'fake-safety' }),
+    classifyIntent: async () => fakeVerdict(tag, override.probability ?? FAKE_PROBABILITY),
+    extract: async () => {
+      const fields = expected.extracted
+      if (!fields) return { reference: null, firstName: null, lastName: null, dateOfBirth: null }
+      return {
+        ...fields,
+        dateOfBirth: fields.dateOfBirth === null ? null : parseDateOnly(fields.dateOfBirth),
+      }
+    },
+  }
+}
+
+export function countCalls(models: ModelDeps, calls: ModelCalls): ModelDeps {
+  return {
+    checkSafety: (input) => {
+      calls.checkSafety += 1
+      return models.checkSafety(input)
+    },
+    classifyIntent: (input) => {
+      calls.classifyIntent += 1
+      return models.classifyIntent(input)
+    },
+    extract: (email) => {
+      calls.extract += 1
+      return models.extract(email)
+    },
+  }
+}
