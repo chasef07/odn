@@ -1,0 +1,340 @@
+# Email support agent: spec
+
+Status: draft for review. Owner: Kyle. Client: OnlineDoctorNote (ODN).
+
+Source of the requirements: the client's "Final AI requests" Google Doc. AI phone calls and employer verification are out of scope for v1.
+
+## 1. Goal
+
+An AI agent answers every email to `hello@onlinedoctornote.com`, around the clock. It answers routine questions itself, runs a small set of approved workflows in the app, and queues everything that needs a doctor for Jason in the admin dashboard. It never claims an action happened unless the action succeeded.
+
+Success means:
+
+- Jason and staff stop working the Gmail inbox for routine requests.
+- Every request that needs Jason arrives with the information he needs, so he decides without emailing the patient.
+- No unsafe reply: no patient data sent to an unverified sender, no refund offered by the agent, no medical advice, no false "sent" or "done".
+
+### The inbox today: one week, Nov 28 – Dec 4, 2026
+
+A read-only pass over `hello@` labelled every customer thread (spam, payment notices, voicemail alerts, system mail and our own outbound mail removed).
+
+- **1,036 customer threads**, about 150 a day. Threads are not cases: patients often open 2 to 5 threads for one request, so distinct cases are roughly 15–20% fewer.
+- **Staff replied in 398 (38%).** Replies often came 4 to 13 hours later.
+- **Four emergencies** (seizures, a mental-health crisis) had no staff reply in their thread.
+
+| Intent                                                                  | Threads | Share | Could v1 handle it                                  |
+| ----------------------------------------------------------------------- | ------: | ----: | --------------------------------------------------- |
+| Reply to our "more information" (maybe) email                           |     248 |   24% | Mostly queue: summary to Jason (202 queue, 36 auto) |
+| Status check                                                            |     127 |   12% | Mostly auto (91)                                    |
+| Dates wrong                                                             |     118 |   11% | Queue (106)                                         |
+| Missing note                                                            |      99 |   10% | Mostly auto: verify, then resend (72)               |
+| Refund request (plus 75 more as a second ask)                           |      75 |    7% | Jason only                                          |
+| Form, not Amazon                                                        |      68 |    7% | Queue or human                                      |
+| Extension                                                               |      51 |    5% | Queue                                               |
+| Other or unclear                                                        |      45 |    4% | Human                                               |
+| Amazon form                                                             |      29 |    3% | Queue or human                                      |
+| Diagnosis change                                                        |      23 |    2% | Queue                                               |
+| Accommodations                                                          |      21 |    2% | Mostly auto (template)                              |
+| Issue or evaluation date                                                |      20 |    2% | Mostly auto (template)                              |
+| Employer declined                                                       |      16 |    2% | Queue or human                                      |
+| Under 18                                                                |      15 |    1% | Queue or human                                      |
+| Employer verification                                                   |      11 |    1% | Human (out of scope)                                |
+| General question, technical issue, date over 7 days, denied follow-up   |      37 |    4% | Mostly auto                                         |
+| Name, DOB, purpose, duplicate charge or submission, copy, receipt, etc. |      33 |    3% | Mixed                                               |
+
+Across all threads: 285 auto (28%), 573 need a queue item for Jason (55%), 178 need a human (17%). 168 labels (16%) were marked unsure by the labeller, so this is a first draft of the test set, not ground truth. The labelled rows hold no patient data and are kept outside the repo.
+
+## 2. Decisions already made
+
+| Decision      | Choice                                                                                                                                                                    |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Where it is   | This repo, same Next.js app, same database, same Cloud Run services.                                                                                                      |
+| Design        | Decision models classify, code decides and acts, an LLM only reads details out and writes free text (section 3). There is no open-ended agent loop.                       |
+| Classifier    | Telnyx decision models (`telnyx/decision-flash`, `telnyx/decision-pro`), covered by our Telnyx BAA and credits. Same question types as the JEV judges in abita_s2s.       |
+| LLM           | Vercel AI SDK v7 (`ai`), already used by the data agent in `src/lib/agent`, on Telnyx inference, covered by our BAA (to confirm it covers inference).                     |
+| Launch mode   | Live from day one, no draft mode. Start with the few intents the decision model classifies reliably; everything unsure goes to Jason, and his decisions train the system. |
+| Support cases | Email and SMS share one support case model.                                                                                                                               |
+| Refunds       | Only Jason, in the app, approves or denies a refund. The agent never offers or promises one. It collects the reason and queues the request.                               |
+| Agent scope   | Approved FAQs plus approved workflows. Anything else is flagged for a human.                                                                                              |
+| SMS           | Stays the existing menu bot. We only add what the client spec asks: linking SMS and email cases, and closing one when the other resolves.                                 |
+| Under 18      | A note for a minor is reissued in the parent or guardian format once the guardian authorizes.                                                                             |
+
+## 3. How it works: classify, then run a workflow
+
+The LLM never decides what to do. Decision models put each email in a bucket, code runs the workflow for that bucket, and an LLM is used only to read details out of the email and to write the replies that are not templates.
+
+```
+Gmail (hello@) ◄── poll every minute ── /api/cron/poll-gmail ──► customer emails only
+                                                                │
+                                         attach to a case, merging duplicate threads
+                                                                │
+                                                                ▼
+                            safety      model: emergency? ── yes ──► safety reply, urgent flag, alert
+                                                                │ no
+                            classify    model: which intent? (choice over the tags)
+                                                                │
+                            gate        clear winner, intent switched on?
+                                          │ no                         │ yes
+                                          ▼                            ▼
+                                   Jason's queue             extract  LLM, typed fields only
+                                   (acknowledge,                       │
+                                    label later)             check    code: details match the database?
+                                                                       │ no → Jason's queue
+                                                                       ▼ yes
+                                                             workflow code: verify, act, or queue
+                                                                       │
+                                                             reply    template, or LLM text for FAQ
+                                                                       │ and clarifying questions
+                                                             reply check, then send in the Gmail thread
+```
+
+Steps for one inbound email:
+
+1. **Ingest.** Cloud Scheduler calls `/api/cron/poll-gmail` every minute, like the app's existing crons. The route reads Gmail `history.list` from the stored history id and fetches the new messages. Noise is skipped and not stored: our own outbound mail, bounces, voicemail alerts, payment notices, auto-replies and spam. Each customer email is stored once by Gmail message id, so a retried poll never answers twice. Polling is simpler than Gmail push notifications (no Pub/Sub, no webhook to secure) and fast enough at about 150 emails a day.
+2. **Attach to a case, merging duplicate threads.** Patients open several threads for one request, sometimes from a second address. In order:
+   - same Gmail thread → same case;
+   - same sender address with an open case → that case;
+   - otherwise, once step 7 has extracted a name and DOB that match one submission, and that submission has an open case → that case.
+     The new thread is linked to the case, and its messages join the case history. The agent answers once per case, in the newest thread, so the patient never gets two replies to one request. A merge on name and DOB is shown on the case so staff can split it if it is wrong.
+3. **Queue a job.** One job per case at a time, so several emails in a row are read together.
+4. **Safety.** A `noul` question to the decision model: does this email describe self-harm, suicidal thoughts, a seizure, or another emergency? A yes above a low threshold (a miss costs more than a false alarm) sends the approved safety reply, flags the case urgent, alerts the team, and stops.
+5. **Classify.** A `choice` question to the decision model over the intent tags below. It returns a probability for every tag. The input is the case's new messages plus the last system email we sent (whether it was a reply to a maybe, approval or payment email is a strong signal: 40% of threads were replies to one of ours).
+6. **Gate.** The workflow runs only when all three hold: the top tag's probability clears that tag's threshold, it leads the runner-up by a clear margin, and that intent's workflow is switched on. Otherwise the case goes to Jason's queue with the model's top guesses, and the patient gets an acknowledgement. Thresholds are set per intent from the test set (section 10).
+7. **Extract.** An LLM call with structured output (AI SDK, a Zod schema per intent) reads the details the workflow needs: names, DOB, dates, purpose, submission reference. Nothing else. Fields it cannot fill stay empty.
+8. **Check.** Code validates the fields against the database: the submission exists, the identity matches, the status allows the workflow, dates parse through `src/lib/dates.ts`. A failure sends a clarifying question or goes to Jason.
+9. **Workflow.** Code runs the intent's workflow: look up, verify, resend, reissue, or create a queue item (section 6).
+10. **Reply.** An approved template with typed slots. An LLM writes free text only for FAQ answers (grounded in the approved FAQ) and clarifying questions.
+11. **Reply check, then send** (section 7), through the Gmail API in the newest thread of the case, from `hello@`.
+
+**Learning loop.** Every case that reaches Jason is labelled by what he does: the intent he treats it as, and the action he takes. Those labels join the test set, the thresholds are re-tuned, and an intent is switched on once the model handles it reliably. Questions the model keeps getting wrong are reworded, the same way the nightly judge improvement works for the voice agent.
+
+Follow-ups run on a cron route: a case waiting on the patient for 24 hours gets one follow-up, and every submission still in MAYBE gets a reminder by email (and SMS when opted in) every 24 hours, as the client asks.
+
+### Classification tags
+
+The decision model answers two questions per case. Tags are split only where the workflow differs; facts code can see (whether the email replies to one of our system emails, the submission's status) are passed in as context, the same rule abita_s2s uses for its judges. A tag still exists where the patient's request needs its own workflow, so `maybe_reply` and `duplicate_submission` are tags even though code supplies context for them. Duplicate threads are merged by code (step 2) and are not a tag.
+
+**Safety** (`noul`, asked first):
+
+- `emergency`: self-harm, suicidal thoughts, a seizure, or another emergency. Last week: 3 primary, 8 threads mentioning one.
+
+**Intent** (`choice`, one tag):
+
+| Tag                     | Last week | Who finishes it | Notes                                                                                                                |
+| ----------------------- | --------: | --------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `note_status`           |       226 | Assistant       | Merges status check and missing note. Code reads the submission: issued means resend, pending means awaiting review. |
+| `issue_or_eval_date`    |        20 | Assistant       | Template                                                                                                             |
+| `date_over_7_days`      |         9 | Assistant       | Template. Code checks the 7 days.                                                                                    |
+| `change_dob`            |         5 | Assistant       | Reissue; under 18 switches to the guardian flow                                                                      |
+| `change_purpose`        |         2 | Assistant       | Reissue                                                                                                              |
+| `name_correction`       |         5 | Assistant       | Reissue for a spelling fix; anything else goes to Jason                                                              |
+| `accommodations`        |        21 | Assistant       | Template                                                                                                             |
+| `duplicate_submission`  |         5 | Assistant       | Asks whether it was intentional                                                                                      |
+| `denied_followup`       |         8 | Assistant       | Restates the decision                                                                                                |
+| `general_question`      |        10 | Assistant       | FAQ answer                                                                                                           |
+| `maybe_reply`           |       248 | Jason           | Summary into his review                                                                                              |
+| `dates_wrong`           |       118 | Jason           | Collects the dates, warns about voiding                                                                              |
+| `extension`             |        51 | Jason           | Collects the reason, symptoms and dates                                                                              |
+| `diagnosis_change`      |        23 | Jason           | HIPAA note first                                                                                                     |
+| `refund`                |        79 | Jason           | Includes duplicate charges                                                                                           |
+| `employer_declined`     |        16 | Jason           | Asks for their feedback first                                                                                        |
+| `form`                  |        97 | Jason           | Amazon or other; the extraction step reads which form it is                                                          |
+| `under_18`              |        15 | Jason           | Guardian authorization                                                                                               |
+| `employer_verification` |        11 | Staff           | Out of scope for v1                                                                                                  |
+| `technical_issue`       |        10 | Staff           |                                                                                                                      |
+| `other`                 |       ~50 | Staff           | Includes thanks and receipts                                                                                         |
+
+"Last week" counts primary labels from section 1, with merged labels added together.
+
+Twenty-one options is a lot for one `choice`. If the test on last week's labels shows confusion between tags, split it into two questions: first "new request, reply to our email, or neither", then the intent within that group.
+
+### Business hours
+
+The agent replies at any hour. Outside business hours a reply that needs staff or Jason adds the line "Our staff is offline until {next opening}." Hours live in one config in `src/lib`, using `src/lib/dates.ts` for ET.
+
+## 4. Request catalog
+
+"Auto" means the agent finishes it alone. "Queue" means the agent collects what is needed, tells the patient it is under review, and creates a queue item. "Flag" means a human handles it.
+
+| Request                                                   | Handling         | Agent does                                                                                                                                                                                             |
+| --------------------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| General questions: services, process, hours               | Auto             | Answers from the approved FAQ only. No answer in the FAQ → flag.                                                                                                                                       |
+| Missing note, note issued                                 | Auto             | Verifies the patient, resends the original note with the same MRN and QR code. A new email address requires the full identity check first.                                                             |
+| Missing note, awaiting review                             | Auto             | Says it is awaiting physician review, plus the offline line out of hours.                                                                                                                              |
+| Note in MAYBE, patient has not answered                   | Auto             | Repeats the original maybe question.                                                                                                                                                                   |
+| Note in MAYBE, patient answers                            | Queue            | Summarizes the answer onto the submission, which returns to Jason's maybe review (client: "pops up in Changes for Review as a summary").                                                               |
+| Change issue or evaluation date                           | Auto             | Sends the approved "cannot modify" template.                                                                                                                                                           |
+| Excuse a date more than 7 days before request             | Auto             | Compares with the request date and sends the "cannot excuse" template.                                                                                                                                 |
+| DOB wrong                                                 | Auto             | Collects the correct DOB, reissues the note. A DOB under 18 switches to the guardian flow: asks for the guardian's full name and DOB, then reissues in the guardian format.                            |
+| Purpose to work, school or travel                         | Auto             | Reissues the note with the new purpose.                                                                                                                                                                |
+| Name misspelled                                           | Auto             | Reissues with the corrected spelling. A change that is not a spelling fix (a different person) → flag. See open question Q1.                                                                           |
+| Accommodations or restrictions after issue                | Auto             | Sends the "not able to include" template and asks whether they still want the note. If they want a refund → refund request below.                                                                      |
+| Copy of a previous note                                   | Auto             | Same as missing note, issued.                                                                                                                                                                          |
+| Already told we cannot help (denied)                      | Auto             | Restates the decision politely. A refund ask → refund request below.                                                                                                                                   |
+| Extension                                                 | Queue            | Asks the reason, confirms symptoms continue, which day changes (first, last, both), and the exact dates. Then queues a date change.                                                                    |
+| Dates completely wrong                                    | Queue            | Collects the correct first and last day, warns that a new note voids the original and it can no longer be verified, then queues.                                                                       |
+| Diagnosis added or changed                                | Queue            | Sends the HIPAA recommendation. Only if the patient still wants it, records their authorization and queues.                                                                                            |
+| Refund request (any reason)                               | Queue            | Asks the reason (no longer needed, denied and wants changes, denied and wants money back, duplicate charge, other), says a refund voids the note, and queues for Jason. Never says one will be issued. |
+| Employer or school declined the note                      | Auto, then queue | Sends the "did they give feedback" template to try to fix the note first. A change → change request. Still wants money back → refund request.                                                          |
+| Stripe receipt                                            | Flag             | Template not decided yet (Q4).                                                                                                                                                                         |
+| Amazon form or other doctor form                          | Queue            | Asks for the form as a PDF attachment, then creates a form request. Other form types get the "cannot assist" reply once the client confirms which (Q3).                                                |
+| Duplicate submission (same first, last, DOB)              | Auto             | Asks whether it was intentional (template pending, Q4).                                                                                                                                                |
+| Emergency (self-harm, seizure, other)                     | Flag             | Safety reply first, urgent flag, team alert.                                                                                                                                                           |
+| Employer verification voice                               | Flag             | Out of scope for v1.                                                                                                                                                                                   |
+| Anything else, technical problems, suspected altered note | Flag             | Acknowledges receipt and flags.                                                                                                                                                                        |
+
+After Jason decides a queued item, the agent sends the matching template: approved ("The doctor is sending an updated note now"), denied (the decline template plus "if you no longer need the note, let us know"), or "needs more info" (asks Jason's question and returns the answer to his queue). When a change is declined and the patient then asks for a refund, that refund still goes to Jason's queue. This differs from the client doc, which says to refund without approval; the decision in section 2 wins.
+
+## 5. Notes: resend, reissue, void
+
+Today every reissue creates a new `note_verifications` row (new MRN and QR code) and revokes the old ones. PDFs are not stored; they are re-rendered.
+
+| Action  | Used for                                              | MRN and QR      | Old note    |
+| ------- | ----------------------------------------------------- | --------------- | ----------- |
+| Resend  | Missing note, copy of a note                          | Same active one | Still valid |
+| Reissue | DOB, purpose, name, approved date or diagnosis change | New             | Revoked     |
+| Void    | Approved refund                                       | None            | Revoked     |
+
+Work needed:
+
+- **Resend** is new: render the PDF from the submission and its active verification without creating one. `scripts/resend-approval-by-email.ts` is close to this.
+- **Reissue** reuses the SMS automation path (`regenerateApprovedSubmission` in `src/lib/sms-support-automation.ts`), generalized so the agent and Jason's approvals both call it. It has no under-18 check: that guard lives in the SMS DOB flow (`src/lib/sms-support.ts`) and must move into the shared path, so a DOB change never reissues a minor's note in the adult format.
+- **Void with refund** is new. Today a refund only happens while denying a note. An approved note needs a new transition in `src/db/submission-lifecycle.ts` (the only writer of `status` and refund columns) that revokes the verification and records the refund, run from Jason's approval.
+- Every patient-facing confirmation is sent only after the action returns success. A failure leaves the case open and flagged with the error.
+
+## 6. Workflow actions
+
+The LLM calls no tools. Each intent in section 4 maps to one workflow in `src/lib/email-agent/workflows/`, and workflows call these plain TypeScript functions. Each function checks its own preconditions in code.
+
+Identity and lookup:
+
+- `verifyPatient(firstName, lastName, dob)` matches against submissions linked to the case. Returns `verified`, `not_verified` or `ambiguous`, never patient data. Like the voice agent's verify tool. The sender address on file is enough for status questions; resending to an address not on file needs the full check.
+- `getSubmissionStatus()` returns status, dates, purpose and what was sent when, for a verified submission only.
+- `findCaseHistory()` returns the case's messages across email, SMS and merged threads.
+
+Actions (run immediately):
+
+- `resendNote()` and `reissueNote(kind, value)` with `kind` in DOB, PURPOSE, NAME_SPELLING. Both refuse unless the submission is APPROVED.
+
+Queue (create an item, change nothing):
+
+- `proposeChange(kind, details, summary)` for DATES, EXTENSION, DIAGNOSIS.
+- `requestRefund(reason, details)`.
+- `submitMaybeReply(summary)`.
+- `createFormRequest(attachmentId, details)`.
+- `sendToJason(reason, modelGuesses)`: the default for anything the gate or a check refuses.
+
+Replies:
+
+- `replyWithTemplate(templateId, slots)`: slots typed per template.
+- `replyFaq(text, faqIds)`: LLM text, allowed only when it cites approved FAQ entries.
+- `askPatient(question)`: LLM-written clarifying question; the case waits on the patient.
+
+## 7. Guardrails
+
+1. **Safety check first** (section 3, step 4), before classification, tuned to over-flag.
+2. **Workflow actions enforce policy in code**: identity, submission status, under-18, the 7-day rule, and "no refund without Jason".
+3. **The gate** (section 3, step 6): no workflow runs on a low-probability or split verdict, or for an intent that is switched off. Unsure always means Jason.
+4. **Typed replies.** Most replies are approved templates with typed slots. Free text is limited to FAQ answers and clarifying questions.
+5. **Reply check before send.** Rules: no "sent", "updated", "refunded" or "processed" wording unless a matching action succeeded in this run; no refund offer; no patient data to an unverified sender; no diagnosis or medical advice; length limit. Then a second, cheaper model call grades the reply against the policy. Either failure → flag, send nothing.
+6. **Kill switches.** Each workflow in section 4 can be turned off without a deploy (a settings row). Off → those emails are flagged.
+7. **Human takeover.** A pause button per case. While paused the agent does not reply; staff reply from the case page.
+8. **Rate limits.** At most N agent replies per case per day; a loop between our address and an auto-responder stops and flags.
+9. **Audit.** Every model verdict, extraction, action, reply check and sent message is stored on the case.
+
+## 8. Data model
+
+Proposed tables, each with a lifecycle module in `src/db` written in the same pattern as `src/db/sms-support-lifecycle.ts` (named steps, guarded `UPDATE`, typed refusals, database tests):
+
+- `support_cases`: one per patient issue, any channel. Replaces `sms_support_tickets`: status (OPEN, WAITING_PATIENT, WAITING_DOCTOR, NEEDS_HUMAN, PAUSED, CLOSED), urgent flag, linked submission, verified state, summary, flag reason. The SMS bot's menu state moves to a column on the case.
+- `support_messages`: every inbound and outbound message on a case, with channel (EMAIL, SMS), Gmail message and thread ids or the `sms_messages` row.
+- `support_jobs`: the agent's job queue, generalized from `sms_support_jobs`.
+- `change_requests`: the Changes for Review queue. Kind (DATES, EXTENSION, DIAGNOSIS, REFUND, MAYBE_REPLY), the proposed values, AI summary, status (PENDING, NEEDS_INFO, APPROVED, DECLINED, APPLIED, FAILED), decided by and when.
+- `form_requests`: the Forms queue. Stored PDF, status (REQUESTED, RECEIVED, COMPLETED, SENT), requested, completed and sent times.
+- `gmail_sync`: the mailbox's last history id, so each poll reads only what is new.
+- `support_email_messages`: each stored customer email, keyed by Gmail message id (added with the Gmail poller). It folds into `support_messages` when cases land.
+
+Merging `sms_support_tickets` into `support_cases` means updating the SMS code, its tests and the `local/sms-lifecycle-owner` lint rule, which names the old tables. That is a migration project of its own (phase 1).
+
+Form PDFs are the first files we store. They need a private GCS bucket. Open question for the CTO: the bucket and its retention.
+
+## 9. Dashboard work
+
+Agent-related:
+
+- **Changes for Review**: works like the pending review queue. Shows the original intake form with a callout box at the top (the requested change, the reason, the AI summary). Buttons: Approve, Decline, Request more info. Approve runs the reissue or the void and refund, then the agent emails the patient.
+- **Forms**: the PDF, the email thread, prefilled patient basics. Jason completes the form, uploads it, and marks it sent to the patient and employer; it is emailed through Resend.
+- **Flagged**: everything the agent could not resolve, urgent first.
+- **Case page**: the conversation across email and SMS, the agent's actions, the pause button, and a reply box.
+
+Independent of the agent, can ship first:
+
+- New maybe reasons: Seizures and Fever, with the client's questions (`src/lib/maybe-reasons.ts`).
+- New approval options: approve with suicidal-thoughts resources (stays flagged for follow-up), approve with 60-day warning, approve with ER warning.
+
+## 10. Models and evaluation
+
+- **Safety and classification**: Telnyx decision models (`noul` for safety, `choice` for intent). `telnyx/decision-flash` by default for cost and speed; `telnyx/decision-pro` where the eval shows it is needed, such as long threads. A decision model returns a probability for each label, which is the confidence signal the gate needs; an LLM's own confidence is not reliable. A second model as a juror is added only if the eval shows it helps.
+- **Extraction and free text**: an LLM on Telnyx through the AI SDK. GLM-5.3 (already used by the data agent) or Kimi K3, picked on the extraction test.
+- **Test set**: the week of Nov 28 – Dec 4: 1,036 labelled threads (section 1). Before go-live, a person confirms the labels for the intents being switched on, starting with the 168 marked unsure.
+- **Measure**: run the decision model on every labelled thread; per intent, precision and recall at each threshold, and how many threads would go to Jason. Pick each threshold for near-perfect precision; recall can grow later.
+- **Extraction test**: for each switched-on intent, the extracted fields against the true values.
+- **Gate**: an intent's workflow turns on only when its precision meets the agreed bar (Q7) with zero unsafe replies. The test runs in CI on question, template or workflow changes, and every new label from Jason's queue joins it.
+
+## 11. Phases
+
+| Phase | Ships                                                                                                                                                                      |
+| ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 0     | Maybe reasons and approval options (section 9). Gmail ingestion and storage, no replies. Replay harness and test set.                                                      |
+| 1     | `support_cases` model, SMS migrated onto it. Agent live for FAQ, status, resend, date-policy templates, MAYBE replies and reminders, emergencies, Flagged queue, takeover. |
+| 2     | Auto reissues (DOB, purpose, name, guardian). Changes for Review with dates, extensions, diagnosis and refunds, plus void with refund. 24-hour follow-ups.                 |
+| 3     | Forms queue and form storage. SMS and email case linking and auto-close.                                                                                                   |
+
+## 12. Open questions for the client
+
+- Q1. Name changes: the client lists them as automatic. Only a spelling fix is automatic here; a different name is flagged. OK?
+- Q2. Identity: first name, last name and DOB are printed on the note. Enough to resend to a new address?
+- Q3. Forms: which form types besides Amazon? Which get the "cannot assist" reply? Should we prefill them? Who sends the completed form to the employer, and how?
+- Q4. Missing templates: duplicate submission, Stripe receipt, emergency safety reply, flag acknowledgement, guardian authorization.
+- Q5. Emergencies: who is alerted, how, and after hours?
+- Q6. Business hours and holidays, and the exact offline wording.
+- Q7. The accuracy bar before a workflow goes live.
+- Q8. MAYBE reminders every 24 hours: is there a limit, or do they stop after some days?
+
+## 13. Needed from Kyle
+
+- [x] Past email threads for the test set: one week labelled (section 1). Labels for the first intents still need a person to confirm them.
+- [ ] Google Workspace: a service account with domain-wide delegation to read and send as `hello@onlinedoctornote.com`.
+- [ ] A demo Gmail inbox for staging, so no patient email reaches the staging database.
+- [ ] A Telnyx inference key on this machine for local evals.
+- [ ] Confirmation that the Telnyx BAA covers the inference API, not only voice and SMS.
+- [ ] Business hours.
+- [ ] Client answers to section 12.
+- [ ] CTO review of sections 5 and 8.
+
+## Appendix: the same agent on a general-purpose harness
+
+What if, instead of the design above, we ran a general-purpose agent, like a Grok bot, an OpenClaw-style bot, or the Claude Agent SDK, that watches the inbox and decides what to do on its own?
+
+What it would look like:
+
+- A separate long-running service, outside the app.
+- The policy as a prose file (skills or a playbook) instead of the catalog in section 4 and typed templates.
+- Gmail access through the harness's own connector.
+- The app's actions exposed to it as tools, most likely an MCP server. Because only `src/db` may touch the database, that means new authenticated API routes in this app for every tool.
+- The bot reads, reasons, calls tools and sends replies in one open-ended loop.
+
+What we would gain:
+
+- Faster first prototype. Policy edits are prose, not code.
+- Handles odd emails more gracefully.
+
+What we would lose or still have to build:
+
+- The tools, queues, dashboard columns, resend and void, and case model are the same work either way. They are most of this project. The harness is the thin part.
+- Guardrails move into the prompt unless the tools enforce them, so they need the same checks as the actions in section 6 anyway.
+- A reply check before send is harder: most harnesses send through their own connector.
+- Harder to test: open-ended loops give less repeatable results, so the replay gate in section 10 is weaker.
+- Another service to deploy and watch, and for Grok or any hosted model outside Telnyx, another vendor handling patient data and needing a BAA.
+
+Recommendation: build the classify-then-workflow design in the app. Keep the workflow actions as plain functions with their checks inside, so that if we want a general-purpose harness later, wrapping them in an MCP server is a small step.

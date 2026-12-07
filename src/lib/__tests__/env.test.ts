@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { env, googleAdsAccount, serverEnvProblems, telnyxSmsSender } from '@/lib/env'
+import {
+  env,
+  gmailPollMailbox,
+  googleAdsAccount,
+  serverEnvProblems,
+  telnyxSmsSender,
+} from '@/lib/env'
 import { publicEnv } from '@/lib/public-env'
 
 describe('server env', () => {
@@ -126,6 +132,46 @@ describe('server env', () => {
     vi.stubEnv('GOOGLE_ADS_CUSTOMER_ID', '767-875-4198')
     expect(() => env.GOOGLE_ADS_CUSTOMER_ID).toThrow(
       'Environment variable GOOGLE_ADS_CUSTOMER_ID is invalid'
+    )
+  })
+
+  it('turns the Gmail poller off until both Gmail vars are set', () => {
+    expect(gmailPollMailbox()).toBeNull()
+
+    vi.stubEnv('GMAIL_POLL_MAILBOX', 'demo@example.test')
+    vi.stubEnv(
+      'GMAIL_SERVICE_ACCOUNT_KEY',
+      JSON.stringify({
+        type: 'service_account',
+        client_email: 'poller@example.test',
+        private_key: 'KEY',
+      })
+    )
+    expect(gmailPollMailbox()).toEqual({
+      mailbox: 'demo@example.test',
+      clientEmail: 'poller@example.test',
+      privateKey: 'KEY',
+    })
+  })
+
+  it('fails loudly at startup when only one Gmail var is set or the key is not a service account key', () => {
+    vi.stubEnv('GMAIL_POLL_MAILBOX', 'demo@example.test')
+
+    expect(() => gmailPollMailbox()).toThrow(
+      'GMAIL_POLL_MAILBOX and GMAIL_SERVICE_ACCOUNT_KEY must be set together'
+    )
+    expect(serverEnvProblems()).toEqual([
+      'GMAIL_POLL_MAILBOX and GMAIL_SERVICE_ACCOUNT_KEY must be set together',
+    ])
+
+    vi.stubEnv('GMAIL_SERVICE_ACCOUNT_KEY', 'not json')
+    expect(() => env.GMAIL_SERVICE_ACCOUNT_KEY).toThrow(
+      'Environment variable GMAIL_SERVICE_ACCOUNT_KEY is invalid: must be a service account key in JSON'
+    )
+
+    vi.stubEnv('GMAIL_SERVICE_ACCOUNT_KEY', JSON.stringify({ client_email: 'poller@example.test' }))
+    expect(() => env.GMAIL_SERVICE_ACCOUNT_KEY).toThrow(
+      'Environment variable GMAIL_SERVICE_ACCOUNT_KEY is invalid'
     )
   })
 

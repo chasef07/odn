@@ -12,8 +12,21 @@ export function isAgentConfigured(): boolean {
 }
 
 export function agentModel(): LanguageModel {
+  return telnyxModel(false)
+}
+
+export function structuredOutputModel(): LanguageModel {
+  return telnyxModel(true)
+}
+
+function telnyxModel(supportsStructuredOutputs: boolean): LanguageModel {
   const apiKey = env.TELNYX_INFERENCE_API_KEY
   if (!apiKey) throw new Error('TELNYX_INFERENCE_API_KEY is not set')
-  const telnyx = createOpenAICompatible({ name: 'telnyx', baseURL: TELNYX_INFERENCE_URL, apiKey })
+  const telnyx = createOpenAICompatible({
+    name: 'telnyx',
+    baseURL: TELNYX_INFERENCE_URL,
+    apiKey,
+    supportsStructuredOutputs,
+  })
   return telnyx(AGENT_MODEL_ID)
 }

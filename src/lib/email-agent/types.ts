@@ -1,0 +1,60 @@
+import type { ActiveNoteVerification, EmailAgentSubmission } from '@/db/email-agent'
+import type { DateOnly, Instant } from '@/lib/dates'
+import type {
+  ClassifyInput,
+  GateResult,
+  IntentVerdict,
+  SafetyVerdict,
+} from '@/lib/email-agent/classify'
+import type { NoteStatusExtraction } from './extract'
+import type { Reply } from './templates'
+
+export type InboundEmail = {
+  gmailMessageId: string
+  threadId: string
+  from: string
+  subject: string
+  bodyText: string
+  receivedAt: string
+  lastSystemEmail: 'maybe' | 'approval' | 'denial' | 'payment' | 'update' | null
+}
+
+export type ActionRecord = {
+  name: string
+  input: unknown
+  executed: boolean
+  result?: unknown
+  error?: string
+}
+
+export type Outcome = {
+  safety: SafetyVerdict
+  intent: IntentVerdict | null
+  gate: GateResult | null
+  extracted: Record<string, unknown> | null
+  actions: ActionRecord[]
+  reply: Reply | null
+  toJason: { reason: string } | null
+}
+
+export type SubmissionQuery =
+  | { by: 'reference'; email: string; reference: string }
+  | { by: 'email'; email: string }
+  | { by: 'identity'; firstName: string; lastName: string; dateOfBirth: DateOnly }
+
+export type ResendNoteInput = { submissionId: string; verificationId: string }
+export type ResendNoteResult = { submissionId: string; verificationId: string }
+
+export type WorkflowDeps = {
+  checkSafety: (input: ClassifyInput) => Promise<SafetyVerdict>
+  classifyIntent: (input: ClassifyInput) => Promise<IntentVerdict>
+  extract: (email: InboundEmail) => Promise<NoteStatusExtraction>
+  findSubmissions: (query: SubmissionQuery) => Promise<EmailAgentSubmission[]>
+  getActiveVerification: (submissionId: string) => Promise<ActiveNoteVerification | null>
+  resendNote: (input: ResendNoteInput) => Promise<ResendNoteResult>
+  now: () => Instant
+}
+
+export type Mode = 'dry-run' | 'live'
+
+export type WorkflowResult = Pick<Outcome, 'actions' | 'reply' | 'toJason'>
