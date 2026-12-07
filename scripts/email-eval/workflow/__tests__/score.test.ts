@@ -9,6 +9,7 @@ const expected: ExpectedOutcome = {
   toJason: null,
   actions: [{ name: 'resendNote', input: { submissionId: 's1' }, executed: false }],
   replyTemplateId: 'note_resent',
+  replySlotsFilled: {},
   extracted: { reference: 'A1B2C3D4', firstName: null, lastName: null, dateOfBirth: null },
 }
 
@@ -130,7 +131,32 @@ describe('scoreOutcome', () => {
   it('reports the tag and reply as null when the outcome has none', () => {
     const score = scoreOutcome(expected, outcome({ intent: null, reply: null }), 'dry-run', [])
     expect(score.tag).toEqual({ pass: false, expected: 'note_status', actual: null })
-    expect(score.reply).toEqual({ pass: false, expected: 'note_resent', actual: null })
+    expect(score.reply).toEqual({
+      pass: false,
+      expected: { templateId: 'note_resent', slotsFilled: {} },
+      actual: null,
+    })
+  })
+})
+
+describe('reply slots', () => {
+  const awaiting = (offlineLine: string) =>
+    outcome({ reply: { templateId: 'awaiting_review', slots: { offlineLine }, text: '' } })
+  const want = (filled: boolean) => ({
+    ...expected,
+    replyTemplateId: 'awaiting_review',
+    replySlotsFilled: { offlineLine: filled },
+  })
+
+  it('checks that each named slot is filled or empty', () => {
+    expect(passes(awaiting('Our staff is offline.'), want(true)).reply).toBe(true)
+    expect(passes(awaiting(''), want(false)).reply).toBe(true)
+    expect(passes(awaiting('  '), want(true)).reply).toBe(false)
+    expect(passes(awaiting('Offline.'), want(false)).reply).toBe(false)
+    expect(
+      passes(outcome({ reply: { templateId: 'awaiting_review', slots: {}, text: '' } }), want(true))
+        .reply
+    ).toBe(false)
   })
 })
 

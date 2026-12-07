@@ -9,7 +9,14 @@ import {
 } from '../evaluate'
 import { parseScenarios, readScenarios, type Scenario } from '../scenarios'
 import { processEmail as standIn } from '../stand-in-pipeline'
+import { parseDateOnly, type DateOnly } from '../../../../src/lib/dates'
 import { buildWorld, fakeModels } from '../world'
+
+function day(value: string): DateOnly {
+  const parsed = parseDateOnly(value)
+  if (!parsed) throw new Error(value)
+  return parsed
+}
 
 const SCENARIOS = join(__dirname, '..', 'scenarios.jsonl')
 
@@ -31,10 +38,10 @@ describe('committed scenarios', () => {
     has((s) => status(s, 'APPROVED') && s.expected.replyTemplateId === 'note_resent')
     has((s) => s.expected.toJason === 'unverified sender')
     has((s) => s.world.resendFails && s.expected.toJason === 'resend failed')
-    has((s) => s.expected.replyTemplateId === 'awaiting_review')
-    has((s) => s.expected.replyTemplateId === 'awaiting_review_offline')
-    has((s) => s.expected.replyTemplateId === 'maybe_question')
-    has((s) => s.expected.toJason === 'denied')
+    has((s) => s.expected.replySlotsFilled.offlineLine === false)
+    has((s) => s.expected.replySlotsFilled.offlineLine === true)
+    has((s) => s.expected.replyTemplateId === 'maybe_repeat')
+    has((s) => s.expected.toJason === 'submission DENIED')
     has((s) => s.expected.replyTemplateId === 'ask_reference')
     has((s) => s.expected.replyTemplateId === 'ask_which_submission')
     has((s) => s.expected.toJason === 'emergency')
@@ -88,28 +95,62 @@ describe('parseScenarios', () => {
 })
 
 describe('world', () => {
-  it('matches submissions on every given field, case-insensitively', async () => {
+  it('answers each kind of lookup like the database does', async () => {
     const { deps } = buildWorld(await scenario('approved-on-file'))
-    expect(await deps.findSubmissions({ email: 'JORDAN.VALE@example.com' })).toHaveLength(1)
-    expect(await deps.findSubmissions({ reference: 'a1b2c3d4' })).toHaveLength(1)
+    const email = 'JORDAN.VALE@example.com'
+    expect(await deps.findSubmissions({ by: 'email', email })).toHaveLength(1)
+    expect(await deps.findSubmissions({ by: 'email', email: 'other@example.com' })).toHaveLength(0)
     expect(
-      await deps.findSubmissions({
-        firstName: 'jordan',
-        lastName: 'vale',
-        dateOfBirth: '1991-03-14',
-      })
+      await deps.findSubmissions({ by: 'reference', email, reference: 'A1B2C3D4' })
     ).toHaveLength(1)
     expect(
-      await deps.findSubmissions({ email: 'jordan.vale@example.com', dateOfBirth: '1991-03-15' })
+      await deps.findSubmissions({
+        by: 'reference',
+        email: 'other@example.com',
+        reference: 'A1B2C3D4',
+      })
     ).toHaveLength(0)
+    expect(
+      await deps.findSubmissions({ by: 'reference', email, reference: 'FFFFFFFF' })
+    ).toHaveLength(0)
+    const identity = (dateOfBirth: string, firstName = 'jordan') =>
+      deps.findSubmissions({
+        by: 'identity',
+        firstName,
+        lastName: 'VALE',
+        dateOfBirth: day(dateOfBirth),
+      })
+    expect(await identity('1991-03-14')).toHaveLength(1)
+    expect(await identity('1991-03-15')).toHaveLength(0)
+    expect(await identity('1991-03-14', 'Jo')).toHaveLength(0)
+  })
+
+  it('returns database-shaped rows and the active verification', async () => {
+    const { deps } = buildWorld(await scenario('maybe-status'))
+    const [row] = await deps.findSubmissions({ by: 'email', email: 'lee.harper@example.com' })
+    expect(row).toMatchObject({
+      status: 'MAYBE',
+      maybeReason: 'MORE_INFO_NEEDED',
+      maybeApprovedDays: null,
+    })
+    expect(row.createdAt).toBeInstanceOf(Date)
+    expect(row.maybeEmailSentAt).toBeInstanceOf(Date)
+    expect(await deps.getActiveVerification(row.id)).toMatchObject({ id: `verification-${row.id}` })
+    const none = buildWorld(await scenario('approved-no-verification'))
+    const [unverified] = await none.deps.findSubmissions({
+      by: 'email',
+      email: 'quinn.marsh@example.com',
+    })
+    expect(await none.deps.getActiveVerification(unverified.id)).toBeNull()
   })
 
   it('records resend calls and fails them when the world says so', async () => {
     const ok = buildWorld(await scenario('approved-resend-live-ok'))
-    await ok.deps.resendNote('x')
+    const input = { submissionId: 'x', verificationId: 'v' }
+    expect(await ok.deps.resendNote(input)).toEqual(input)
     expect(ok.resendCalls).toEqual(['x'])
     const failing = buildWorld(await scenario('approved-resend-fails'))
-    await expect(failing.deps.resendNote('y')).rejects.toThrow('synthetic resend failure')
+    await expect(failing.deps.resendNote(input)).rejects.toThrow('synthetic resend failure')
   })
 
   it('fakes models from the expected outcome and the overrides', async () => {
@@ -126,7 +167,7 @@ describe('world', () => {
 describe('runScenario', () => {
   it('fails the actions check when a pipeline calls resendNote in dry-run', async () => {
     const leaky: ProcessEmail = async (email, deps, opts) => {
-      await deps.resendNote('leak')
+      await deps.resendNote({ submissionId: 'leak', verificationId: 'leak' })
       return standIn(email, deps, opts)
     }
     const result = await runScenario(
@@ -183,7 +224,9 @@ describe('report', () => {
     const markdown = renderWorkflowMarkdown(report)
     expect(markdown).toContain('| reply | 1/2 | 50.0% |')
     expect(markdown).toContain('**pending-in-hours**')
-    expect(markdown).toContain('- reply: expected `"awaiting_review"`, got `"wrong"`')
+    expect(markdown).toContain(
+      '- reply: expected `{"templateId":"awaiting_review","slotsFilled":{"offlineLine":false}}`, got `{"templateId":"wrong","slotsFilled":{"offlineLine":false}}`'
+    )
     expect(markdown).not.toContain('- tag:')
     expect(markdown).toContain('Time 1.5s')
   })

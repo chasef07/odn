@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises'
 import { z } from 'zod'
 import { INTENT_TAGS, LAST_SYSTEM_EMAILS } from '../contract'
-import { SUBMISSION_STATUSES } from './contract'
+import { SubmissionStatus } from '../../../src/db/types'
 
 const SYNTHETIC_EMAIL = /^[^@\s<>]+@example\.com$/
 const isoInstant = z.iso.datetime()
@@ -34,12 +34,15 @@ export const scenarioSchema = z.strictObject({
     submissions: z.array(
       z.strictObject({
         id: z.uuid(),
-        status: z.enum(SUBMISSION_STATUSES),
+        status: z.enum(SubmissionStatus),
         email: syntheticAddress,
         firstName: z.string().min(1),
         lastName: z.string().min(1),
         dateOfBirth: isoDate,
         activeVerification: z.boolean(),
+        createdAt: isoInstant,
+        maybeReason: z.string().nullable(),
+        maybeEmailSentAt: isoInstant.nullable(),
       })
     ),
   }),
@@ -54,6 +57,7 @@ export const scenarioSchema = z.strictObject({
       })
     ),
     replyTemplateId: z.string().min(1).nullable(),
+    replySlotsFilled: z.record(z.string(), z.boolean()),
     extracted: fields.nullable(),
   }),
   fakeModels: z

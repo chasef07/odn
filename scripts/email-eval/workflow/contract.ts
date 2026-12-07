@@ -1,4 +1,5 @@
-import type { Instant } from '../../../src/lib/dates'
+import type { NoteVerification, Submission } from '../../../src/db/types'
+import type { DateOnly, Instant } from '../../../src/lib/dates'
 import type {
   ClassifyInput,
   IntentTag,
@@ -43,46 +44,38 @@ export type Outcome = {
   toJason: { reason: string } | null
 }
 
-export const SUBMISSION_STATUSES = [
-  'PENDING_REVIEW',
-  'APPROVED',
-  'DENIED',
-  'MAYBE',
-  'MANUAL',
-] as const
+export type EmailAgentSubmission = Pick<
+  Submission,
+  'id' | 'email' | 'status' | 'maybeReason' | 'maybeApprovedDays' | 'maybeEmailSentAt' | 'createdAt'
+>
 
-export type SubmissionRecord = {
-  id: string
-  reference: string
-  status: (typeof SUBMISSION_STATUSES)[number]
-  email: string
-  firstName: string
-  lastName: string
-  dateOfBirth: string
-}
+export type ActiveNoteVerification = Pick<
+  NoteVerification,
+  'id' | 'medicalRecordNumber' | 'verificationSlug' | 'issueDate'
+>
 
-export type SubmissionQuery = {
-  reference?: string
-  email?: string
-  firstName?: string
-  lastName?: string
-  dateOfBirth?: string
-}
+export type SubmissionQuery =
+  | { by: 'reference'; email: string; reference: string }
+  | { by: 'email'; email: string }
+  | { by: 'identity'; firstName: string; lastName: string; dateOfBirth: DateOnly }
 
-export type NoteStatusFields = {
+export type NoteStatusExtraction = {
   reference: string | null
   firstName: string | null
   lastName: string | null
-  dateOfBirth: string | null
+  dateOfBirth: DateOnly | null
 }
+
+export type ResendNoteInput = { submissionId: string; verificationId: string }
+export type ResendNoteResult = { submissionId: string; verificationId: string }
 
 export type WorkflowDeps = {
   checkSafety: (input: ClassifyInput) => Promise<SafetyVerdict>
   classifyIntent: (input: ClassifyInput) => Promise<IntentVerdict>
-  extract: (email: InboundEmail) => Promise<NoteStatusFields>
-  findSubmissions: (query: SubmissionQuery) => Promise<SubmissionRecord[]>
-  getActiveVerification: (submissionId: string) => Promise<{ id: string } | null>
-  resendNote: (submissionId: string) => Promise<unknown>
+  extract: (email: InboundEmail) => Promise<NoteStatusExtraction>
+  findSubmissions: (query: SubmissionQuery) => Promise<EmailAgentSubmission[]>
+  getActiveVerification: (submissionId: string) => Promise<ActiveNoteVerification | null>
+  resendNote: (input: ResendNoteInput) => Promise<ResendNoteResult>
   now: () => Instant
 }
 

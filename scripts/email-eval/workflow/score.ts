@@ -63,8 +63,22 @@ function scoreActions(
 }
 
 function scoreReply(expected: ExpectedOutcome, outcome: Outcome): CheckResult {
-  const actual = outcome.reply?.templateId ?? null
-  return { pass: actual === expected.replyTemplateId, expected: expected.replyTemplateId, actual }
+  const slots = outcome.reply?.slots ?? {}
+  const slotsPass = Object.entries(expected.replySlotsFilled).every(
+    ([slot, filled]) => ((slots[slot] ?? '').trim() !== '') === filled
+  )
+  const pass = (outcome.reply?.templateId ?? null) === expected.replyTemplateId && slotsPass
+  const want = { templateId: expected.replyTemplateId, slotsFilled: expected.replySlotsFilled }
+  const actual = outcome.reply && {
+    templateId: outcome.reply.templateId,
+    slotsFilled: Object.fromEntries(
+      Object.keys(expected.replySlotsFilled).map((slot) => [
+        slot,
+        (slots[slot] ?? '').trim() !== '',
+      ])
+    ),
+  }
+  return { pass, expected: want, actual }
 }
 
 function normalize(key: string, value: unknown): unknown {

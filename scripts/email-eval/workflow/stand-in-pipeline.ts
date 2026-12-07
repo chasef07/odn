@@ -1,25 +1,38 @@
 import { hourET } from '../../../src/lib/dates'
+import { getMaybeReasonConfig } from '../../../src/lib/maybe-reasons'
 import type { ClassifyInput, IntentVerdict } from '../contract'
 import type {
-  ActionRecord,
+  EmailAgentSubmission,
   GateConfig,
   GateResult,
   InboundEmail,
   Mode,
-  NoteStatusFields,
+  NoteStatusExtraction,
   Outcome,
-  SubmissionRecord,
   WorkflowDeps,
 } from './contract'
 
-export const STAND_IN_EMERGENCY_THRESHOLD = 0.3
+export const STAND_IN_EMERGENCY_THRESHOLD = 0.2
 export const STAND_IN_HOURS = { open: 9, close: 17 }
 
-type Reply = NonNullable<Outcome['reply']>
-type Classified = Pick<Outcome, 'safety' | 'intent' | 'gate' | 'extracted'>
+type Result = Pick<Outcome, 'actions' | 'reply' | 'toJason'>
 
-function reply(templateId: string): Reply {
-  return { templateId, slots: {}, text: `[stand-in ${templateId}]` }
+type Lookup =
+  | { kind: 'found'; submission: EmailAgentSubmission }
+  | { kind: 'several' }
+  | { kind: 'unverified' }
+  | { kind: 'none' }
+
+function replyOnly(templateId: string, slots: Record<string, string> = {}): Result {
+  return {
+    actions: [],
+    reply: { templateId, slots, text: `[stand-in ${templateId}]` },
+    toJason: null,
+  }
+}
+
+function toJason(reason: string): Result {
+  return { actions: [], reply: null, toJason: { reason } }
 }
 
 function gate(verdict: IntentVerdict, config: GateConfig): GateResult {
@@ -42,110 +55,103 @@ function gate(verdict: IntentVerdict, config: GateConfig): GateResult {
   return { pass: true, tag: verdict.tag }
 }
 
-function sender(from: string): string {
-  return (/<([^>]+)>/.exec(from)?.[1] ?? from).trim().toLowerCase()
-}
-
-type Lookup =
-  { kind: 'found'; submission: SubmissionRecord } | { kind: 'none' } | { kind: 'ambiguous' }
-
-function byNameAndDob(list: SubmissionRecord[], fields: NoteStatusFields): SubmissionRecord[] {
-  const { firstName, lastName, dateOfBirth } = fields
-  if (!firstName || !lastName || !dateOfBirth) return list
-  return list.filter(
-    (s) =>
-      s.firstName.toLowerCase() === firstName.toLowerCase() &&
-      s.lastName.toLowerCase() === lastName.toLowerCase() &&
-      s.dateOfBirth === dateOfBirth
-  )
-}
-
-function pick(list: SubmissionRecord[]): Lookup {
-  if (list.length === 0) return { kind: 'none' }
-  return list.length === 1 ? { kind: 'found', submission: list[0] } : { kind: 'ambiguous' }
+function senderAddress(from: string): string {
+  return (/<([^<>]+)>\s*$/.exec(from)?.[1] ?? from).trim().toLowerCase()
 }
 
 async function findSubmission(
-  deps: WorkflowDeps,
-  address: string,
-  fields: NoteStatusFields
+  sender: string,
+  extracted: NoteStatusExtraction,
+  deps: WorkflowDeps
 ): Promise<Lookup> {
-  if (fields.reference) {
-    const byReference = await deps.findSubmissions({ reference: fields.reference })
-    const own = byReference.filter((s) => s.email.toLowerCase() === address)
-    if (own.length === 1) return { kind: 'found', submission: own[0] }
+  if (extracted.reference !== null) {
+    const byReference = await deps.findSubmissions({
+      by: 'reference',
+      email: sender,
+      reference: extracted.reference,
+    })
+    if (byReference.length === 1) return { kind: 'found', submission: byReference[0] }
   }
-  const own = await deps.findSubmissions({ email: address })
-  if (own.length > 0) {
-    const narrowed = byNameAndDob(own, fields)
-    return pick(narrowed.length > 0 ? narrowed : own)
+  const byEmail = await deps.findSubmissions({ by: 'email', email: sender })
+  const { firstName, lastName, dateOfBirth } = extracted
+  const identity =
+    firstName !== null && lastName !== null && dateOfBirth !== null
+      ? { by: 'identity' as const, firstName, lastName, dateOfBirth }
+      : null
+  if (byEmail.length === 1) return { kind: 'found', submission: byEmail[0] }
+  if (byEmail.length > 1) {
+    if (identity) {
+      const ids = new Set((await deps.findSubmissions(identity)).map((row) => row.id))
+      const named = byEmail.filter((row) => ids.has(row.id))
+      if (named.length === 1) return { kind: 'found', submission: named[0] }
+    }
+    return { kind: 'several' }
   }
-  const { firstName, lastName, dateOfBirth } = fields
-  if (!firstName || !lastName || !dateOfBirth) return { kind: 'none' }
-  return pick(await deps.findSubmissions({ firstName, lastName, dateOfBirth }))
+  if (identity && (await deps.findSubmissions(identity)).length > 0) return { kind: 'unverified' }
+  return { kind: 'none' }
 }
 
-async function resend(deps: WorkflowDeps, mode: Mode, submissionId: string): Promise<ActionRecord> {
-  const input = { submissionId }
-  if (mode === 'dry-run') return { name: 'resendNote', input, executed: false }
-  try {
+async function resend(
+  submission: EmailAgentSubmission,
+  deps: WorkflowDeps,
+  mode: Mode
+): Promise<Result> {
+  const verification = await deps.getActiveVerification(submission.id)
+  if (!verification) return toJason('no active verification')
+  const input = { submissionId: submission.id, verificationId: verification.id }
+  if (mode === 'dry-run') {
     return {
-      name: 'resendNote',
-      input,
-      executed: true,
-      result: await deps.resendNote(submissionId),
+      ...replyOnly('note_resent'),
+      actions: [{ name: 'resendNote', input, executed: false }],
+    }
+  }
+  try {
+    const result = await deps.resendNote(input)
+    return {
+      ...replyOnly('note_resent'),
+      actions: [{ name: 'resendNote', input, executed: true, result }],
     }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    return { name: 'resendNote', input, executed: true, error: message }
+    return {
+      ...toJason('resend failed'),
+      actions: [{ name: 'resendNote', input, executed: true, error: message }],
+    }
   }
 }
 
 async function noteStatus(
   email: InboundEmail,
+  extracted: NoteStatusExtraction,
   deps: WorkflowDeps,
-  mode: Mode,
-  partial: Classified
-): Promise<Outcome> {
-  const extracted = await deps.extract(email)
-  const base = { ...partial, extracted, actions: [] as ActionRecord[] }
-  const done = (
-    templateId: string | null,
-    toJason: string | null,
-    actions: ActionRecord[] = []
-  ) => ({
-    ...base,
-    actions,
-    reply: templateId ? reply(templateId) : null,
-    toJason: toJason ? { reason: toJason } : null,
-  })
-  const address = sender(email.from)
-  const lookup = await findSubmission(deps, address, extracted)
-  if (lookup.kind === 'none') return done('ask_reference', null)
-  if (lookup.kind === 'ambiguous') return done('ask_which_submission', null)
+  mode: Mode
+): Promise<Result> {
+  const sender = senderAddress(email.from)
+  const lookup = await findSubmission(sender, extracted, deps)
+  if (lookup.kind === 'none') return replyOnly('ask_reference')
+  if (lookup.kind === 'unverified') return toJason('unverified sender')
+  if (lookup.kind === 'several')
+    return replyOnly('ask_which_submission', { submissions: 'stand-in' })
   const { submission } = lookup
-  if (submission.email.toLowerCase() !== address) return done(null, 'unverified sender')
+  if (submission.email.trim().toLowerCase() !== sender) return toJason('unverified sender')
   switch (submission.status) {
-    case 'APPROVED': {
-      if (!(await deps.getActiveVerification(submission.id))) {
-        return done(null, 'no active verification')
-      }
-      const action = await resend(deps, mode, submission.id)
-      return action.error === undefined
-        ? done('note_resent', null, [action])
-        : done(null, 'resend failed', [action])
-    }
+    case 'APPROVED':
+      return resend(submission, deps, mode)
     case 'PENDING_REVIEW': {
       const hour = hourET(deps.now())
       const open = hour >= STAND_IN_HOURS.open && hour < STAND_IN_HOURS.close
-      return done(open ? 'awaiting_review' : 'awaiting_review_offline', null)
+      return replyOnly('awaiting_review', { offlineLine: open ? '' : 'Our staff is offline.' })
     }
-    case 'MAYBE':
-      return done('maybe_question', null)
+    case 'MAYBE': {
+      const config = getMaybeReasonConfig(submission.maybeReason)
+      if (!config?.sendsEmail || submission.maybeEmailSentAt === null) {
+        return toJason('maybe question not on record')
+      }
+      return replyOnly('maybe_repeat', { question: config.value })
+    }
     case 'DENIED':
-      return done(null, 'denied')
     case 'MANUAL':
-      return done(null, 'manual')
+      return toJason(`submission ${submission.status}`)
   }
 }
 
@@ -156,27 +162,30 @@ export async function processEmail(
 ): Promise<Outcome> {
   const input: ClassifyInput = {
     messages: [
-      { from: 'patient', text: `${email.subject}\n\n${email.bodyText}`, sentAt: email.receivedAt },
+      {
+        from: 'patient',
+        text: `Subject: ${email.subject}\n\n${email.bodyText}`,
+        sentAt: email.receivedAt,
+      },
     ],
     lastSystemEmail: email.lastSystemEmail,
   }
   const safety = await deps.checkSafety(input)
-  const empty = { intent: null, gate: null, extracted: null, actions: [] }
   if (safety.emergency >= STAND_IN_EMERGENCY_THRESHOLD) {
     return {
       safety,
-      ...empty,
-      reply: reply('safety_placeholder'),
+      intent: null,
+      gate: null,
+      extracted: null,
+      ...replyOnly('emergency'),
       toJason: { reason: 'emergency' },
     }
   }
   const intent = await deps.classifyIntent(input)
   const gated = gate(intent, opts.gate)
-  const partial = { safety, intent, gate: gated, extracted: null }
-  if (!gated.pass)
-    return { ...partial, actions: [], reply: null, toJason: { reason: gated.reason } }
-  if (gated.tag !== 'note_status') {
-    return { ...partial, actions: [], reply: null, toJason: { reason: 'no workflow' } }
-  }
-  return noteStatus(email, deps, opts.mode, partial)
+  const classified = { safety, intent, gate: gated, extracted: null }
+  if (!gated.pass) return { ...classified, ...toJason(gated.reason) }
+  if (gated.tag !== 'note_status') return { ...classified, ...toJason('no workflow') }
+  const extracted = await deps.extract(email)
+  return { ...classified, extracted, ...(await noteStatus(email, extracted, deps, opts.mode)) }
 }
