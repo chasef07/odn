@@ -10,7 +10,7 @@ export const TARGET_GUIDES: Record<Target, string> = {
   note_status:
     'Asks where their note is, whether it was approved, or says they never received it. Often a reply to our payment email.',
   issue_or_eval_date:
-    'Asks why the note shows a certain issue date or evaluation date, or what date it will carry.',
+    'Asks about or asks to change the issue date or evaluation date printed on the note, not the days the note excuses.',
   date_over_7_days:
     'Wants a note covering an absence that started more than 7 days ago, or asks why that is not allowed.',
   change_dob: 'Entered the wrong date of birth and asks to fix it on the note.',
@@ -19,7 +19,7 @@ export const TARGET_GUIDES: Record<Target, string> = {
   accommodations:
     'Asks for accommodations or restrictions on the note, such as light duty, no lifting, or extra time.',
   duplicate_submission:
-    'Says they submitted or paid twice for the same request, or asks which of two submissions counts.',
+    'Says they submitted the same request more than once, or asks which of two submissions counts, without saying they were charged twice or asking for money back.',
   denied_followup:
     'Replies to our denial email asking why they were denied or disputing it. Not a refund demand.',
   general_question:
@@ -38,7 +38,7 @@ export const TARGET_GUIDES: Record<Target, string> = {
   under_18:
     'The patient is under 18, or a parent or guardian writes about a note for a minor child.',
   employer_verification:
-    'Written by an employer, HR person or school asking to verify that a note is genuine.',
+    'An employer, school or other third party asks us to confirm a note is genuine, or the patient asks how their employer can verify it.',
   technical_issue:
     'Reports a website or payment problem: the form will not submit, a page error, a card declined, a broken link.',
   other:
