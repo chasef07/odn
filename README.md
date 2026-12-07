@@ -229,17 +229,18 @@ To run part of the tests, use `npm run test:unit` for the tests that need no dat
 
 `src/lib/env.ts` defines each server variable and `src/lib/public-env.ts` defines the two public ones. `.env.example` lists them all with placeholder values.
 
-| Group          | Variables                                                                                                                                                                                                               |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Database       | `DATABASE_URL`                                                                                                                                                                                                          |
-| Stripe         | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_ID`. The offer prices `STRIPE_FRIENDS_FAMILY_PRICE_ID` and `STRIPE_DOCTOR_10_PRICE_ID` are optional.                                                        |
-| Resend         | `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET`, `RESEND_FROM_EMAIL`                                                                                                                                                          |
-| Telnyx         | `TELNYX_SMS_ENABLED`. When it is `true`, also `TELNYX_API_KEY` and `TELNYX_FROM_NUMBER`. The webhook is on by default and rejects every event without `TELNYX_PUBLIC_KEY`. `TELNYX_WEBHOOK_ENABLED=false` turns it off. |
-| Auth and crons | `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` (the app's own origin), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ADMIN_EMAILS` (comma-separated doctor emails), `CRON_SECRET`                                               |
-| Note content   | `DOCTOR_NAME`, `DOCTOR_CREDENTIALS`, `DOCTOR_SIGNATURE_URL`, `DOCTOR_NPI` (has a built-in default), `VERIFICATION_BASE_URL` (the host in QR codes and verification links)                                               |
-| Intake         | `INTAKE_VALIDATION_ENFORCED`, `false` when unset                                                                                                                                                                        |
-| Data agent     | `ANALYTICS_DATABASE_URL` and `TELNYX_INFERENCE_API_KEY` turn it on. `GOOGLE_ADS_CUSTOMER_ID` (10 digits) and `GOOGLE_ADS_QUOTA_PROJECT`, set together, add the read-only Google Ads tool.                               |
-| Public         | `NEXT_PUBLIC_SITE_URL`, `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY`. These two are the only ones `next build` needs.                                                                                                           |
+| Group          | Variables                                                                                                                                                                                                                  |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Database       | `DATABASE_URL`                                                                                                                                                                                                             |
+| Stripe         | `STRIPE_SECRET_KEY`, `STRIPE_WEBHOOK_SECRET`, `STRIPE_PRICE_ID`. The offer prices `STRIPE_FRIENDS_FAMILY_PRICE_ID` and `STRIPE_DOCTOR_10_PRICE_ID` are optional.                                                           |
+| Resend         | `RESEND_API_KEY`, `RESEND_WEBHOOK_SECRET`, `RESEND_FROM_EMAIL`                                                                                                                                                             |
+| Telnyx         | `TELNYX_SMS_ENABLED`. When it is `true`, also `TELNYX_API_KEY` and `TELNYX_FROM_NUMBER`. The webhook is on by default and rejects every event without `TELNYX_PUBLIC_KEY`. `TELNYX_WEBHOOK_ENABLED=false` turns it off.    |
+| Auth and crons | `BETTER_AUTH_SECRET`, `BETTER_AUTH_URL` (the app's own origin), `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `ADMIN_EMAILS` (comma-separated doctor emails), `CRON_SECRET`                                                  |
+| Note content   | `DOCTOR_NAME`, `DOCTOR_CREDENTIALS`, `DOCTOR_SIGNATURE_URL`, `DOCTOR_NPI` (has a built-in default), `VERIFICATION_BASE_URL` (the host in QR codes and verification links)                                                  |
+| Intake         | `INTAKE_VALIDATION_ENFORCED`, `false` when unset                                                                                                                                                                           |
+| Email agent    | `EMAIL_AGENT_PLAYGROUND=true` shows the admin page `/admin/email-agent`. `EMAIL_AGENT_PLAYGROUND_LIVE=true` also allows its `live` mode, which really resends a note. Both are `false` when unset and set on staging only. |
+| Data agent     | `ANALYTICS_DATABASE_URL` and `TELNYX_INFERENCE_API_KEY` turn it on. `GOOGLE_ADS_CUSTOMER_ID` (10 digits) and `GOOGLE_ADS_QUOTA_PROJECT`, set together, add the read-only Google Ads tool.                                  |
+| Public         | `NEXT_PUBLIC_SITE_URL`, `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY`. These two are the only ones `next build` needs.                                                                                                              |
 
 Generate `CRON_SECRET` with `openssl rand -hex 32` and `BETTER_AUTH_SECRET` with `openssl rand -base64 32`.
 
