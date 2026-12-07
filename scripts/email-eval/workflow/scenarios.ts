@@ -1,7 +1,9 @@
 import { readFile } from 'node:fs/promises'
 import { z } from 'zod'
-import { INTENT_TAGS, LAST_SYSTEM_EMAILS } from '../contract'
-import { SubmissionStatus } from '../../../src/db/types'
+import { INTENT_TAGS } from '@/lib/email-agent/classify'
+import { SYSTEM_EMAILS } from '@/lib/email-agent/classify/questions'
+import { TEMPLATES, type TemplateId } from '@/lib/email-agent/templates'
+import { SubmissionStatus } from '@/db/types'
 
 const SYNTHETIC_EMAIL = /^[^@\s<>]+@example\.com$/
 const isoInstant = z.iso.datetime()
@@ -26,7 +28,7 @@ export const scenarioSchema = z.strictObject({
     subject: z.string(),
     bodyText: z.string().min(1),
     receivedAt: isoInstant,
-    lastSystemEmail: z.enum(LAST_SYSTEM_EMAILS).nullable(),
+    lastSystemEmail: z.enum(SYSTEM_EMAILS).nullable(),
   }),
   world: z.strictObject({
     now: isoInstant,
@@ -56,7 +58,7 @@ export const scenarioSchema = z.strictObject({
         executed: z.boolean(),
       })
     ),
-    replyTemplateId: z.string().min(1).nullable(),
+    replyTemplateId: z.enum(Object.keys(TEMPLATES) as [TemplateId, ...TemplateId[]]).nullable(),
     replySlotsFilled: z.record(z.string(), z.boolean()),
     extracted: fields.nullable(),
   }),

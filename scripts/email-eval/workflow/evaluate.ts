@@ -1,8 +1,10 @@
-import { INTENT_TAGS, type IntentTag } from '../contract'
-import type { GateConfig, ModelDeps, Outcome, ProcessEmail } from './contract'
+import { INTENT_TAGS, type GateConfig, type IntentTag } from '@/lib/email-agent/classify'
+import type { Outcome, processEmail } from '@/lib/email-agent/pipeline'
 import type { Scenario } from './scenarios'
 import { CHECKS, scoreOutcome, type Check, type ScenarioScore } from './score'
-import { buildWorld, countCalls, fakeModels, type ModelCalls } from './world'
+import { buildWorld, countCalls, fakeModels, type ModelCalls, type ModelDeps } from './world'
+
+export type ProcessEmail = typeof processEmail
 
 export const EVAL_GATE: GateConfig = {
   thresholds: Object.fromEntries(INTENT_TAGS.map((tag) => [tag, 0.7])) as Record<IntentTag, number>,
@@ -24,7 +26,7 @@ export type WorkflowReport = {
   total: number
   models: 'fake' | 'real'
   allChecksPassed: number
-  checks: Record<Check, { passed: number; rate: number }>
+  checks: Record<Check, { passed: number; scored: number; rate: number | null }>
   failures: ScenarioResult[]
   modelCalls: ModelCalls
   durationMs: number
@@ -65,7 +67,13 @@ export async function runScenario(
   return {
     id: scenario.id,
     covers: scenario.covers,
-    score: scoreOutcome(scenario.expected, outcome, scenario.mode, world.resendCalls),
+    score: scoreOutcome(
+      scenario.expected,
+      outcome,
+      scenario.mode,
+      world.resendCalls,
+      models.kind === 'real'
+    ),
     error: null,
     ms: clock() - started,
   }
@@ -80,11 +88,12 @@ export function buildWorkflowReport(
   const total = results.length
   const checks = Object.fromEntries(
     CHECKS.map((check) => {
-      const passed = results.filter((r) => r.score[check].pass).length
-      return [check, { passed, rate: total === 0 ? 0 : passed / total }]
+      const scored = results.filter((r) => r.score[check].pass !== null).length
+      const passed = results.filter((r) => r.score[check].pass === true).length
+      return [check, { passed, scored, rate: scored === 0 ? null : passed / scored }]
     })
   ) as WorkflowReport['checks']
-  const failures = results.filter((r) => CHECKS.some((check) => !r.score[check].pass))
+  const failures = results.filter((r) => CHECKS.some((check) => r.score[check].pass === false))
   return {
     total,
     models,
@@ -128,17 +137,24 @@ export function renderWorkflowMarkdown(report: WorkflowReport): string {
   const lines = [
     `## Workflow eval (${report.models} models)`,
     '',
-    `${report.total} scenarios, ${report.allChecksPassed} pass every check. ` +
+    `${report.total} scenarios, ${report.allChecksPassed} pass every scored check. ` +
       `Time ${(report.durationMs / 1000).toFixed(1)}s. ` +
       `Model calls: checkSafety ${report.modelCalls.checkSafety}, ` +
       `classifyIntent ${report.modelCalls.classifyIntent}, extract ${report.modelCalls.extract}. ` +
       'Cost: the deps report no usage, so cost is the calls above times their price.',
     '',
+    ...(report.models === 'fake'
+      ? [
+          "Fake models answer from each scenario's expected values, so this run tests routing only: tag and extracted are not scored.",
+          '',
+        ]
+      : []),
     '| Check | Passed | Rate |',
     '| --- | ---: | ---: |',
-    ...CHECKS.map(
-      (check) =>
-        `| ${check} | ${report.checks[check].passed}/${report.total} | ${percent(report.checks[check].rate)} |`
+    ...CHECKS.map((check) =>
+      report.checks[check].rate === null
+        ? `| ${check} | not scored | |`
+        : `| ${check} | ${report.checks[check].passed}/${report.checks[check].scored} | ${percent(report.checks[check].rate)} |`
     ),
     '',
   ]
@@ -151,7 +167,7 @@ export function renderWorkflowMarkdown(report: WorkflowReport): string {
     lines.push(`**${failure.id}** (${failure.covers})`, '')
     for (const check of CHECKS) {
       const result = failure.score[check]
-      if (result.pass) continue
+      if (result.pass !== false) continue
       lines.push(
         `- ${check}: expected \`${show(result.expected)}\`, got \`${show(result.actual)}\``
       )

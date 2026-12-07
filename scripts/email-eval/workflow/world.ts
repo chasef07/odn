@@ -1,11 +1,14 @@
-import { parseDateOnly, parseInstant, type Instant } from '../../../src/lib/dates'
-import { INTENT_TAGS, type IntentTag, type IntentVerdict } from '../contract'
-import type { EmailAgentSubmission, ModelDeps, SubmissionQuery, WorkflowDeps } from './contract'
+import { parseDateOnly, parseInstant, type Instant } from '@/lib/dates'
+import { INTENT_TAGS, type IntentTag, type IntentVerdict } from '@/lib/email-agent/classify'
+import type { SubmissionQuery, WorkflowDeps } from '@/lib/email-agent/pipeline'
 import type { Scenario } from './scenarios'
 
 export const FAKE_PROBABILITY = 0.95
 export const FAKE_EMERGENCY_YES = 0.9
 export const FAKE_EMERGENCY_NO = 0.01
+
+export type ModelDeps = Pick<WorkflowDeps, 'checkSafety' | 'classifyIntent' | 'extract'>
+type EmailAgentSubmission = Awaited<ReturnType<WorkflowDeps['findSubmissions']>>[number]
 
 export type ModelCalls = { checkSafety: number; classifyIntent: number; extract: number }
 

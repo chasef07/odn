@@ -1,11 +1,13 @@
 import { isDeepStrictEqual } from 'node:util'
-import type { Mode, Outcome } from './contract'
+import type { Mode, Outcome } from '@/lib/email-agent/pipeline'
 import type { ExpectedAction, ExpectedOutcome } from './scenarios'
 
 export const CHECKS = ['tag', 'route', 'actions', 'reply', 'extracted'] as const
 export type Check = (typeof CHECKS)[number]
 
-export type CheckResult = { pass: boolean; expected: unknown; actual: unknown }
+export const MODEL_CHECKS: readonly Check[] = ['tag', 'extracted']
+
+export type CheckResult = { pass: boolean | null; expected: unknown; actual: unknown }
 export type ScenarioScore = Record<Check, CheckResult>
 
 const GATE_REASONS = [/ is below its threshold /, / by less than /, / is switched off$/]
@@ -101,17 +103,23 @@ function scoreExtracted(expected: ExpectedOutcome, outcome: Outcome): CheckResul
   return { pass, expected: want, actual }
 }
 
+function notScored(result: CheckResult): CheckResult {
+  return { ...result, pass: null }
+}
+
 export function scoreOutcome(
   expected: ExpectedOutcome,
   outcome: Outcome,
   mode: Mode,
-  resendCalls: string[]
+  resendCalls: string[],
+  scoreModels = true
 ): ScenarioScore {
+  const model = (result: CheckResult) => (scoreModels ? result : notScored(result))
   return {
-    tag: scoreTag(expected, outcome),
+    tag: model(scoreTag(expected, outcome)),
     route: scoreRoute(expected, outcome),
     actions: scoreActions(expected, outcome, mode, resendCalls),
     reply: scoreReply(expected, outcome),
-    extracted: scoreExtracted(expected, outcome),
+    extracted: model(scoreExtracted(expected, outcome)),
   }
 }

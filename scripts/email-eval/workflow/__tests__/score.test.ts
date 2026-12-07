@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import type { Outcome } from '../contract'
+import type { Outcome } from '@/lib/email-agent/pipeline'
 import type { ExpectedOutcome } from '../scenarios'
 import { reasonKind, scoreOutcome } from '../score'
 import { fakeVerdict } from '../world'
@@ -144,7 +144,7 @@ describe('reply slots', () => {
     outcome({ reply: { templateId: 'awaiting_review', slots: { offlineLine }, text: '' } })
   const want = (filled: boolean) => ({
     ...expected,
-    replyTemplateId: 'awaiting_review',
+    replyTemplateId: 'awaiting_review' as const,
     replySlotsFilled: { offlineLine: filled },
   })
 
@@ -157,6 +157,22 @@ describe('reply slots', () => {
       passes(outcome({ reply: { templateId: 'awaiting_review', slots: {}, text: '' } }), want(true))
         .reply
     ).toBe(false)
+  })
+})
+
+describe('model checks', () => {
+  it('leaves tag and extracted unscored when the models are fake', () => {
+    const score = scoreOutcome(
+      expected,
+      outcome({ intent: null, extracted: null }),
+      'dry-run',
+      [],
+      false
+    )
+    expect(score.tag.pass).toBeNull()
+    expect(score.extracted.pass).toBeNull()
+    expect(score.route.pass).toBe(true)
+    expect(score.reply.pass).toBe(true)
   })
 })
 

@@ -1,15 +1,14 @@
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import type { ProcessEmail } from '../contract'
 import {
   buildWorkflowReport,
   renderWorkflowMarkdown,
   runScenario,
-  runWorkflowEval,
+  type ProcessEmail,
 } from '../evaluate'
 import { parseScenarios, readScenarios, type Scenario } from '../scenarios'
-import { processEmail as standIn } from '../stand-in-pipeline'
-import { parseDateOnly, type DateOnly } from '../../../../src/lib/dates'
+import { processEmail } from '@/lib/email-agent/pipeline'
+import { parseDateOnly, type DateOnly } from '@/lib/dates'
 import { buildWorld, fakeModels } from '../world'
 
 function day(value: string): DateOnly {
@@ -47,14 +46,6 @@ describe('committed scenarios', () => {
     has((s) => s.expected.toJason === 'emergency')
     has((s) => s.expected.toJason === 'gate')
     has((s) => s.expected.toJason === 'no workflow')
-  })
-
-  it('all pass against the stand-in pipeline with fake models', async () => {
-    const report = await runWorkflowEval(await readScenarios(SCENARIOS), standIn, {
-      kind: 'fake',
-    })
-    expect(report.failures).toEqual([])
-    expect(report.allChecksPassed).toBe(report.total)
   })
 })
 
@@ -168,7 +159,7 @@ describe('runScenario', () => {
   it('fails the actions check when a pipeline calls resendNote in dry-run', async () => {
     const leaky: ProcessEmail = async (email, deps, opts) => {
       await deps.resendNote({ submissionId: 'leak', verificationId: 'leak' })
-      return standIn(email, deps, opts)
+      return processEmail(email, deps, opts)
     }
     const result = await runScenario(
       await scenario('approved-on-file'),
@@ -199,7 +190,7 @@ describe('runScenario', () => {
     const fake = fakeModels(await scenario('approved-on-file'))
     await runScenario(
       await scenario('approved-on-file'),
-      standIn,
+      processEmail,
       { kind: 'real', deps: fake },
       counted
     )
@@ -210,24 +201,34 @@ describe('runScenario', () => {
 describe('report', () => {
   it('gives per-check rates and a diff for each failing scenario', async () => {
     const wrongReply: ProcessEmail = async (email, deps, opts) => {
-      const outcome = await standIn(email, deps, opts)
-      return { ...outcome, reply: outcome.reply && { ...outcome.reply, templateId: 'wrong' } }
+      const outcome = await processEmail(email, deps, opts)
+      return {
+        ...outcome,
+        reply: outcome.reply && { ...outcome.reply, templateId: 'maybe_repeat' as const },
+      }
     }
     const results = [
-      await runScenario(await scenario('approved-on-file'), standIn, { kind: 'fake' }, calls()),
+      await runScenario(
+        await scenario('approved-on-file'),
+        processEmail,
+        { kind: 'fake' },
+        calls()
+      ),
       await runScenario(await scenario('pending-in-hours'), wrongReply, { kind: 'fake' }, calls()),
     ]
     const report = buildWorkflowReport(results, 'fake', calls(), 1500)
-    expect(report.checks.reply).toEqual({ passed: 1, rate: 0.5 })
-    expect(report.checks.tag).toEqual({ passed: 2, rate: 1 })
+    expect(report.checks.reply).toEqual({ passed: 1, scored: 2, rate: 0.5 })
+    expect(report.checks.tag).toEqual({ passed: 0, scored: 0, rate: null })
     expect(report.failures.map((f) => f.id)).toEqual(['pending-in-hours'])
     const markdown = renderWorkflowMarkdown(report)
     expect(markdown).toContain('| reply | 1/2 | 50.0% |')
     expect(markdown).toContain('**pending-in-hours**')
     expect(markdown).toContain(
-      '- reply: expected `{"templateId":"awaiting_review","slotsFilled":{"offlineLine":false}}`, got `{"templateId":"wrong","slotsFilled":{"offlineLine":false}}`'
+      '- reply: expected `{"templateId":"awaiting_review","slotsFilled":{"offlineLine":false}}`, got `{"templateId":"maybe_repeat","slotsFilled":{"offlineLine":false}}`'
     )
     expect(markdown).not.toContain('- tag:')
+    expect(markdown).toContain('| tag | not scored | |')
+    expect(markdown).toContain('tests routing only')
     expect(markdown).toContain('Time 1.5s')
   })
 
