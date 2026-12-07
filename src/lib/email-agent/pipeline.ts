@@ -84,7 +84,7 @@ export async function processEmail(
     return {
       safety,
       ...empty,
-      reply: renderTemplate('emergency_placeholder'),
+      reply: renderTemplate('emergency'),
       toJason: { reason: 'emergency' },
     }
   }

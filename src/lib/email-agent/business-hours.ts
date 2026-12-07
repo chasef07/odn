@@ -1,7 +1,7 @@
 import {
   addDays,
   atHourET,
-  formatInstantET,
+  formatDateOnly,
   hourET,
   todayET,
   weekdayET,
@@ -12,7 +12,7 @@ export const BUSINESS_HOURS = {
   openHourET: 9,
   closeHourET: 17,
   isoWeekdays: [1, 2, 3, 4, 5],
-  clientConfirmed: false,
+  status: 'DRAFT: client to confirm',
 } as const
 
 const DAYS_TO_SEARCH = 8
@@ -37,5 +37,6 @@ export function nextOpening(at: Instant): Instant {
 
 export function offlineLine(at: Instant): string {
   if (isWithinBusinessHours(at)) return ''
-  return `\n\nOur staff is offline until ${formatInstantET(nextOpening(at))}.`
+  const opening = formatDateOnly(todayET(nextOpening(at)))
+  return `\n\nOur team is offline right now and will be back at ${BUSINESS_HOURS.openHourET}am Eastern on ${opening}.`
 }

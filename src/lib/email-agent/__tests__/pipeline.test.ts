@@ -129,12 +129,13 @@ const dryRun = { mode: 'dry-run' as const, gate: GATE }
 const live = { mode: 'live' as const, gate: GATE }
 
 describe('processEmail: safety, classify, gate', () => {
-  it('sends an emergency to Jason with the placeholder safety reply and stops', async () => {
+  it('sends an emergency to Jason with the safety reply and stops', async () => {
     const deps = fakeDeps({ emergency: EMERGENCY_THRESHOLD })
     const outcome = await processEmail(EMAIL, deps, dryRun)
     expect(outcome.toJason).toEqual({ reason: 'emergency' })
-    expect(outcome.reply?.templateId).toBe('emergency_placeholder')
-    expect(outcome.reply?.text).toContain('PLACEHOLDER')
+    expect(outcome.reply?.templateId).toBe('emergency')
+    expect(outcome.reply?.text).toContain('call 911')
+    expect(outcome.reply?.text).toContain('988')
     expect(outcome.intent).toBeNull()
     expect(deps.classifyIntent).not.toHaveBeenCalled()
   })
@@ -370,7 +371,9 @@ describe('processEmail: other statuses', () => {
       now: SATURDAY_NIGHT,
     })
     const outcome = await processEmail(EMAIL, deps, dryRun)
-    expect(outcome.reply?.text).toContain('Our staff is offline until Dec 7, 2026, 9:00 AM EST.')
+    expect(outcome.reply?.text).toContain(
+      'Our team is offline right now and will be back at 9am Eastern on December 7, 2026.'
+    )
   })
 
   it('repeats the maybe question we sent', async () => {

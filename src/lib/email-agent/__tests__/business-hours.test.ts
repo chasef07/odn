@@ -30,7 +30,7 @@ describe('business hours', () => {
   it('adds the offline line only out of hours', () => {
     expect(offlineLine(at('2026-12-07T15:00:00.000Z'))).toBe('')
     expect(offlineLine(at('2026-12-07T23:00:00.000Z'))).toBe(
-      '\n\nOur staff is offline until Dec 8, 2026, 9:00 AM EST.'
+      '\n\nOur team is offline right now and will be back at 9am Eastern on December 8, 2026.'
     )
   })
 })

@@ -1,32 +1,37 @@
+export const DRAFT = 'DRAFT: client to confirm'
+
 export type TemplateDefinition = {
-  text: string
-  clientApproved: boolean
+  body: string
+  status: typeof DRAFT
 }
 
+export const GREETING = 'Hi there,'
+export const SIGN_OFF = 'Thank you,\nThe OnlineDoctorNote Team'
+
 export const TEMPLATES = {
-  emergency_placeholder: {
-    text: '[PLACEHOLDER: emergency safety reply, wording pending client approval] If you or someone else is in danger, call 911 now. If you are thinking about harming yourself, call or text 988 to reach the Suicide and Crisis Lifeline.',
-    clientApproved: false,
+  emergency: {
+    body: "We're concerned about what you shared. If you or someone else is in danger, please call 911 right away. If you're having thoughts of harming yourself or are in a mental-health crisis, call or text 988 to reach the Suicide and Crisis Lifeline, any time of day.\n\nA member of our team will follow up with you as soon as possible.",
+    status: DRAFT,
   },
   note_resent: {
-    text: "We've resent your doctor's note to the email address on file. Please check your inbox and your spam or junk folder. It is the same note we issued before, so the copy you may already have is still valid.",
-    clientApproved: false,
+    body: "We've resent your doctor's note to the email address on your request. Please check your inbox, and your spam or junk folder just in case.\n\nThis is the same note we issued before, so any copy you already shared is still valid.",
+    status: DRAFT,
   },
   awaiting_review: {
-    text: 'Your request is awaiting physician review. You will receive your note by email as soon as the doctor has reviewed it.{offlineLine}',
-    clientApproved: false,
+    body: "Your doctor's note request is in the queue for physician review. As soon as the doctor has reviewed it, we'll email you with an update.{offlineLine}",
+    status: DRAFT,
   },
   maybe_repeat: {
-    text: 'The doctor reviewed your request and needs a little more from you before issuing your note. Here is the question we sent:\n\n{question}\n\nPlease reply to this email with your answer.',
-    clientApproved: false,
+    body: "The doctor is reviewing your request and needs a bit more information before your note can be issued. Here's what we asked:\n\n{question}\n\nJust reply to this email with your answer and we'll add it to your chart.",
+    status: DRAFT,
   },
   ask_reference: {
-    text: "We couldn't find a request for this email address. Please reply with the reference number from your confirmation email (it looks like #1A2B3C4D), or the email address you used when you submitted your request.",
-    clientApproved: false,
+    body: "We couldn't find a request under this email address. Could you reply with the reference number from your payment confirmation email (it looks like #1A2B3C4D), or the email address you used when you submitted your request?",
+    status: DRAFT,
   },
   ask_which_submission: {
-    text: 'We found more than one request for this email address:\n\n{submissions}\n\nPlease reply with the reference number of the request you are asking about.',
-    clientApproved: false,
+    body: "We found more than one request under this email address:\n\n{submissions}\n\nCould you reply with the reference number of the one you're asking about?",
+    status: DRAFT,
   },
 } as const satisfies Record<string, TemplateDefinition>
 
@@ -35,10 +40,10 @@ export type TemplateId = keyof typeof TEMPLATES
 export type Reply = { templateId: TemplateId; slots: Record<string, string>; text: string }
 
 export function renderTemplate(templateId: TemplateId, slots: Record<string, string> = {}): Reply {
-  const text = TEMPLATES[templateId].text.replace(/\{(\w+)\}/g, (_, name: string) => {
+  const body = TEMPLATES[templateId].body.replace(/\{(\w+)\}/g, (_, name: string) => {
     const value = slots[name]
     if (value === undefined) throw new Error(`Template ${templateId} needs the slot ${name}`)
     return value
   })
-  return { templateId, slots, text }
+  return { templateId, slots, text: `${GREETING}\n\n${body}\n\n${SIGN_OFF}` }
 }
