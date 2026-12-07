@@ -6,6 +6,7 @@ import {
   type Account,
   type AgentThread,
   type FunnelStepRecord,
+  type GmailSync,
   type NoteVerification,
   type PatientFlag,
   type ResendWebhookEvent,
@@ -20,6 +21,7 @@ import {
   type Submission,
   type SubmissionBirth,
   type SubmissionDetails,
+  type SupportEmailMessage,
   type TelnyxWebhookEvent,
   type TemporarySubmission,
   type User,
@@ -300,6 +302,24 @@ export const patientFlags = defineTable<PatientFlag>('patient_flags', {
   flaggedAt: col('flagged_at', 'timestamp'),
 })
 
+export const gmailSync = defineTable<GmailSync>('gmail_sync', {
+  mailbox: col('mailbox', 'text'),
+  lastHistoryId: col('last_history_id', 'text'),
+  updatedAt: col('updated_at', 'timestamp'),
+})
+
+export const supportEmailMessages = defineTable<SupportEmailMessage>('support_email_messages', {
+  id: uuid('id'),
+  gmailMessageId: col('gmail_message_id', 'text'),
+  gmailThreadId: col('gmail_thread_id', 'text'),
+  fromAddress: col('from_address', 'text'),
+  toAddress: col('to_address', 'text'),
+  subject: col('subject', 'text'),
+  bodyText: col('body_text', 'text'),
+  receivedAt: col('received_at', 'timestamp'),
+  createdAt: col('created_at', 'timestamp'),
+})
+
 export const tables = {
   users,
   accounts,
@@ -319,4 +339,6 @@ export const tables = {
   noteVerifications,
   agentThreads,
   patientFlags,
+  gmailSync,
+  supportEmailMessages,
 }
