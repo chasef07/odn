@@ -1,5 +1,21 @@
 # Changelog
 
+## [6.11.0](https://github.com/chasef07/odn/compare/v6.10.0...v6.11.0) (2026-12-08)
+
+
+### Features
+
+* **email-agent:** chat playground, recorded patient mail, seeded test patients and per-tag scenarios ([#134](https://github.com/chasef07/odn/issues/134)) ([abcfaac](https://github.com/chasef07/odn/commit/abcfaac768ce4bfccc6119f3fab2b1ed2316d1d9))
+* **email-agent:** classify emails with Telnyx decision models ([#115](https://github.com/chasef07/odn/issues/115)) ([1ee40ab](https://github.com/chasef07/odn/commit/1ee40ab2272994724b1c75d7f903a3e9ceb07dd0))
+* **email-agent:** collect-then-queue workflows for requests only Jason decides ([#133](https://github.com/chasef07/odn/issues/133)) ([4cff12e](https://github.com/chasef07/odn/commit/4cff12e663e3db728887de7acb1ee23126817f2f))
+* **email-agent:** note_status workflow end to end, dry-run by default ([#121](https://github.com/chasef07/odn/issues/121)) ([3606854](https://github.com/chasef07/odn/commit/3606854e6f77950898cdbb969604266857c9ed0a))
+* **email-agent:** staging playground to try an email and see the agent's actions and reply ([#124](https://github.com/chasef07/odn/issues/124)) ([fce1e74](https://github.com/chasef07/odn/commit/fce1e746c5761d20098bc591bd74193781093692))
+* **email-agent:** support cases, history and the Changes for Review queue ([#131](https://github.com/chasef07/odn/issues/131)) ([2cdd9a3](https://github.com/chasef07/odn/commit/2cdd9a3be9d9186adce657b1ed5bd24e6cb9ca4a))
+* **email-agent:** template and FAQ intents ([#130](https://github.com/chasef07/odn/issues/130)) ([aa87e4a](https://github.com/chasef07/odn/commit/aa87e4acdd011df1686a6c9165686e1c8933f613))
+* **email-eval:** synthetic patient emails and a classifier eval runner ([#117](https://github.com/chasef07/odn/issues/117)) ([e0cb511](https://github.com/chasef07/odn/commit/e0cb511768a1b55718bc58339c2ce7e87a03bd26))
+* **email-eval:** workflow evals for whole note_status conversations ([#120](https://github.com/chasef07/odn/issues/120)) ([a697409](https://github.com/chasef07/odn/commit/a69740927eed43d0ccb6501e58567dcbd4c942e4))
+* **email:** poll the support Gmail inbox and store customer emails ([#116](https://github.com/chasef07/odn/issues/116)) ([74b2c2f](https://github.com/chasef07/odn/commit/74b2c2ff1e11a80dcbfab1756ce32536676ec6b1))
+
 ## [6.10.0](https://github.com/chasef07/odn/compare/v6.9.1...v6.10.0) (2026-12-01)
 
 
