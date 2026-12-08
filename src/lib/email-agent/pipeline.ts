@@ -12,7 +12,10 @@ import {
   type ClassifyInput,
   type GateConfig,
 } from '@/lib/email-agent/classify'
+import { findSubmissionById } from '@/db/submissions'
+import { reissueNote } from './actions/reissue-note'
 import { resendNote } from './actions/resend-note'
+import { extractCorrection } from './extract-correction'
 import { extractNoteStatus } from './extract'
 import { renderTemplate, type TemplateId } from './templates'
 import type {
@@ -26,6 +29,7 @@ import type {
   WorkflowDeps,
 } from './types'
 import { runNoteStatus } from './workflows/note-status'
+import { isReissueTag, runReissue } from './workflows/reissue'
 
 export type {
   ActionRecord,
@@ -57,6 +61,10 @@ export function liveDeps({
     getActiveVerification: findActiveNoteVerification,
     resendNote: (input) => resendNote(input, { sendPatientEmail }),
     now,
+    extractCorrection,
+    getSubmission: findSubmissionById,
+    reissueNote,
+    sendPatientEmail,
   }
 }
 
@@ -93,6 +101,10 @@ export const ASKS_PATIENT: readonly TemplateId[] = [
   'ask_reference',
   'ask_which_submission',
   'maybe_repeat',
+  'ask_new_dob',
+  'ask_guardian',
+  'ask_new_purpose',
+  'ask_corrected_name',
 ]
 
 type Decided = Omit<Outcome, 'queue' | 'patientCase'> & { queue?: QueueRequest | null }
@@ -149,6 +161,12 @@ async function decide(
   const classified = { safety, intent, gate: gated, extracted: null, actions: [], reply: null }
 
   if (!gated.pass) return { ...classified, toJason: { reason: gated.reason } }
+  if (isReissueTag(gated.tag)) {
+    const extracted = await deps.extract(email)
+    const correction = await deps.extractCorrection(email)
+    const result = await runReissue(gated.tag, email, extracted, correction, deps, opts.mode)
+    return { safety, intent, gate: gated, extracted: { ...extracted, ...correction }, ...result }
+  }
   if (gated.tag !== 'note_status') return { ...classified, toJason: { reason: 'no workflow' } }
 
   const extracted = await deps.extract(email)

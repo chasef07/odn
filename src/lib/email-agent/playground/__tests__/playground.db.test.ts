@@ -7,6 +7,7 @@ import {
 } from '@/db/submissions'
 import { listCaseChangeRequests, listCaseMessages } from '@/db/support-cases'
 import { parseDateOnly } from '@/lib/dates'
+import type { ReissuePurpose } from '@/lib/email-agent/actions/reissue-note'
 import { INTENT_TAGS, type IntentTag } from '@/lib/email-agent/classify'
 import { CONVERSATIONS, type ConversationTurn } from '../conversations'
 import {
@@ -56,9 +57,22 @@ function fakeModels(turn: ConversationTurn): ModelDeps {
       reference: extracted.reference ?? null,
       firstName: extracted.firstName ?? null,
       lastName: extracted.lastName ?? null,
-      dateOfBirth: extracted.dateOfBirth ? parseDateOnly(extracted.dateOfBirth) : null,
+      dateOfBirth: day(extracted.dateOfBirth),
+    }),
+    extractCorrection: async () => ({
+      newDateOfBirth: day(extracted.newDateOfBirth),
+      newPurpose: (extracted.newPurpose ?? null) as ReissuePurpose | 'other' | null,
+      correctedFirstName: extracted.correctedFirstName ?? null,
+      correctedLastName: extracted.correctedLastName ?? null,
+      guardianFirstName: extracted.guardianFirstName ?? null,
+      guardianLastName: extracted.guardianLastName ?? null,
+      guardianDateOfBirth: day(extracted.guardianDateOfBirth),
     }),
   }
+}
+
+function day(value: string | undefined) {
+  return value ? parseDateOnly(value) : null
 }
 
 let adminId: string
@@ -131,5 +145,24 @@ describe('playground conversations with fake models', () => {
       'OUTBOUND',
     ])
     expect(await listCaseChangeRequests(run.caseId!)).toEqual([])
+  })
+
+  it('reissues the under-18 note with the guardian and records the new note, never calling Resend', async () => {
+    const conversation = CONVERSATIONS.find((c) => c.id === 'change-dob-under-18-guardian')!
+    const run = await runConversation(conversation, { adminId, modelsFor: fakeModels })
+    expect(run.pass).toBe(true)
+
+    expect(resend.constructed).not.toHaveBeenCalled()
+    const second = run.turns[1].result
+    if (!second.ok) throw new Error(second.error)
+    expect(second.emails.map((e) => e.to)).toEqual([PLAYGROUND_PATIENTS.under18.email])
+    const action = second.outcome.actions[0]
+    expect(action).toMatchObject({ name: 'reissueNote', executed: true })
+    const submissionId = (action.result as { submissionId: string }).submissionId
+    const reissued = await findSubmissionById(submissionId)
+    expect(reissued?.recipient).toBe('someone_else')
+    expect(reissued?.guardianFirstName).toBe('Fakemom')
+    const recorded = (await listCaseMessages(run.caseId!)).filter((m) => m.from === RECORDED_SENDER)
+    expect(recorded).toHaveLength(1)
   })
 })
