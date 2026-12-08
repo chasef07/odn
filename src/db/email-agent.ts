@@ -13,6 +13,8 @@ export type EmailAgentSubmission = Pick<
   | 'maybeReason'
   | 'maybeApprovedDays'
   | 'maybeEmailSentAt'
+  | 'firstDayOff'
+  | 'lastDayOff'
   | 'denialReason'
   | 'createdAt'
 >
@@ -31,6 +33,8 @@ const submissionColumns = select(submissions, [
   'maybeReason',
   'maybeApprovedDays',
   'maybeEmailSentAt',
+  'firstDayOff',
+  'lastDayOff',
   'denialReason',
   'createdAt',
 ])

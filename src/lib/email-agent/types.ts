@@ -9,12 +9,21 @@ import type {
 import type { ReissueNoteDeps, ReissueNoteInput, ReissueNoteResult } from './actions/reissue-note'
 import type { CorrectionExtraction } from './extract-correction'
 import type { NoteStatusExtraction } from './extract'
+import type { RequestDetails } from './extract-request'
 import type { ReplyDetails } from './extract-reply'
 import type { FaqId } from './faq'
 import type { Reply } from './templates'
 import type { CorrectionSubmission } from './workflows/reissue'
 
 export type HistoryMessage = { from: 'patient' | 'us'; text: string; sentAt: string }
+
+export type CaseRequest = {
+  kind: QueueRequest['kind']
+  proposed: unknown
+  status: 'PENDING' | 'NEEDS_INFO' | 'APPROVED' | 'DECLINED'
+}
+
+export type EmailAttachment = { id: string; filename: string; contentType: string }
 
 export type InboundEmail = {
   gmailMessageId: string
@@ -25,6 +34,8 @@ export type InboundEmail = {
   receivedAt: string
   lastSystemEmail: 'maybe' | 'approval' | 'denial' | 'payment' | 'update' | null
   history?: HistoryMessage[]
+  attachments?: EmailAttachment[]
+  requests?: CaseRequest[]
 }
 
 export type ActionRecord = {
@@ -69,6 +80,7 @@ export type WorkflowDeps = {
   checkSafety: (input: ClassifyInput) => Promise<SafetyVerdict>
   classifyIntent: (input: ClassifyInput) => Promise<IntentVerdict>
   extract: (email: InboundEmail) => Promise<NoteStatusExtraction>
+  extractRequest: (email: InboundEmail) => Promise<RequestDetails>
   extractReplyDetails: (email: InboundEmail) => Promise<ReplyDetails>
   selectFaqEntries: (email: InboundEmail) => Promise<FaqId[]>
   findSubmissions: (query: SubmissionQuery) => Promise<EmailAgentSubmission[]>

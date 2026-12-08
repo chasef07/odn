@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { reissueFakes } from '@/lib/email-agent/__tests__/reissue-fakes'
 import { instantOf } from '@/lib/dates'
 import { INTENT_TAGS, type IntentTag } from '@/lib/email-agent/classify'
+import { NO_DETAILS } from '@/lib/email-agent/extract-request'
 import type { WorkflowDeps } from '@/lib/email-agent/pipeline'
 import { runEmailAgentPlayground, type PlaygroundInput } from './actions'
 
@@ -46,6 +47,7 @@ function approvedSubmissionDeps() {
       probabilities: noteStatusProbabilities(),
       model: 'telnyx/decision-flash' as const,
     })),
+    extractRequest: vi.fn(async () => NO_DETAILS),
     extract: vi.fn(async () => ({
       reference: '914645E0',
       firstName: null,
@@ -62,6 +64,8 @@ function approvedSubmissionDeps() {
         maybeReason: null,
         maybeApprovedDays: null,
         maybeEmailSentAt: null,
+        firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
+        lastDayOff: new Date('2026-12-03T00:00:00.000Z'),
         denialReason: null,
         createdAt: instantOf(new Date(0)),
       },

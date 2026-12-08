@@ -2,11 +2,13 @@ import type { CorrectionSubmission } from '@/lib/email-agent/workflows/reissue'
 import {
   parseDateOnly,
   parseInstant,
+  todayET,
   utcDateFromDateOnly,
   type DateOnly,
   type Instant,
 } from '@/lib/dates'
 import { INTENT_TAGS, type IntentTag, type IntentVerdict } from '@/lib/email-agent/classify'
+import { NO_DETAILS } from '@/lib/email-agent/extract-request'
 import type { SubmissionQuery, WorkflowDeps } from '@/lib/email-agent/pipeline'
 import type { Scenario } from './scenarios'
 
@@ -16,11 +18,16 @@ export const FAKE_EMERGENCY_NO = 0.01
 
 export type ModelDeps = Pick<
   WorkflowDeps,
-  'checkSafety' | 'classifyIntent' | 'extract' | 'extractCorrection'
+  'checkSafety' | 'classifyIntent' | 'extract' | 'extractRequest' | 'extractCorrection'
 >
 type EmailAgentSubmission = Awaited<ReturnType<WorkflowDeps['findSubmissions']>>[number]
 
-export type ModelCalls = { checkSafety: number; classifyIntent: number; extract: number }
+export type ModelCalls = {
+  checkSafety: number
+  classifyIntent: number
+  extract: number
+  extractRequest: number
+}
 
 export type World = {
   deps: Omit<WorkflowDeps, keyof ModelDeps>
@@ -62,9 +69,18 @@ function row(s: WorldSubmission, scenario: Scenario): EmailAgentSubmission {
     maybeReason: s.maybeReason,
     maybeApprovedDays: null,
     maybeEmailSentAt: s.maybeEmailSentAt === null ? null : instant(s.maybeEmailSentAt, scenario),
+    firstDayOff: noteDay(s.firstDayOff, s, scenario),
+    lastDayOff: noteDay(s.lastDayOff, s, scenario),
     denialReason: null,
     createdAt: instant(s.createdAt, scenario),
   }
+}
+
+function noteDay(value: string | undefined, s: WorldSubmission, scenario: Scenario): Date {
+  const parsed =
+    value === undefined ? todayET(instant(s.createdAt, scenario)) : parseDateOnly(value)
+  if (!parsed) throw new Error(`${scenario.id}: ${value} is not a date`)
+  return utcDateFromDateOnly(parsed)
 }
 
 function correctionSubmission(s: WorldSubmission, scenario: Scenario): CorrectionSubmission {
@@ -168,6 +184,12 @@ export function fakeModels(scenario: Scenario): ModelDeps {
         guardianDateOfBirth: day(fields?.guardianDateOfBirth),
       }
     },
+    extractRequest: async () => ({
+      ...NO_DETAILS,
+      ...override.details,
+      firstDay: day(override.details?.firstDay),
+      lastDay: day(override.details?.lastDay),
+    }),
   }
 }
 
@@ -188,6 +210,10 @@ export function countCalls(models: ModelDeps, calls: ModelCalls): ModelDeps {
     extract: (email) => {
       calls.extract += 1
       return models.extract(email)
+    },
+    extractRequest: (email) => {
+      calls.extractRequest += 1
+      return models.extractRequest(email)
     },
     extractCorrection: (email) => {
       calls.extract += 1

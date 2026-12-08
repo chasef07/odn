@@ -104,6 +104,8 @@ describe('findEmailAgentSubmissionsByReference', () => {
         maybeReason: null,
         maybeApprovedDays: null,
         maybeEmailSentAt: null,
+        firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
+        lastDayOff: new Date('2026-12-02T00:00:00.000Z'),
         denialReason: null,
         createdAt: createdOn(1),
       },

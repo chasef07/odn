@@ -160,7 +160,7 @@ async function resend(
   }
 }
 
-function repeatMaybeQuestion(submission: EmailAgentSubmission): WorkflowResult {
+export function repeatMaybeQuestion(submission: EmailAgentSubmission): WorkflowResult {
   const config = getMaybeReasonConfig(submission.maybeReason)
   if (!config || !config.sendsEmail || submission.maybeEmailSentAt === null) {
     return toJason('maybe question not on record')

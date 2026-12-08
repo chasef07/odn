@@ -9,6 +9,7 @@ import {
   type IntentVerdict,
 } from '@/lib/email-agent/classify'
 import type { NoteStatusExtraction } from '../extract'
+import { NO_DETAILS } from '../extract-request'
 import {
   EMERGENCY_THRESHOLD,
   processEmail,
@@ -26,7 +27,7 @@ const SATURDAY_NIGHT = '2026-12-06T03:00:00.000Z'
 const GATE: GateConfig = {
   thresholds: Object.fromEntries(INTENT_TAGS.map((tag) => [tag, 0.6])) as Record<IntentTag, number>,
   margin: 0.3,
-  enabled: ['note_status', 'refund'],
+  enabled: ['note_status', 'technical_issue'],
 }
 
 const EMAIL: InboundEmail = {
@@ -76,6 +77,8 @@ function submission(overrides: Partial<EmailAgentSubmission> = {}): EmailAgentSu
     maybeReason: null,
     maybeApprovedDays: null,
     maybeEmailSentAt: null,
+    firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
+    lastDayOff: new Date('2026-12-03T00:00:00.000Z'),
     denialReason: null,
     createdAt: instantOf(at('2026-12-01T15:00:00.000Z')),
     ...overrides,
@@ -102,6 +105,7 @@ function fakeDeps(
     })),
     classifyIntent: vi.fn(async () => options.intent ?? verdict('note_status')),
     extract: vi.fn(async () => ({ ...NOTHING_EXTRACTED, ...options.extracted })),
+    extractRequest: vi.fn(async () => NO_DETAILS),
     extractReplyDetails: vi.fn(async () => ({ firstDay: null, followUp: null })),
     selectFaqEntries: vi.fn(async () => []),
     findSubmissions: vi.fn(async (query: SubmissionQuery) => options.rows?.[query.by] ?? []),
@@ -179,9 +183,9 @@ describe('processEmail: safety, classify, gate', () => {
   })
 
   it('sends a passing tag without a workflow to Jason', async () => {
-    const deps = fakeDeps({ intent: verdict('refund') })
+    const deps = fakeDeps({ intent: verdict('technical_issue') })
     const outcome = await processEmail(EMAIL, deps, dryRun)
-    expect(outcome.gate).toEqual({ pass: true, tag: 'refund' })
+    expect(outcome.gate).toEqual({ pass: true, tag: 'technical_issue' })
     expect(outcome.toJason).toEqual({ reason: 'no workflow' })
     expect(deps.extract).not.toHaveBeenCalled()
   })
@@ -484,7 +488,11 @@ describe('processEmail: other statuses', () => {
 
 describe('processEmail: queue and patient case', () => {
   it('turns a hand-off with no queue item into a REVIEW request and waits on the doctor', async () => {
-    const outcome = await processEmail(EMAIL, fakeDeps({ intent: verdict('refund') }), dryRun)
+    const outcome = await processEmail(
+      EMAIL,
+      fakeDeps({ intent: verdict('technical_issue') }),
+      dryRun
+    )
 
     expect(outcome.queue).toEqual({
       kind: 'REVIEW',
@@ -506,7 +514,7 @@ describe('processEmail: queue and patient case', () => {
   it('summarises a blank subject as no subject', async () => {
     const outcome = await processEmail(
       { ...EMAIL, subject: '  ' },
-      fakeDeps({ intent: verdict('refund') }),
+      fakeDeps({ intent: verdict('technical_issue') }),
       dryRun
     )
 

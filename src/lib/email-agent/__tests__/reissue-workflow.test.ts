@@ -8,6 +8,7 @@ import {
   type IntentVerdict,
 } from '@/lib/email-agent/classify'
 import type { CorrectionExtraction } from '../extract-correction'
+import { NO_DETAILS } from '../extract-request'
 import type { CorrectionSubmission } from '../workflows/reissue'
 import { processEmail, type InboundEmail, type WorkflowDeps } from '../pipeline'
 import { noCorrection, reissueFakes } from './reissue-fakes'
@@ -65,6 +66,8 @@ function row(overrides: Partial<EmailAgentSubmission> = {}): EmailAgentSubmissio
     maybeReason: null,
     maybeApprovedDays: null,
     maybeEmailSentAt: null,
+    firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
+    lastDayOff: new Date('2026-12-03T00:00:00.000Z'),
     denialReason: null,
     createdAt: instantOf(at('2026-12-01T15:00:00.000Z')),
     ...overrides,
@@ -113,6 +116,7 @@ function fakeDeps(
     getActiveVerification: vi.fn(async () => null),
     resendNote: vi.fn(async (input: { submissionId: string; verificationId: string }) => input),
     now: vi.fn(() => at(NOW)),
+    extractRequest: vi.fn(async () => NO_DETAILS),
     ...fakes,
   } satisfies WorkflowDeps
 }

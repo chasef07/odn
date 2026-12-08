@@ -18,6 +18,7 @@ import { reissueNote } from './actions/reissue-note'
 import { resendNote } from './actions/resend-note'
 import { extractCorrection } from './extract-correction'
 import { extractNoteStatus } from './extract'
+import { extractRequestDetails } from './extract-request'
 import { extractReplyDetails } from './extract-reply'
 import { selectFaqEntries } from './faq'
 import { renderTemplate, type TemplateId } from './templates'
@@ -31,11 +32,14 @@ import type {
   WorkflowDeps,
 } from './types'
 import { runNoteStatus } from './workflows/note-status'
+import { QUEUE_ASKS, runQueueRequest } from './workflows/queue'
 import { runReplyOnly } from './workflows/reply-only'
 import { isReissueTag, runReissue } from './workflows/reissue'
 
 export type {
   ActionRecord,
+  CaseRequest,
+  EmailAttachment,
   HistoryMessage,
   InboundEmail,
   Mode,
@@ -55,6 +59,7 @@ export function liveDeps(): WorkflowDeps {
     checkSafety: (input) => checkSafety(input),
     classifyIntent: (input) => classifyIntent(input),
     extract: extractNoteStatus,
+    extractRequest: extractRequestDetails,
     extractReplyDetails,
     selectFaqEntries,
     findSubmissions: findSubmissionsFor,
@@ -101,6 +106,7 @@ export const ASKS_PATIENT: readonly TemplateId[] = [
   'ask_reference',
   'ask_which_submission',
   'maybe_repeat',
+  ...QUEUE_ASKS,
   'not_able_to_include',
   'duplicate_check',
   'ask_new_dob',
@@ -179,9 +185,27 @@ async function decide(
     const result = await runReissue(gated.tag, email, extracted, correction, deps, opts.mode)
     return { safety, intent, gate: gated, extracted: { ...extracted, ...correction }, ...result }
   }
-  if (gated.tag !== 'note_status') return { ...classified, toJason: { reason: 'no workflow' } }
 
-  const extracted = await deps.extract(email)
-  const result = await runNoteStatus(email, extracted, deps, opts.mode)
-  return { safety, intent, gate: gated, extracted, ...result }
+  switch (gated.tag) {
+    case 'note_status': {
+      const extracted = await deps.extract(email)
+      const result = await runNoteStatus(email, extracted, deps, opts.mode)
+      return { safety, intent, gate: gated, extracted, ...result }
+    }
+    case 'extension':
+    case 'dates_wrong':
+    case 'diagnosis_change':
+    case 'refund':
+    case 'maybe_reply':
+    case 'employer_declined':
+    case 'form':
+    case 'under_18': {
+      const identity = await deps.extract(email)
+      const details = await deps.extractRequest(email)
+      const result = await runQueueRequest(gated.tag, email, identity, details, deps)
+      return { safety, intent, gate: gated, extracted: { ...identity, ...details }, ...result }
+    }
+    default:
+      return { ...classified, toJason: { reason: 'no workflow' } }
+  }
 }

@@ -1,5 +1,21 @@
 import { describe, expect, it } from 'vitest'
+import { BANNED_PROMISES } from './banned-promises'
 import { DRAFT, TEMPLATES, renderTemplate, type TemplateId } from '../templates'
+
+const MENTIONS_REFUND: TemplateId[] = ['ask_refund_reason', 'queued_refund']
+
+function render(id: TemplateId): string {
+  return renderTemplate(id, {
+    offlineLine: '',
+    question: 'Q?',
+    submissions: '#X',
+    which: 'end',
+    submittedOn: 'D',
+    firstDay: 'D',
+    reason: 'R',
+    answer: 'A',
+  }).text
+}
 
 describe('templates', () => {
   it('marks every template as a draft for the client to confirm', () => {
@@ -20,15 +36,13 @@ describe('templates', () => {
   })
 
   it.each(Object.keys(TEMPLATES) as TemplateId[])('%s claims nothing it cannot back', (id) => {
-    const text = renderTemplate(id, {
-      offlineLine: '',
-      question: 'Q?',
-      submissions: '#X',
-      submittedOn: 'D',
-      firstDay: 'D',
-      reason: 'R',
-      answer: 'A',
-    }).text
-    if (id !== 'note_resent') expect(text).not.toMatch(/resent|refund|sent you/i)
+    const text = render(id)
+    if (id !== 'note_resent') expect(text).not.toMatch(/resent|sent you/i)
+    if (!MENTIONS_REFUND.includes(id)) expect(text).not.toMatch(/refund|money back/i)
+    for (const phrase of BANNED_PROMISES) expect(text).not.toMatch(phrase)
+  })
+
+  it.each(MENTIONS_REFUND)('%s says a refund voids the note', (id) => {
+    expect(render(id)).toContain('if a refund is made, your note is voided')
   })
 })
