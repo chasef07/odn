@@ -114,15 +114,17 @@ describe('email agent playground actions', () => {
       ok: true,
       run: { id: SCENARIO, pass: true },
     })
-    expect(mocks.runConversation).toHaveBeenCalledWith(
-      expect.objectContaining({ id: SCENARIO }),
-      { adminId: 'doctor_123' }
-    )
+    expect(mocks.runConversation).toHaveBeenCalledWith(expect.objectContaining({ id: SCENARIO }), {
+      adminId: 'doctor_123',
+    })
   })
 
   it('refuses an unknown scenario and a bad message', async () => {
     vi.stubEnv('EMAIL_AGENT_PLAYGROUND_LIVE', 'true')
-    expect(await runPlaygroundConversation('nope')).toEqual({ ok: false, error: 'No scenario nope' })
+    expect(await runPlaygroundConversation('nope')).toEqual({
+      ok: false,
+      error: 'No scenario nope',
+    })
     expect(await sendPlaygroundMessage({ ...INPUT, bodyText: ' ' })).toEqual({
       ok: false,
       error: 'Body is required',
