@@ -65,6 +65,7 @@ function row(overrides: Partial<EmailAgentSubmission> = {}): EmailAgentSubmissio
     maybeReason: null,
     maybeApprovedDays: null,
     maybeEmailSentAt: null,
+    denialReason: null,
     createdAt: instantOf(at('2026-12-01T15:00:00.000Z')),
     ...overrides,
   }
@@ -106,6 +107,8 @@ function fakeDeps(
       lastName: null,
       dateOfBirth: null,
     })),
+    extractReplyDetails: vi.fn(async () => ({ firstDay: null, followUp: null })),
+    selectFaqEntries: vi.fn(async () => []),
     findSubmissions: vi.fn(async () => options.rows ?? [row()]),
     getActiveVerification: vi.fn(async () => null),
     resendNote: vi.fn(async (input: { submissionId: string; verificationId: string }) => input),

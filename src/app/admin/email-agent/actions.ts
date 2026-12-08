@@ -16,7 +16,10 @@ import {
 } from '@/lib/email-agent/pipeline'
 import { logger } from '@/lib/logger'
 
-export type ModelCall = { name: 'checkSafety' | 'classifyIntent' | 'extract'; ms: number }
+export type ModelCall = {
+  name: 'checkSafety' | 'classifyIntent' | 'extract' | 'extractReplyDetails' | 'selectFaqEntries'
+  ms: number
+}
 
 export type PlaygroundRun =
   | { ok: true; mode: Mode; gate: GateConfig; outcome: Outcome; calls: ModelCall[] }
@@ -87,5 +90,7 @@ function timed(deps: WorkflowDeps, calls: ModelCall[]): WorkflowDeps {
     checkSafety: time('checkSafety', deps.checkSafety),
     classifyIntent: time('classifyIntent', deps.classifyIntent),
     extract: time('extract', deps.extract),
+    extractReplyDetails: time('extractReplyDetails', deps.extractReplyDetails),
+    selectFaqEntries: time('selectFaqEntries', deps.selectFaqEntries),
   }
 }

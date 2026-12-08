@@ -20,7 +20,15 @@ describe('templates', () => {
   })
 
   it.each(Object.keys(TEMPLATES) as TemplateId[])('%s claims nothing it cannot back', (id) => {
-    const text = renderTemplate(id, { offlineLine: '', question: 'Q?', submissions: '#X' }).text
+    const text = renderTemplate(id, {
+      offlineLine: '',
+      question: 'Q?',
+      submissions: '#X',
+      submittedOn: 'D',
+      firstDay: 'D',
+      reason: 'R',
+      answer: 'A',
+    }).text
     if (id !== 'note_resent') expect(text).not.toMatch(/resent|refund|sent you/i)
   })
 })
