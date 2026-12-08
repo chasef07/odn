@@ -6,8 +6,11 @@ import type {
   IntentVerdict,
   SafetyVerdict,
 } from '@/lib/email-agent/classify'
+import type { ReissueNoteDeps, ReissueNoteInput, ReissueNoteResult } from './actions/reissue-note'
+import type { CorrectionExtraction } from './extract-correction'
 import type { NoteStatusExtraction } from './extract'
 import type { Reply } from './templates'
+import type { CorrectionSubmission } from './workflows/reissue'
 
 export type HistoryMessage = { from: 'patient' | 'us'; text: string; sentAt: string }
 
@@ -68,6 +71,10 @@ export type WorkflowDeps = {
   getActiveVerification: (submissionId: string) => Promise<ActiveNoteVerification | null>
   resendNote: (input: ResendNoteInput) => Promise<ResendNoteResult>
   now: () => Instant
+  extractCorrection: (email: InboundEmail) => Promise<CorrectionExtraction>
+  getSubmission: (submissionId: string) => Promise<CorrectionSubmission | null>
+  reissueNote: (input: ReissueNoteInput, deps: ReissueNoteDeps) => Promise<ReissueNoteResult>
+  sendPatientEmail: ReissueNoteDeps['sendPatientEmail']
 }
 
 export type Mode = 'dry-run' | 'live'
