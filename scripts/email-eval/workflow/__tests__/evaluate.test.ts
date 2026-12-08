@@ -25,7 +25,7 @@ async function scenario(id: string): Promise<Scenario> {
   return found
 }
 
-const calls = () => ({ checkSafety: 0, classifyIntent: 0, extract: 0 })
+const calls = () => ({ checkSafety: 0, classifyIntent: 0, extract: 0, extractRequest: 0 })
 
 describe('committed scenarios', () => {
   it('has at least 30, covering every case the issue lists', async () => {
@@ -194,7 +194,7 @@ describe('runScenario', () => {
       { kind: 'real', deps: fake },
       counted
     )
-    expect(counted).toEqual({ checkSafety: 1, classifyIntent: 1, extract: 1 })
+    expect(counted).toEqual({ checkSafety: 1, classifyIntent: 1, extract: 1, extractRequest: 0 })
   })
 })
 

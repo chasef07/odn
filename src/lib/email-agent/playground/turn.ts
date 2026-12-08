@@ -8,6 +8,7 @@ import { handleCaseMessage, type CaseRefusal } from '../cases'
 import { liveDeps } from '../pipeline'
 import type { InboundEmail, Mode, Outcome, WorkflowDeps } from '../types'
 import { REISSUE_TAGS } from '../workflows/reissue'
+import { QUEUE_TAGS } from '../workflows/queue'
 import { REPLY_ONLY_TAGS } from '../workflows/reply-only'
 import { recordingMailer, type RecordedEmail } from './recording-mailer'
 
@@ -15,6 +16,7 @@ export const WORKFLOW_TAGS: readonly IntentTag[] = [
   'note_status',
   ...REISSUE_TAGS,
   ...REPLY_ONLY_TAGS,
+  ...QUEUE_TAGS,
 ]
 
 export const PLAYGROUND_GATE: GateConfig = {
@@ -33,12 +35,13 @@ export type ModelDeps = Pick<
   | 'extractCorrection'
   | 'extractReplyDetails'
   | 'selectFaqEntries'
+  | 'extractRequest'
 >
 export type ModelCall = { name: keyof ModelDeps; ms: number }
 
 export type PlaygroundMessage = Pick<
   InboundEmail,
-  'from' | 'subject' | 'bodyText' | 'lastSystemEmail'
+  'from' | 'subject' | 'bodyText' | 'lastSystemEmail' | 'attachments'
 >
 
 export type PlaygroundTurn =
@@ -133,5 +136,6 @@ function timed(deps: WorkflowDeps, calls: ModelCall[]): WorkflowDeps {
     extractCorrection: time('extractCorrection', deps.extractCorrection),
     extractReplyDetails: time('extractReplyDetails', deps.extractReplyDetails),
     selectFaqEntries: time('selectFaqEntries', deps.selectFaqEntries),
+    extractRequest: time('extractRequest', deps.extractRequest),
   }
 }

@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises'
 import { z } from 'zod'
 import { INTENT_TAGS } from '@/lib/email-agent/classify'
 import { SYSTEM_EMAILS } from '@/lib/email-agent/classify/questions'
+import { REFUND_REASONS } from '@/lib/email-agent/extract-request'
 import { TEMPLATES, type TemplateId } from '@/lib/email-agent/templates'
 import { SubmissionStatus } from '@/db/types'
 
@@ -52,6 +53,8 @@ export const scenarioSchema = z.strictObject({
         createdAt: isoInstant,
         maybeReason: z.string().nullable(),
         maybeEmailSentAt: isoInstant.nullable(),
+        firstDayOff: isoDate.optional(),
+        lastDayOff: isoDate.optional(),
       })
     ),
   }),
@@ -74,6 +77,17 @@ export const scenarioSchema = z.strictObject({
       tag: z.enum(INTENT_TAGS).optional(),
       probability: z.number().min(0).max(1).optional(),
       emergency: z.number().min(0).max(1).optional(),
+      details: z
+        .strictObject({
+          extensionReason: z.string().optional(),
+          symptomsContinue: z.boolean().optional(),
+          dayToChange: z.enum(['first', 'last', 'both']).optional(),
+          firstDay: isoDate.optional(),
+          lastDay: isoDate.optional(),
+          refundReason: z.enum(REFUND_REASONS).optional(),
+          refundDetails: z.string().optional(),
+        })
+        .optional(),
     })
     .optional(),
 })

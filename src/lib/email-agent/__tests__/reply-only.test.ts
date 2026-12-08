@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { NO_DETAILS as NO_REQUEST_DETAILS } from '../extract-request'
 import type { EmailAgentSubmission } from '@/db/email-agent'
 import { FAQ_ENTRIES } from '@/lib/faq'
 import { instantOf, parseDateOnly, parseInstant, type DateOnly } from '@/lib/dates'
@@ -72,6 +73,8 @@ function submission(overrides: Partial<EmailAgentSubmission> = {}): EmailAgentSu
     maybeApprovedDays: null,
     maybeEmailSentAt: null,
     denialReason: null,
+    firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
+    lastDayOff: new Date('2026-12-03T00:00:00.000Z'),
     createdAt: createdAt('2026-12-01T15:00:00.000Z'),
     ...overrides,
   }
@@ -96,6 +99,7 @@ function fakeDeps(
     })),
     extractReplyDetails: vi.fn(async () => ({ ...NO_DETAILS, ...options.details })),
     selectFaqEntries: vi.fn(async () => options.faq ?? []),
+    extractRequest: vi.fn(async () => NO_REQUEST_DETAILS),
     findSubmissions: vi.fn(async (query: SubmissionQuery) => options.rows?.[query.by] ?? []),
     getActiveVerification: vi.fn(async () => null),
     resendNote: vi.fn(async (input: { submissionId: string; verificationId: string }) => input),

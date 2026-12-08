@@ -3,6 +3,8 @@ import type { IntentTag } from '@/lib/email-agent/classify'
 import type { NoteStatusExtraction } from '../extract'
 import type { CorrectionExtraction } from '../extract-correction'
 import type { ReplyDetails } from '../extract-reply'
+import type { RequestDetails } from '../extract-request'
+import type { EmailAttachment } from '../types'
 import type { FaqId } from '../faq'
 import type { TemplateId } from '../templates'
 import type { PlaygroundPatientKey } from './fixtures'
@@ -20,12 +22,20 @@ export type ConversationTurn = {
   body: string
   expect: TurnExpectation
   extracted?: Partial<
-    Record<keyof NoteStatusExtraction | keyof CorrectionExtraction | keyof ReplyDetails, string>
+    Record<
+      | keyof NoteStatusExtraction
+      | keyof CorrectionExtraction
+      | keyof ReplyDetails
+      | keyof RequestDetails,
+      string
+    >
   >
   faqIds?: FaqId[]
+  attachments?: EmailAttachment[]
+  decideBefore?: 'approve' | 'decline'
 }
 
-export const DAYS_AGO = /\{daysAgo:(\d+)\}/g
+export const DAYS_AGO = /\{daysAgo:(-?\d+)\}/g
 
 export type Conversation = {
   id: string
@@ -116,11 +126,12 @@ export const CONVERSATIONS: Conversation[] = [
       {
         subject: 'Re: My note',
         body: 'I need just one note, for me as the caregiver, for work.',
+        extracted: { maybeAnswerSummary: 'One note, for the patient as caregiver, for work' },
         expect: {
           tag: 'maybe_reply',
           actions: [],
-          reply: null,
-          queue: 'REVIEW',
+          reply: 'queued_maybe_reply',
+          queue: 'MAYBE_REPLY',
           status: 'WAITING_DOCTOR',
         },
       },
@@ -634,6 +645,497 @@ export const CONVERSATIONS: Conversation[] = [
           actions: [],
           reply: null,
           queue: 'REVIEW',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'extension-missing-then-given',
+    tag: 'extension',
+    title: 'Extension asked with no reason, then reason, symptoms and new last day',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Extend my note',
+        body: 'Can you extend my doctor note please?',
+        expect: {
+          tag: 'extension',
+          actions: [],
+          reply: 'ask_extension_reason',
+          queue: null,
+          status: 'WAITING_PATIENT',
+        },
+      },
+      {
+        subject: 'Re: Extend my note',
+        body: 'I still have the flu and I am still sick. I need the note to run through {daysAgo:-2}.',
+        extracted: {
+          extensionReason: 'Still has the flu',
+          symptomsContinue: 'true',
+          dayToChange: 'last',
+          lastDay: '{daysAgo:-2}',
+        },
+        expect: {
+          tag: 'extension',
+          actions: [],
+          reply: 'queued_extension',
+          queue: 'EXTENSION',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'extension-update-after-decision',
+    tag: 'extension',
+    title: '"Any update?" after the extension is approved creates no second request',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Extension',
+        body: 'I still have the flu and am still sick. Please extend my note through {daysAgo:-2}.',
+        extracted: {
+          extensionReason: 'Still has the flu',
+          symptomsContinue: 'true',
+          dayToChange: 'last',
+          lastDay: '{daysAgo:-2}',
+        },
+        expect: {
+          tag: 'extension',
+          actions: [],
+          reply: 'queued_extension',
+          queue: 'EXTENSION',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+      {
+        subject: 'Re: Extension',
+        body: 'Any update on extending my note?',
+        extracted: {
+          extensionReason: 'Still has the flu',
+          symptomsContinue: 'true',
+          dayToChange: 'last',
+          lastDay: '{daysAgo:-2}',
+        },
+        decideBefore: 'approve',
+        expect: {
+          tag: 'extension',
+          actions: [],
+          reply: 'request_approved',
+          queue: null,
+          status: 'OPEN',
+        },
+      },
+    ],
+  },
+  {
+    id: 'dates-wrong-missing-then-given',
+    tag: 'dates_wrong',
+    title: 'Wrong dates without the right ones, then the right ones',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Wrong dates',
+        body: 'The dates on my doctor note are wrong.',
+        expect: {
+          tag: 'dates_wrong',
+          actions: [],
+          reply: 'ask_correct_dates',
+          queue: null,
+          status: 'WAITING_PATIENT',
+        },
+      },
+      {
+        subject: 'Re: Wrong dates',
+        body: 'It should be {daysAgo:3} through {daysAgo:2}.',
+        extracted: { firstDay: '{daysAgo:3}', lastDay: '{daysAgo:2}' },
+        expect: {
+          tag: 'dates_wrong',
+          actions: [],
+          reply: 'queued_dates',
+          queue: 'DATES',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'dates-wrong-update-while-pending',
+    tag: 'dates_wrong',
+    title: '"Any update?" while the dates request is pending is held with no second request',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Dates on my note',
+        body: 'My note has the wrong dates. I was out {daysAgo:3} through {daysAgo:2}.',
+        extracted: { firstDay: '{daysAgo:3}', lastDay: '{daysAgo:2}' },
+        expect: {
+          tag: 'dates_wrong',
+          actions: [],
+          reply: 'queued_dates',
+          queue: 'DATES',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+      {
+        subject: 'Re: Dates on my note',
+        body: 'Any update on fixing my dates?',
+        extracted: { firstDay: '{daysAgo:3}', lastDay: '{daysAgo:2}' },
+        expect: {
+          tag: 'dates_wrong',
+          actions: [],
+          reply: 'request_pending',
+          queue: null,
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'diagnosis-consent-after-privacy',
+    tag: 'diagnosis_change',
+    title:
+      'Consent in the first email does not count; only a yes after the privacy message queues it',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Add diagnosis',
+        body: 'Please add my diagnosis, strep throat, to my note. I authorize you to include it.',
+        extracted: {
+          diagnosis: 'strep throat',
+          diagnosisAuthorized: 'true',
+          authorizationQuote: 'I authorize you to include it',
+        },
+        expect: {
+          tag: 'diagnosis_change',
+          actions: [],
+          reply: 'diagnosis_privacy',
+          queue: null,
+          status: 'WAITING_PATIENT',
+        },
+      },
+      {
+        subject: 'Re: Add diagnosis',
+        body: 'Yes',
+        extracted: { diagnosis: 'strep throat', diagnosisAuthorized: 'true' },
+        expect: {
+          tag: 'diagnosis_change',
+          actions: [],
+          reply: 'queued_diagnosis',
+          queue: 'DIAGNOSIS',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'diagnosis-declined-after-privacy',
+    tag: 'diagnosis_change',
+    title: 'Patient decides against the diagnosis after the privacy message',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Diagnosis on note',
+        body: 'Can you put migraine on my doctor note?',
+        extracted: { diagnosis: 'migraine' },
+        expect: {
+          tag: 'diagnosis_change',
+          actions: [],
+          reply: 'diagnosis_privacy',
+          queue: null,
+          status: 'WAITING_PATIENT',
+        },
+      },
+      {
+        subject: 'Re: Diagnosis on note',
+        body: 'No, leave it off then.',
+        extracted: { diagnosis: 'migraine', diagnosisAuthorized: 'false' },
+        expect: {
+          tag: 'diagnosis_change',
+          actions: [],
+          reply: 'diagnosis_not_added',
+          queue: null,
+          status: 'OPEN',
+        },
+      },
+    ],
+  },
+  {
+    id: 'refund-missing-then-given',
+    tag: 'refund',
+    title: 'Refund asked with no reason, then a reason; no reply promises a refund',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Refund',
+        body: 'I want a refund.',
+        expect: {
+          tag: 'refund',
+          actions: [],
+          reply: 'ask_refund_reason',
+          queue: null,
+          status: 'WAITING_PATIENT',
+        },
+      },
+      {
+        subject: 'Re: Refund',
+        body: 'I do not need the note anymore, I went back to work early.',
+        extracted: { refundReason: 'no_longer_needed' },
+        expect: {
+          tag: 'refund',
+          actions: [],
+          reply: 'queued_refund',
+          queue: 'REFUND',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'refund-after-denial',
+    tag: 'refund',
+    title: 'Denied patient asks for their money back; the reply does not promise it',
+    patient: 'denied',
+    turns: [
+      {
+        subject: 'Money back',
+        body: 'My request was denied, so I want my money back.',
+        extracted: { refundReason: 'denied_wants_money_back' },
+        expect: {
+          tag: 'refund',
+          actions: [],
+          reply: 'queued_refund',
+          queue: 'REFUND',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'maybe-reply-missing-then-given',
+    tag: 'maybe_reply',
+    title: 'MAYBE patient replies without the answer, then answers',
+    patient: 'maybe',
+    turns: [
+      {
+        subject: 'Re: Your request',
+        body: 'I got your email about my note.',
+        expect: {
+          tag: 'maybe_reply',
+          actions: [],
+          reply: 'maybe_repeat',
+          queue: null,
+          status: 'WAITING_PATIENT',
+        },
+      },
+      {
+        subject: 'Re: Your request',
+        body: 'Just one note, for me as the caregiver, for work.',
+        extracted: { maybeAnswerSummary: 'One note, for the patient as caregiver, for work' },
+        expect: {
+          tag: 'maybe_reply',
+          actions: [],
+          reply: 'queued_maybe_reply',
+          queue: 'MAYBE_REPLY',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'maybe-reply-on-approved',
+    tag: 'maybe_reply',
+    title: 'An answer from a patient who is not MAYBE goes to review',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Answer',
+        body: 'Here is my answer: I need the note for work only.',
+        extracted: { maybeAnswerSummary: 'Needs the note for work only' },
+        expect: {
+          tag: 'maybe_reply',
+          actions: [],
+          reply: null,
+          queue: 'REVIEW',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'employer-declined-new-dates',
+    tag: 'employer_declined',
+    title: 'Employer rejected the note; asked why, patient gives new dates',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Note not accepted',
+        body: 'My employer would not accept my doctor note.',
+        expect: {
+          tag: 'employer_declined',
+          actions: [],
+          reply: 'employer_feedback',
+          queue: null,
+          status: 'WAITING_PATIENT',
+        },
+      },
+      {
+        subject: 'Re: Note not accepted',
+        body: 'They said it has to cover {daysAgo:3} through {daysAgo:2} instead.',
+        extracted: {
+          employerFeedback: 'Note has to cover different days',
+          employerNextStep: 'change_dates',
+          firstDay: '{daysAgo:3}',
+          lastDay: '{daysAgo:2}',
+        },
+        expect: {
+          tag: 'employer_declined',
+          actions: [],
+          reply: 'queued_dates',
+          queue: 'DATES',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'employer-declined-other-change',
+    tag: 'employer_declined',
+    title: 'School rejected the note; patient asks for another change',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'School said no',
+        body: 'My school did not accept my note.',
+        expect: {
+          tag: 'employer_declined',
+          actions: [],
+          reply: 'employer_feedback',
+          queue: null,
+          status: 'WAITING_PATIENT',
+        },
+      },
+      {
+        subject: 'Re: School said no',
+        body: 'They want it to say I cannot do gym class. Can you add that?',
+        extracted: {
+          employerFeedback: 'School wants a gym restriction',
+          employerNextStep: 'other_change',
+          requestedChange: 'Say the patient cannot do gym class',
+        },
+        expect: {
+          tag: 'employer_declined',
+          actions: [],
+          reply: 'queued_review',
+          queue: 'REVIEW',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'form-missing-then-attached',
+    tag: 'form',
+    title: 'Form asked without the PDF, then the PDF arrives',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'FMLA form',
+        body: 'Can the doctor fill out my FMLA form?',
+        extracted: { formType: 'FMLA' },
+        expect: {
+          tag: 'form',
+          actions: [],
+          reply: 'ask_form_pdf',
+          queue: null,
+          status: 'WAITING_PATIENT',
+        },
+      },
+      {
+        subject: 'Re: FMLA form',
+        body: 'Here is the form.',
+        extracted: { formType: 'FMLA' },
+        attachments: [
+          { id: 'att-fmla-1', filename: 'fmla-form.pdf', contentType: 'application/pdf' },
+        ],
+        expect: {
+          tag: 'form',
+          actions: [],
+          reply: 'queued_form',
+          queue: 'FORM',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'form-attached-first',
+    tag: 'form',
+    title: 'Form arrives with the first email',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Form for my job',
+        body: 'Please complete the attached FMLA form for my job.',
+        extracted: { formType: 'FMLA' },
+        attachments: [
+          { id: 'att-fmla-1', filename: 'fmla-form.pdf', contentType: 'application/pdf' },
+        ],
+        expect: {
+          tag: 'form',
+          actions: [],
+          reply: 'queued_form',
+          queue: 'FORM',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'under-18-review',
+    tag: 'under_18',
+    title: 'Patient says they are under 18, which goes to review',
+    patient: 'under18',
+    turns: [
+      {
+        subject: 'Age question',
+        body: 'I am only 16. Is my doctor note still okay to use?',
+        expect: {
+          tag: 'under_18',
+          actions: [],
+          reply: 'queued_review',
+          queue: 'REVIEW',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'under-18-update-while-pending',
+    tag: 'under_18',
+    title: '"Any update?" while the under-18 review is pending creates no second request',
+    patient: 'under18',
+    turns: [
+      {
+        subject: 'My age',
+        body: 'I should have said I am 16, not an adult.',
+        expect: {
+          tag: 'under_18',
+          actions: [],
+          reply: 'queued_review',
+          queue: 'REVIEW',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+      {
+        subject: 'Re: My age',
+        body: 'Any update?',
+        expect: {
+          tag: 'under_18',
+          actions: [],
+          reply: 'request_pending',
+          queue: null,
           status: 'WAITING_DOCTOR',
         },
       },

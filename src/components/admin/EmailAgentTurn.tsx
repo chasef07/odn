@@ -10,6 +10,11 @@ export function PatientBubble({ message }: { message: PlaygroundMessage }) {
         Patient · {message.from} · {message.subject || '(no subject)'}
       </p>
       <p className="mt-1 whitespace-pre-wrap">{message.bodyText}</p>
+      {message.attachments?.map((attachment) => (
+        <p key={attachment.id} className="mt-1 text-xs text-blue-900">
+          Attachment: {attachment.filename}
+        </p>
+      ))}
     </div>
   )
 }

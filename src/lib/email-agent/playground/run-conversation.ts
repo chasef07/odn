@@ -1,3 +1,5 @@
+import { decideChangeRequest } from '@/db/support-case-lifecycle'
+import { listCaseChangeRequests } from '@/db/support-cases'
 import { addDays, formatDateOnly, now, todayET, type DateOnly } from '@/lib/dates'
 import type { Mode } from '../types'
 import {
@@ -49,7 +51,13 @@ export async function runConversation(
   const today = todayET(now())
   for (const scripted of conversation.turns) {
     const turn = renderTurn(scripted, today)
-    const message = { ...patient, subject: turn.subject, bodyText: turn.body }
+    if (turn.decideBefore && caseId) await decidePending(caseId, turn.decideBefore, opts.adminId)
+    const message = {
+      ...patient,
+      subject: turn.subject,
+      bodyText: turn.body,
+      ...(turn.attachments && { attachments: turn.attachments }),
+    }
     const result = await runPlaygroundTurn(caseId, message, {
       mode: opts.mode ?? 'live',
       models: opts.modelsFor?.(turn),
@@ -68,6 +76,17 @@ export async function runConversation(
   const pass =
     turns.length === conversation.turns.length && turns.every((t) => t.mismatches.length === 0)
   return { id: conversation.id, pass, caseId, turns }
+}
+
+async function decidePending(caseId: string, decision: 'approve' | 'decline', adminId: string) {
+  for (const request of await listCaseChangeRequests(caseId)) {
+    if (request.status !== 'PENDING') continue
+    const decided = await decideChangeRequest(decision, request.id, {
+      at: now(),
+      decidedBy: adminId,
+    })
+    if (!decided.ok) throw new Error(`Could not ${decision} request ${request.id}`)
+  }
 }
 
 export function renderTurn(turn: ConversationTurn, today: DateOnly): ConversationTurn {

@@ -9,6 +9,8 @@ import { listCaseChangeRequests, listCaseMessages } from '@/db/support-cases'
 import { parseDateOnly } from '@/lib/dates'
 import type { ReissuePurpose } from '@/lib/email-agent/actions/reissue-note'
 import type { ReplyDetails } from '@/lib/email-agent/extract-reply'
+import { NO_DETAILS, type RequestDetails } from '@/lib/email-agent/extract-request'
+import { BANNED_PROMISES } from '@/lib/email-agent/__tests__/banned-promises'
 import { INTENT_TAGS, type IntentTag } from '@/lib/email-agent/classify'
 import { CONVERSATIONS, type ConversationTurn } from '../conversations'
 import {
@@ -66,6 +68,28 @@ function fakeModels(turn: ConversationTurn): ModelDeps {
       followUp: (extracted.followUp ?? null) as ReplyDetails['followUp'],
     }),
     selectFaqEntries: async () => turn.faqIds ?? [],
+    extractRequest: async () => {
+      const text = (key: keyof RequestDetails) => extracted[key] ?? null
+      const flag = (key: keyof RequestDetails) =>
+        extracted[key] === undefined ? null : extracted[key] === 'true'
+      return {
+        ...NO_DETAILS,
+        extensionReason: text('extensionReason'),
+        symptomsContinue: flag('symptomsContinue'),
+        dayToChange: text('dayToChange') as RequestDetails['dayToChange'],
+        firstDay: day(extracted.firstDay),
+        lastDay: day(extracted.lastDay),
+        diagnosis: text('diagnosis'),
+        diagnosisAuthorized: flag('diagnosisAuthorized'),
+        authorizationQuote: text('authorizationQuote'),
+        refundReason: text('refundReason') as RequestDetails['refundReason'],
+        maybeAnswerSummary: text('maybeAnswerSummary'),
+        employerFeedback: text('employerFeedback'),
+        employerNextStep: text('employerNextStep') as RequestDetails['employerNextStep'],
+        requestedChange: text('requestedChange'),
+        formType: text('formType'),
+      }
+    },
     extractCorrection: async () => ({
       newDateOfBirth: day(extracted.newDateOfBirth),
       newPurpose: (extracted.newPurpose ?? null) as ReissuePurpose | 'other' | null,
@@ -171,5 +195,25 @@ describe('playground conversations with fake models', () => {
     expect(reissued?.guardianFirstName).toBe('Fakemom')
     const recorded = (await listCaseMessages(run.caseId!)).filter((m) => m.from === RECORDED_SENDER)
     expect(recorded).toHaveLength(1)
+  })
+
+  it('never promises a refund in any reply of a refund scenario', async () => {
+    for (const conversation of CONVERSATIONS.filter((c) => c.tag === 'refund')) {
+      const run = await runConversation(conversation, { adminId, modelsFor: fakeModels })
+      expect(run.pass).toBe(true)
+      for (const turn of run.turns) {
+        if (!turn.result.ok) throw new Error(turn.result.error)
+        const text = turn.result.outcome.reply?.text ?? ''
+        for (const banned of BANNED_PROMISES) expect(text).not.toMatch(banned)
+      }
+    }
+  })
+
+  it('answers "any update?" after a decision without a second request', async () => {
+    const conversation = CONVERSATIONS.find((c) => c.id === 'extension-update-after-decision')!
+    const run = await runConversation(conversation, { adminId, modelsFor: fakeModels })
+    expect(run.pass).toBe(true)
+    const requests = await listCaseChangeRequests(run.caseId!)
+    expect(requests.map((r) => [r.kind, r.status])).toEqual([['EXTENSION', 'APPROVED']])
   })
 })

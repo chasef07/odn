@@ -4,17 +4,20 @@ import type { SupportCase, SupportCaseMessage } from '@/db/types'
 import { parseInstant, type Instant } from '@/lib/dates'
 import { INTENT_TAGS, type GateConfig, type IntentTag } from '@/lib/email-agent/classify'
 import { AGENT_SENDER, handleCaseMessage, type CaseMessage } from '../cases'
+import { NO_DETAILS } from '../extract-request'
 import type { WorkflowDeps } from '../types'
 
 const db = vi.hoisted(() => ({
   findSupportCase: vi.fn(),
   listCaseMessages: vi.fn(),
+  listCaseChangeRequests: vi.fn(),
   recordCaseTurn: vi.fn(),
 }))
 
 vi.mock('@/db/support-cases', () => ({
   findSupportCase: db.findSupportCase,
   listCaseMessages: db.listCaseMessages,
+  listCaseChangeRequests: db.listCaseChangeRequests,
 }))
 
 vi.mock('@/db/support-case-lifecycle', () => ({ recordCaseTurn: db.recordCaseTurn }))
@@ -25,7 +28,7 @@ const NOW = '2026-12-07T15:05:00.000Z'
 const GATE: GateConfig = {
   thresholds: Object.fromEntries(INTENT_TAGS.map((tag) => [tag, 0.6])) as Record<IntentTag, number>,
   margin: 0.3,
-  enabled: ['note_status', 'refund'],
+  enabled: ['note_status', 'technical_issue'],
 }
 
 const MESSAGE: CaseMessage = {
@@ -109,6 +112,7 @@ function fakeDeps(tag: IntentTag = 'note_status') {
   return {
     checkSafety: vi.fn(async () => ({ emergency: 0.01, model: 'telnyx/decision-flash' })),
     classifyIntent: vi.fn(async () => verdict(tag)),
+    extractRequest: vi.fn(async () => NO_DETAILS),
     extract: vi.fn(async () => ({
       reference: null,
       firstName: null,
@@ -137,6 +141,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   db.findSupportCase.mockResolvedValue(CASE)
   db.listCaseMessages.mockResolvedValue(EARLIER)
+  db.listCaseChangeRequests.mockResolvedValue([])
   db.recordCaseTurn.mockResolvedValue(RECORDED)
 })
 
@@ -160,7 +165,7 @@ describe('handleCaseMessage: dry-run', () => {
   })
 
   it('reads no case for a first message', async () => {
-    const turn = await handleCaseMessage(null, MESSAGE, fakeDeps('refund'), {
+    const turn = await handleCaseMessage(null, MESSAGE, fakeDeps('technical_issue'), {
       mode: 'dry-run',
       gate: GATE,
     })
@@ -196,13 +201,47 @@ describe('handleCaseMessage: history', () => {
 
     await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'dry-run', gate: GATE })
 
-    expect(deps.extract).toHaveBeenCalledWith({ ...MESSAGE, history: HISTORY })
+    expect(deps.extract).toHaveBeenCalledWith({ ...MESSAGE, history: HISTORY, requests: [] })
+  })
+
+  it("gives the workflow the case's earlier requests with their status", async () => {
+    db.listCaseChangeRequests.mockResolvedValue([
+      {
+        id: 'req_1',
+        caseId: CASE.id,
+        submissionId: null,
+        kind: 'REFUND',
+        proposed: { reason: 'duplicate_charge', details: null },
+        summary: 'Refund request: duplicate_charge',
+        reason: 'patient asked for a refund',
+        status: 'APPROVED',
+        decidedBy: 'admin@example.com',
+        decidedAt: new Date(0),
+        createdAt: new Date(0),
+      },
+    ])
+    const deps = fakeDeps()
+
+    await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'dry-run', gate: GATE })
+
+    expect(db.listCaseChangeRequests).toHaveBeenCalledWith(CASE.id)
+    expect(deps.extract).toHaveBeenCalledWith(
+      expect.objectContaining({
+        requests: [
+          {
+            kind: 'REFUND',
+            proposed: { reason: 'duplicate_charge', details: null },
+            status: 'APPROVED',
+          },
+        ],
+      })
+    )
   })
 })
 
 describe('handleCaseMessage: live', () => {
   it('records a hand-off as a REVIEW request in one write after the models run', async () => {
-    const turn = await handleCaseMessage(CASE.id, MESSAGE, fakeDeps('refund'), {
+    const turn = await handleCaseMessage(CASE.id, MESSAGE, fakeDeps('technical_issue'), {
       mode: 'live',
       gate: GATE,
     })
@@ -236,6 +275,7 @@ describe('handleCaseMessage: live', () => {
     })
 
     expect(db.listCaseMessages).not.toHaveBeenCalled()
+    expect(db.listCaseChangeRequests).not.toHaveBeenCalled()
     expect(db.recordCaseTurn).toHaveBeenCalledWith(
       { open: { channel: 'PLAYGROUND', patientEmail: SENDER, submissionId: null } },
       {
