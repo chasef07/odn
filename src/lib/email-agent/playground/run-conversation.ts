@@ -1,0 +1,134 @@
+import { decideChangeRequest } from '@/db/support-case-lifecycle'
+import { listCaseChangeRequests } from '@/db/support-cases'
+import { addDays, formatDateOnly, now, todayET, type DateOnly } from '@/lib/dates'
+import type { Mode } from '../types'
+import {
+  DAYS_AGO,
+  type Conversation,
+  type ConversationTurn,
+  type TurnExpectation,
+} from './conversations'
+import { PLAYGROUND_PATIENTS, STRANGER_EMAIL } from './fixtures'
+import { seedPlaygroundPatients } from './patients'
+import {
+  runPlaygroundTurn,
+  type ModelDeps,
+  type PlaygroundMessage,
+  type PlaygroundTurn,
+} from './turn'
+
+export type TurnCheck = {
+  message: PlaygroundMessage
+  expected: TurnExpectation
+  actual: TurnExpectation | null
+  result: PlaygroundTurn
+  mismatches: string[]
+}
+
+export type ConversationRun = {
+  id: string
+  pass: boolean
+  caseId: string | null
+  turns: TurnCheck[]
+}
+
+export function patientFor(
+  conversation: Conversation
+): Pick<PlaygroundMessage, 'from' | 'lastSystemEmail'> {
+  if (conversation.patient === 'stranger') return { from: STRANGER_EMAIL, lastSystemEmail: null }
+  const patient = PLAYGROUND_PATIENTS[conversation.patient]
+  return { from: patient.email, lastSystemEmail: patient.lastSystemEmail }
+}
+
+export async function runConversation(
+  conversation: Conversation,
+  opts: { adminId: string; mode?: Mode; modelsFor?: (turn: ConversationTurn) => Partial<ModelDeps> }
+): Promise<ConversationRun> {
+  await seedPlaygroundPatients(opts.adminId)
+  const patient = patientFor(conversation)
+  const turns: TurnCheck[] = []
+  let caseId: string | null = null
+  const today = todayET(now())
+  for (const scripted of conversation.turns) {
+    const turn = renderTurn(scripted, today)
+    if (turn.decideBefore && caseId) await decidePending(caseId, turn.decideBefore, opts.adminId)
+    const message = {
+      ...patient,
+      subject: turn.subject,
+      bodyText: turn.body,
+      ...(turn.attachments && { attachments: turn.attachments }),
+    }
+    const result = await runPlaygroundTurn(caseId, message, {
+      mode: opts.mode ?? 'live',
+      models: opts.modelsFor?.(turn),
+    })
+    const actual = result.ok ? actualOf(result) : null
+    turns.push({
+      message,
+      expected: turn.expect,
+      actual,
+      result,
+      mismatches: result.ok ? compare(turn.expect, actual!, result) : [result.error],
+    })
+    if (!result.ok) break
+    caseId = result.caseId
+  }
+  const pass =
+    turns.length === conversation.turns.length && turns.every((t) => t.mismatches.length === 0)
+  return { id: conversation.id, pass, caseId, turns }
+}
+
+async function decidePending(caseId: string, decision: 'approve' | 'decline', adminId: string) {
+  for (const request of await listCaseChangeRequests(caseId)) {
+    if (request.status !== 'PENDING') continue
+    const decided = await decideChangeRequest(decision, request.id, {
+      at: now(),
+      decidedBy: adminId,
+    })
+    if (!decided.ok) throw new Error(`Could not ${decision} request ${request.id}`)
+  }
+}
+
+export function renderTurn(turn: ConversationTurn, today: DateOnly): ConversationTurn {
+  const day = (n: string) => addDays(today, -Number(n))
+  const text = (value: string) => value.replace(DAYS_AGO, (_, n: string) => formatDateOnly(day(n)))
+  const iso = (value: string) => value.replace(DAYS_AGO, (_, n: string) => day(n))
+  const extracted =
+    turn.extracted &&
+    Object.fromEntries(Object.entries(turn.extracted).map(([key, value]) => [key, iso(value)]))
+  return { ...turn, subject: text(turn.subject), body: text(turn.body), extracted }
+}
+
+function actualOf(result: Extract<PlaygroundTurn, { ok: true }>): TurnExpectation {
+  const { outcome } = result
+  return {
+    tag: outcome.intent?.tag ?? null,
+    actions: outcome.actions.map((action) => action.name),
+    reply: outcome.reply?.templateId ?? null,
+    queue: result.recorded
+      ? (result.recorded.request?.kind ?? null)
+      : (outcome.queue?.kind ?? null),
+    status: result.caseStatus,
+  }
+}
+
+function compare(
+  expected: TurnExpectation,
+  actual: TurnExpectation,
+  result: Extract<PlaygroundTurn, { ok: true }>
+): string[] {
+  const mismatches: string[] = []
+  const shown = (value: unknown) => JSON.stringify(value)
+  for (const key of ['tag', 'reply', 'queue', 'status'] as const) {
+    if (expected[key] !== actual[key]) {
+      mismatches.push(`${key}: expected ${shown(expected[key])}, got ${shown(actual[key])}`)
+    }
+  }
+  if (shown(expected.actions) !== shown(actual.actions)) {
+    mismatches.push(`actions: expected ${shown(expected.actions)}, got ${shown(actual.actions)}`)
+  }
+  for (const action of result.outcome.actions) {
+    if (action.error) mismatches.push(`${action.name} failed: ${action.error}`)
+  }
+  return mismatches
+}

@@ -13,7 +13,6 @@ import {
   type GateConfig,
 } from '@/lib/email-agent/classify'
 import { findSubmissionById } from '@/db/submissions'
-import { sendApprovalEmail } from '@/lib/email'
 import { reissueNote } from './actions/reissue-note'
 import { resendNote } from './actions/resend-note'
 import { extractCorrection } from './extract-correction'
@@ -28,6 +27,7 @@ import type {
   Outcome,
   PatientCaseStatus,
   QueueRequest,
+  SendPatientEmail,
   SubmissionQuery,
   WorkflowDeps,
 } from './types'
@@ -48,13 +48,18 @@ export type {
   QueueRequest,
   ResendNoteInput,
   ResendNoteResult,
+  SendPatientEmail,
   SubmissionQuery,
   WorkflowDeps,
 } from './types'
 
 export const EMERGENCY_THRESHOLD = 0.2
 
-export function liveDeps(): WorkflowDeps {
+export function liveDeps({
+  sendPatientEmail,
+}: {
+  sendPatientEmail: SendPatientEmail
+}): WorkflowDeps {
   return {
     checkSafety: (input) => checkSafety(input),
     classifyIntent: (input) => classifyIntent(input),
@@ -64,12 +69,12 @@ export function liveDeps(): WorkflowDeps {
     selectFaqEntries,
     findSubmissions: findSubmissionsFor,
     getActiveVerification: findActiveNoteVerification,
-    resendNote,
+    resendNote: (input) => resendNote(input, { sendPatientEmail }),
     now,
     extractCorrection,
     getSubmission: findSubmissionById,
     reissueNote,
-    sendPatientEmail: sendApprovalEmail,
+    sendPatientEmail,
   }
 }
 

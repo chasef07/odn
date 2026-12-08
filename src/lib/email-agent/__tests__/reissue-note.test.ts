@@ -93,7 +93,7 @@ beforeEach(() => {
     medicalRecordNumber: 'TESTMRN2',
   })
   mocks.commitNoteCorrection.mockResolvedValue('updated')
-  mocks.sendPatientEmail.mockResolvedValue(undefined)
+  mocks.sendPatientEmail.mockResolvedValue({ delivered: true })
 })
 
 afterEach(() => {
@@ -101,6 +101,16 @@ afterEach(() => {
 })
 
 describe('reissueNote', () => {
+  it('reissues but records no approval email when the mailer did not deliver it', async () => {
+    mocks.sendPatientEmail.mockResolvedValue({ delivered: false })
+    await reissueNote(
+      { submissionId: 'sub_1', kind: 'PURPOSE', value: { notePurpose: 'school' } },
+      deps
+    )
+    expect(mocks.sendPatientEmail).toHaveBeenCalled()
+    expect(mocks.recordApprovalEmailSent).not.toHaveBeenCalled()
+  })
+
   it('reissues a corrected DOB: new verification, old ones revoked, note emailed', async () => {
     const result = await reissueNote(
       {

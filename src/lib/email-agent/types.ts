@@ -6,6 +6,7 @@ import type {
   IntentVerdict,
   SafetyVerdict,
 } from '@/lib/email-agent/classify'
+import type { PatientMailer } from '@/lib/email'
 import type { ReissueNoteDeps, ReissueNoteInput, ReissueNoteResult } from './actions/reissue-note'
 import type { CorrectionExtraction } from './extract-correction'
 import type { NoteStatusExtraction } from './extract'
@@ -73,6 +74,8 @@ export type SubmissionQuery =
   | { by: 'email'; email: string }
   | { by: 'identity'; firstName: string; lastName: string; dateOfBirth: DateOnly }
 
+export type SendPatientEmail = PatientMailer
+
 export type ResendNoteInput = { submissionId: string; verificationId: string }
 export type ResendNoteResult = { submissionId: string; verificationId: string }
 
@@ -90,7 +93,7 @@ export type WorkflowDeps = {
   extractCorrection: (email: InboundEmail) => Promise<CorrectionExtraction>
   getSubmission: (submissionId: string) => Promise<CorrectionSubmission | null>
   reissueNote: (input: ReissueNoteInput, deps: ReissueNoteDeps) => Promise<ReissueNoteResult>
-  sendPatientEmail: ReissueNoteDeps['sendPatientEmail']
+  sendPatientEmail: SendPatientEmail
 }
 
 export type Mode = 'dry-run' | 'live'

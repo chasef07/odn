@@ -1,3 +1,4 @@
+import type { PatientMailer } from '@/lib/email'
 import { commitNoteCorrection } from '@/db/submissions'
 import type { Submission } from '@/db/types'
 import type { DateOnly } from '@/lib/dates'
@@ -6,7 +7,6 @@ import {
   reissueApprovedNote,
   type Guardian,
   type NoteCorrection,
-  type NoteEmail,
 } from '@/lib/note-reissue'
 
 export const REISSUE_PURPOSES = ['work', 'school', 'both', 'travel'] as const
@@ -23,7 +23,7 @@ export type ReissueNoteInput =
 
 export type ReissueNoteResult = { submissionId: string; verificationId: string }
 
-export type ReissueNoteDeps = { sendPatientEmail: (email: NoteEmail) => Promise<unknown> }
+export type ReissueNoteDeps = { sendPatientEmail: PatientMailer }
 
 export async function reissueNote(
   input: ReissueNoteInput,

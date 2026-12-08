@@ -25,10 +25,10 @@ vi.mock('@/lib/pdf/generate-pdf', () => ({
   generateDoctorNotePDF: mocks.generateDoctorNotePDF,
   generatePDFFilename: mocks.generatePDFFilename,
 }))
-vi.mock('@/lib/email', () => ({ sendApprovalEmail: mocks.sendApprovalEmail }))
 
 const { resendNote } = await import('../actions/resend-note')
 
+const MAILER = { sendPatientEmail: mocks.sendApprovalEmail }
 const ISSUE_DATE = new Date('2026-12-01T00:00:00.000Z')
 const INPUT = { submissionId: 'sub_1', verificationId: 'ver_1' }
 
@@ -58,11 +58,12 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.findSubmissionById.mockResolvedValue(submission())
   mocks.findActiveNoteVerification.mockResolvedValue(ACTIVE)
+  mocks.sendApprovalEmail.mockResolvedValue({ delivered: true })
 })
 
 describe('resendNote', () => {
   it('re-renders the note with the active verification and sends it to the email on file', async () => {
-    await expect(resendNote(INPUT)).resolves.toEqual(INPUT)
+    await expect(resendNote(INPUT, MAILER)).resolves.toEqual(INPUT)
     expect(mocks.generateDoctorNotePDF).toHaveBeenCalledWith(
       expect.objectContaining({ id: 'sub_1' }),
       ISSUE_DATE,
@@ -91,7 +92,7 @@ describe('resendNote', () => {
     mocks.findSubmissionById.mockResolvedValue(
       submission({ approvalDiagnosis: 'Test diagnosis', approvalWithRestrictions: true })
     )
-    await resendNote(INPUT)
+    await resendNote(INPUT, MAILER)
     expect(mocks.generateDoctorNotePDF).toHaveBeenCalledWith(
       expect.anything(),
       ISSUE_DATE,
@@ -110,7 +111,7 @@ describe('resendNote', () => {
       ACTIVE,
       'PDF options are unknown',
     ],
-    ['there is no active verification', submission(), null, 'active verification changed'],
+    ['there is no active verification', submission(), null, 'no active verification'],
     [
       'the active verification is another one',
       submission(),
@@ -120,14 +121,21 @@ describe('resendNote', () => {
   ])('refuses and sends nothing when %s', async (_, row, verification, message) => {
     mocks.findSubmissionById.mockResolvedValue(row)
     mocks.findActiveNoteVerification.mockResolvedValue(verification)
-    await expect(resendNote(INPUT)).rejects.toThrow(message)
+    await expect(resendNote(INPUT, MAILER)).rejects.toThrow(message)
     expect(mocks.sendApprovalEmail).not.toHaveBeenCalled()
+    expect(mocks.recordApprovalEmailSent).not.toHaveBeenCalled()
+  })
+
+  it('does not record a send when the mailer only recorded the email', async () => {
+    mocks.sendApprovalEmail.mockResolvedValue({ delivered: false })
+    await expect(resendNote(INPUT, MAILER)).resolves.toEqual(INPUT)
+    expect(mocks.sendApprovalEmail).toHaveBeenCalled()
     expect(mocks.recordApprovalEmailSent).not.toHaveBeenCalled()
   })
 
   it('does not record a send when the email fails', async () => {
     mocks.sendApprovalEmail.mockRejectedValue(new Error('Failed to send approval email'))
-    await expect(resendNote(INPUT)).rejects.toThrow('Failed to send approval email')
+    await expect(resendNote(INPUT, MAILER)).rejects.toThrow('Failed to send approval email')
     expect(mocks.recordApprovalEmailSent).not.toHaveBeenCalled()
   })
 })

@@ -106,16 +106,7 @@ export async function sendDenialEmail({
   }))
 }
 
-export async function sendApprovalEmail({
-  to,
-  patientName,
-  notePurpose,
-  absenceReason,
-  medicalRecordNumber,
-  verificationUrl,
-  pdfBuffer,
-  pdfFilename,
-}: {
+export type ApprovalEmailInput = {
   to: string
   patientName: string
   notePurpose: string
@@ -124,22 +115,39 @@ export async function sendApprovalEmail({
   verificationUrl?: string
   pdfBuffer: Buffer
   pdfFilename: string
-}) {
+}
+
+export const APPROVAL_EMAIL_SUBJECT = "Your Doctor's Note is Approved!"
+
+function approvalEmailBody(input: ApprovalEmailInput) {
+  return ApprovalEmail({
+    patientName: input.patientName,
+    notePurpose: input.notePurpose,
+    absenceReason: input.absenceReason,
+    medicalRecordNumber: input.medicalRecordNumber,
+    verificationUrl: input.verificationUrl,
+  })
+}
+
+export async function renderApprovalEmailText(input: ApprovalEmailInput): Promise<string> {
+  return render(approvalEmailBody(input), { plainText: true })
+}
+
+export type PatientMailer = (input: ApprovalEmailInput) => Promise<{ delivered: boolean }>
+
+export const deliverApprovalEmail: PatientMailer = async (input) => {
+  await sendApprovalEmail(input)
+  return { delivered: true }
+}
+
+export async function sendApprovalEmail(input: ApprovalEmailInput) {
   return sendEmail('approval email', async () => ({
     from: env.RESEND_FROM_EMAIL,
     replyTo: TEAM_INBOX,
-    to,
-    subject: "Your Doctor's Note is Approved!",
-    html: await render(
-      ApprovalEmail({
-        patientName,
-        notePurpose,
-        absenceReason,
-        medicalRecordNumber,
-        verificationUrl,
-      })
-    ),
-    attachments: [{ filename: pdfFilename, content: pdfBuffer }],
+    to: input.to,
+    subject: APPROVAL_EMAIL_SUBJECT,
+    html: await render(approvalEmailBody(input)),
+    attachments: [{ filename: input.pdfFilename, content: input.pdfBuffer }],
   }))
 }
 

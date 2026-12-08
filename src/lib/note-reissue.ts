@@ -17,7 +17,7 @@ import {
   utcDateFromDateOnly,
   type DateOnly,
 } from '@/lib/dates'
-import type { sendApprovalEmail } from '@/lib/email'
+import type { ApprovalEmailInput, PatientMailer } from '@/lib/email'
 import {
   createNoteVerification,
   getVerificationUrl,
@@ -40,7 +40,7 @@ export type NoteCorrection = {
   guardian?: Guardian
 }
 
-export type NoteEmail = Parameters<typeof sendApprovalEmail>[0]
+export type NoteEmail = ApprovalEmailInput
 
 export type ReissueCommit = {
   submissionId: string
@@ -51,7 +51,7 @@ export type ReissueCommit = {
 
 export type ReissueSteps = {
   commit: (commit: ReissueCommit) => Promise<'cancelled' | NoteReissueCommitResult>
-  sendNote: (email: NoteEmail) => Promise<unknown>
+  sendNote: PatientMailer
   check?: (submission: Submission) => void
   assertStillWanted?: () => Promise<void>
 }
@@ -195,7 +195,7 @@ export async function reissueApprovedNote(
   await revokeOtherNoteVerificationsForSubmission(submissionId, noteVerification.id, at)
 
   try {
-    await steps.sendNote({
+    const sent = await steps.sendNote({
       to: nextSubmission.email,
       patientName: `${nextSubmission.patientFirstName} ${nextSubmission.patientLastName}`,
       notePurpose: nextSubmission.notePurpose,
@@ -205,7 +205,7 @@ export async function reissueApprovedNote(
       pdfBuffer,
       pdfFilename,
     })
-    await recordApprovalEmailSent(submissionId, now())
+    if (sent.delivered) await recordApprovalEmailSent(submissionId, now())
   } catch (error) {
     throw new Error(
       `Updated note was generated but approval email failed: ${

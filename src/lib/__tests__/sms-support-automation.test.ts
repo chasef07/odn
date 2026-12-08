@@ -76,7 +76,10 @@ vi.mock('@/lib/pdf/generate-pdf', () => ({
 }))
 
 vi.mock('@/lib/email', () => ({
-  sendApprovalEmail: mockSendApprovalEmail,
+  deliverApprovalEmail: async (input: unknown) => {
+    await mockSendApprovalEmail(input)
+    return { delivered: true }
+  },
 }))
 
 vi.mock('@/lib/sms-support-sms', () => ({
