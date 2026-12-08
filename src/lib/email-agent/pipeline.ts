@@ -14,6 +14,8 @@ import {
 } from '@/lib/email-agent/classify'
 import { resendNote } from './actions/resend-note'
 import { extractNoteStatus } from './extract'
+import { extractReplyDetails } from './extract-reply'
+import { writeFaqAnswer } from './faq'
 import { renderTemplate, type TemplateId } from './templates'
 import type {
   InboundEmail,
@@ -25,6 +27,7 @@ import type {
   WorkflowDeps,
 } from './types'
 import { runNoteStatus } from './workflows/note-status'
+import { runReplyOnly } from './workflows/reply-only'
 
 export type {
   ActionRecord,
@@ -47,6 +50,8 @@ export function liveDeps(): WorkflowDeps {
     checkSafety: (input) => checkSafety(input),
     classifyIntent: (input) => classifyIntent(input),
     extract: extractNoteStatus,
+    extractReplyDetails,
+    writeFaqAnswer,
     findSubmissions: findSubmissionsFor,
     getActiveVerification: findActiveNoteVerification,
     resendNote,
@@ -87,6 +92,8 @@ export const ASKS_PATIENT: readonly TemplateId[] = [
   'ask_reference',
   'ask_which_submission',
   'maybe_repeat',
+  'not_able_to_include',
+  'duplicate_check',
 ]
 
 type Decided = Omit<Outcome, 'queue' | 'patientCase'> & { queue?: QueueRequest | null }
@@ -143,6 +150,16 @@ async function decide(
   const classified = { safety, intent, gate: gated, extracted: null, actions: [], reply: null }
 
   if (!gated.pass) return { ...classified, toJason: { reason: gated.reason } }
+
+  switch (gated.tag) {
+    case 'issue_or_eval_date':
+    case 'date_over_7_days':
+    case 'accommodations':
+    case 'denied_followup':
+    case 'duplicate_submission':
+    case 'general_question':
+      return { safety, intent, gate: gated, ...(await runReplyOnly(gated.tag, email, deps)) }
+  }
   if (gated.tag !== 'note_status') return { ...classified, toJason: { reason: 'no workflow' } }
 
   const extracted = await deps.extract(email)

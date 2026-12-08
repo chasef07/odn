@@ -51,6 +51,8 @@ function approvedSubmissionDeps() {
       lastName: null,
       dateOfBirth: null,
     })),
+    extractReplyDetails: vi.fn(async () => ({ firstDay: null, followUp: null })),
+    writeFaqAnswer: vi.fn(async () => ({ answer: '', faqIds: [] })),
     findSubmissions: vi.fn(async () => [
       {
         id: SUBMISSION_ID,
@@ -59,6 +61,7 @@ function approvedSubmissionDeps() {
         maybeReason: null,
         maybeApprovedDays: null,
         maybeEmailSentAt: null,
+        denialReason: null,
         createdAt: instantOf(new Date(0)),
       },
     ]),

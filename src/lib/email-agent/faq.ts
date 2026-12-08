@@ -2,6 +2,7 @@ import { generateText, Output } from 'ai'
 import { z } from 'zod'
 import { structuredOutputModel } from '@/lib/agent/model'
 import { FAQ_ENTRIES, type FaqEntry } from '@/lib/faq'
+import { patientText } from './extract'
 import type { InboundEmail } from './types'
 
 export type FaqDraft = { answer: string; faqIds: string[] }
@@ -124,7 +125,7 @@ export async function writeFaqAnswer(email: InboundEmail): Promise<FaqDraft> {
     output: Output.object({ schema: faqAnswerSchema }),
     system: instructions(),
     temperature: 0,
-    prompt: `Subject: ${email.subject}\n\n${email.bodyText}`,
+    prompt: patientText(email),
   })
   return { answer: output.answer.trim(), faqIds: output.faqIds }
 }

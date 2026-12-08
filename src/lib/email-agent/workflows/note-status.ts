@@ -34,22 +34,9 @@ export async function runNoteStatus(
   deps: WorkflowDeps,
   mode: Mode
 ): Promise<WorkflowResult> {
-  const sender = senderAddress(email.from)
-  const lookup = await findSubmission(sender, extracted, deps)
-
-  if (lookup.kind === 'none') {
-    return {
-      actions: [],
-      reply: renderTemplate('ask_reference'),
-      toJason: lookup.identityMatchedElsewhere ? { reason: 'unverified sender' } : null,
-    }
-  }
-  if (lookup.kind === 'several') {
-    return replyOnly('ask_which_submission', { submissions: listSubmissions(lookup.submissions) })
-  }
-
-  const { submission } = lookup
-  if (submission.email.trim().toLowerCase() !== sender) return toJason('unverified sender')
+  const verified = await verifiedSubmission(email, extracted, deps)
+  if (!verified.ok) return verified.result
+  const { submission } = verified
 
   switch (submission.status) {
     case SubmissionStatus.APPROVED:
@@ -62,6 +49,43 @@ export async function runNoteStatus(
     case SubmissionStatus.MANUAL:
       return toJason(`submission ${submission.status}`)
   }
+}
+
+export type Verified =
+  { ok: true; submission: EmailAgentSubmission } | { ok: false; result: WorkflowResult }
+
+export async function verifiedSubmission(
+  email: InboundEmail,
+  extracted: NoteStatusExtraction,
+  deps: WorkflowDeps
+): Promise<Verified> {
+  const sender = senderAddress(email.from)
+  const lookup = await findSubmission(sender, extracted, deps)
+
+  if (lookup.kind === 'none') {
+    return {
+      ok: false,
+      result: {
+        actions: [],
+        reply: renderTemplate('ask_reference'),
+        toJason: lookup.identityMatchedElsewhere ? { reason: 'unverified sender' } : null,
+      },
+    }
+  }
+  if (lookup.kind === 'several') {
+    return {
+      ok: false,
+      result: replyOnly('ask_which_submission', {
+        submissions: listSubmissions(lookup.submissions),
+      }),
+    }
+  }
+
+  const { submission } = lookup
+  if (submission.email.trim().toLowerCase() !== sender) {
+    return { ok: false, result: toJason('unverified sender') }
+  }
+  return { ok: true, submission }
 }
 
 async function findSubmission(
@@ -150,7 +174,7 @@ function repeatMaybeQuestion(submission: EmailAgentSubmission): WorkflowResult {
   return replyOnly('maybe_repeat', { question })
 }
 
-function listSubmissions(submissions: EmailAgentSubmission[]): string {
+export function listSubmissions(submissions: EmailAgentSubmission[]): string {
   return submissions
     .map(
       (row) =>
