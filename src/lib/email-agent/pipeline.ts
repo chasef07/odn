@@ -15,7 +15,7 @@ import {
 import { resendNote } from './actions/resend-note'
 import { extractNoteStatus } from './extract'
 import { extractReplyDetails } from './extract-reply'
-import { writeFaqAnswer } from './faq'
+import { selectFaqEntries } from './faq'
 import { renderTemplate, type TemplateId } from './templates'
 import type {
   InboundEmail,
@@ -51,7 +51,7 @@ export function liveDeps(): WorkflowDeps {
     classifyIntent: (input) => classifyIntent(input),
     extract: extractNoteStatus,
     extractReplyDetails,
-    writeFaqAnswer,
+    selectFaqEntries,
     findSubmissions: findSubmissionsFor,
     getActiveVerification: findActiveNoteVerification,
     resendNote,

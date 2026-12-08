@@ -1,7 +1,7 @@
 import type { EmailAgentSubmission } from '@/db/email-agent'
 import { SubmissionStatus, type DenialReason } from '@/db/types'
 import { formatDateOnly, inclusiveDayCount, instantOf, todayET } from '@/lib/dates'
-import { checkFaqGrounding } from '../faq'
+import { faqAnswerText } from '../faq'
 import { renderTemplate } from '../templates'
 import type { InboundEmail, WorkflowDeps, WorkflowResult } from '../types'
 import type { ReplyDetails } from '../extract-reply'
@@ -21,10 +21,9 @@ export type ReplyOnlyTag = (typeof REPLY_ONLY_TAGS)[number]
 export const PAST_DAYS_LIMIT = 7
 
 export const DENIAL_EXPLANATIONS: Partial<Record<DenialReason, string>> = {
-  Legal: "Our doctors aren't able to provide notes for legal matters.",
-  '7+ days':
-    'Our doctors can only excuse absences within the 7 days before a request is submitted.',
-  Duplicate: 'It matched another request you had already submitted.',
+  Legal: "Our doctors aren't able to provide notes for jury duty, court or other legal matters.",
+  '7+ days': 'Our doctors can only provide notes for absences of up to 7 days.',
+  Duplicate: 'It was a duplicate of another request you had already submitted.',
   Accommodations:
     "Our doctors aren't able to include accommodations, restrictions or limits on duties on a note.",
   Other: 'This request falls outside what our doctors can provide through our service.',
@@ -105,12 +104,9 @@ async function checkDuplicate(
 }
 
 async function answerFromFaq(email: InboundEmail, deps: WorkflowDeps): Promise<ReplyOnlyResult> {
-  const draft = await deps.writeFaqAnswer(email)
-  const grounding = checkFaqGrounding(draft)
-  if (!grounding.ok) {
-    return { extracted: { ...draft, problem: grounding.problem }, ...toJason('faq not grounded') }
-  }
-  return { extracted: { ...draft }, ...replyOnly('faq_answer', { answer: draft.answer }) }
+  const faqIds = await deps.selectFaqEntries(email)
+  if (faqIds.length === 0) return { extracted: { faqIds }, ...toJason('faq no match') }
+  return { extracted: { faqIds }, ...replyOnly('faq_answer', { answer: faqAnswerText(faqIds) }) }
 }
 
 function replyOnly(...args: Parameters<typeof renderTemplate>): WorkflowResult {

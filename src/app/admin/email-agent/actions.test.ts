@@ -52,7 +52,7 @@ function approvedSubmissionDeps() {
       dateOfBirth: null,
     })),
     extractReplyDetails: vi.fn(async () => ({ firstDay: null, followUp: null })),
-    writeFaqAnswer: vi.fn(async () => ({ answer: '', faqIds: [] })),
+    selectFaqEntries: vi.fn(async () => []),
     findSubmissions: vi.fn(async () => [
       {
         id: SUBMISSION_ID,

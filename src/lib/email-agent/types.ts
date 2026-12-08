@@ -8,7 +8,7 @@ import type {
 } from '@/lib/email-agent/classify'
 import type { NoteStatusExtraction } from './extract'
 import type { ReplyDetails } from './extract-reply'
-import type { FaqDraft } from './faq'
+import type { FaqId } from './faq'
 import type { Reply } from './templates'
 
 export type HistoryMessage = { from: 'patient' | 'us'; text: string; sentAt: string }
@@ -67,7 +67,7 @@ export type WorkflowDeps = {
   classifyIntent: (input: ClassifyInput) => Promise<IntentVerdict>
   extract: (email: InboundEmail) => Promise<NoteStatusExtraction>
   extractReplyDetails: (email: InboundEmail) => Promise<ReplyDetails>
-  writeFaqAnswer: (email: InboundEmail) => Promise<FaqDraft>
+  selectFaqEntries: (email: InboundEmail) => Promise<FaqId[]>
   findSubmissions: (query: SubmissionQuery) => Promise<EmailAgentSubmission[]>
   getActiveVerification: (submissionId: string) => Promise<ActiveNoteVerification | null>
   resendNote: (input: ResendNoteInput) => Promise<ResendNoteResult>

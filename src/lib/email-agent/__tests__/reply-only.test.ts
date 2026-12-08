@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { EmailAgentSubmission } from '@/db/email-agent'
+import { FAQ_ENTRIES } from '@/lib/faq'
 import { instantOf, parseDateOnly, parseInstant, type DateOnly } from '@/lib/dates'
 import {
   INTENT_TAGS,
@@ -8,7 +9,7 @@ import {
   type IntentVerdict,
 } from '@/lib/email-agent/classify'
 import type { ReplyDetails } from '../extract-reply'
-import type { FaqDraft } from '../faq'
+import type { FaqId } from '../faq'
 import {
   processEmail,
   type InboundEmail,
@@ -80,7 +81,7 @@ function fakeDeps(
   options: {
     details?: Partial<ReplyDetails>
     rows?: Partial<Record<SubmissionQuery['by'], EmailAgentSubmission[]>>
-    faq?: FaqDraft
+    faq?: FaqId[]
   } = {}
 ) {
   return {
@@ -93,7 +94,7 @@ function fakeDeps(
       dateOfBirth: null,
     })),
     extractReplyDetails: vi.fn(async () => ({ ...NO_DETAILS, ...options.details })),
-    writeFaqAnswer: vi.fn(async () => options.faq ?? { answer: '', faqIds: [] }),
+    selectFaqEntries: vi.fn(async () => options.faq ?? []),
     findSubmissions: vi.fn(async (query: SubmissionQuery) => options.rows?.[query.by] ?? []),
     getActiveVerification: vi.fn(async () => null),
     resendNote: vi.fn(async (input: { submissionId: string; verificationId: string }) => input),
@@ -113,7 +114,7 @@ describe('reply-only intents: follow-ups', () => {
     expect(outcome.queue).toMatchObject({ kind: 'REVIEW', reason: 'also asks for a refund' })
     expect(outcome.patientCase.status).toBe('WAITING_DOCTOR')
     expect(deps.findSubmissions).not.toHaveBeenCalled()
-    expect(deps.writeFaqAnswer).not.toHaveBeenCalled()
+    expect(deps.selectFaqEntries).not.toHaveBeenCalled()
   })
 
   it('hands a change asked in the same email to review', async () => {
@@ -226,9 +227,41 @@ describe('denied_followup', () => {
   it('restates the decision with the denial reason on file', async () => {
     const outcome = await processEmail(EMAIL, fakeDeps('denied_followup', { rows: denied() }), live)
     expect(outcome.reply?.templateId).toBe('denied_restate')
-    expect(outcome.reply?.text).toContain('within the 7 days before a request is submitted')
+    expect(outcome.reply?.slots).toEqual({
+      reason: 'Our doctors can only provide notes for absences of up to 7 days.',
+    })
     expect(outcome.actions).toEqual([])
     expect(outcome.patientCase.status).toBe('OPEN')
+  })
+
+  it.each([
+    [
+      'Legal',
+      "Our doctors aren't able to provide notes for jury duty, court or other legal matters.",
+    ],
+    ['7+ days', 'Our doctors can only provide notes for absences of up to 7 days.'],
+    ['Duplicate', 'It was a duplicate of another request you had already submitted.'],
+    [
+      'Accommodations',
+      "Our doctors aren't able to include accommodations, restrictions or limits on duties on a note.",
+    ],
+    ['Other', 'This request falls outside what our doctors can provide through our service.'],
+  ] as const)('explains the reason %s', async (denialReason, explanation) => {
+    const outcome = await processEmail(
+      EMAIL,
+      fakeDeps('denied_followup', { rows: denied({ denialReason }) }),
+      dryRun
+    )
+    expect(outcome.reply?.slots).toEqual({ reason: explanation })
+  })
+
+  it('never describes a 7+ days denial as the 7-day lookback', async () => {
+    const outcome = await processEmail(
+      EMAIL,
+      fakeDeps('denied_followup', { rows: denied() }),
+      dryRun
+    )
+    expect(outcome.reply?.text).not.toMatch(/before a request|past 7 days|within the 7 days/i)
   })
 
   it.each(['Refund (Customer)', 'Refund (Denial)', 'Refund', 'Under 18'] as const)(
@@ -292,36 +325,23 @@ describe('duplicate_submission', () => {
 })
 
 describe('general_question', () => {
-  it('replies with a grounded FAQ answer and needs no submission', async () => {
-    const faq = {
-      answer: "We don't accept insurance. Our service is $24.95.",
-      faqIds: ['insurance'],
-    }
-    const deps = fakeDeps('general_question', { faq })
+  it('replies with the selected FAQ answers word for word and needs no submission', async () => {
+    const deps = fakeDeps('general_question', { faq: ['insurance', 'delivery_time'] })
     const outcome = await processEmail(EMAIL, deps, dryRun)
     expect(outcome.reply?.templateId).toBe('faq_answer')
-    expect(outcome.reply?.text).toContain(faq.answer)
-    expect(outcome.extracted).toEqual(faq)
+    expect(outcome.reply?.text).toBe(
+      `Hi there,\n\n${FAQ_ENTRIES[5].answer}\n\n${FAQ_ENTRIES[2].answer}\n\nThank you,\nThe OnlineDoctorNote Team`
+    )
+    expect(outcome.extracted).toEqual({ faqIds: ['insurance', 'delivery_time'] })
     expect(outcome.toJason).toBeNull()
     expect(deps.findSubmissions).not.toHaveBeenCalled()
     expect(deps.extract).not.toHaveBeenCalled()
   })
 
-  it('sends an ungrounded answer to Jason as faq not grounded', async () => {
-    const faq = { answer: 'It costs $19.99.', faqIds: ['insurance'] }
-    const outcome = await processEmail(EMAIL, fakeDeps('general_question', { faq }), dryRun)
-    expect(outcome.reply).toBeNull()
-    expect(outcome.toJason).toEqual({ reason: 'faq not grounded' })
-    expect(outcome.queue).toMatchObject({ kind: 'REVIEW', reason: 'faq not grounded' })
-    expect(outcome.extracted).toEqual({
-      ...faq,
-      problem: 'price "$19.99" is not in the cited faq',
-    })
-  })
-
-  it('sends a question no FAQ entry answers to Jason', async () => {
+  it('sends a question no FAQ entry answers to Jason as faq no match', async () => {
     const outcome = await processEmail(EMAIL, fakeDeps('general_question'), dryRun)
-    expect(outcome.toJason).toEqual({ reason: 'faq not grounded' })
-    expect(outcome.extracted).toMatchObject({ problem: 'no faq cited' })
+    expect(outcome.reply).toBeNull()
+    expect(outcome.toJason).toEqual({ reason: 'faq no match' })
+    expect(outcome.queue).toMatchObject({ kind: 'REVIEW', reason: 'faq no match' })
   })
 })

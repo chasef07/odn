@@ -115,7 +115,7 @@ function fakeDeps(tag: IntentTag = 'note_status') {
       dateOfBirth: null,
     })),
     extractReplyDetails: vi.fn(async () => ({ firstDay: null, followUp: null })),
-    writeFaqAnswer: vi.fn(async () => ({ answer: '', faqIds: [] })),
+    selectFaqEntries: vi.fn(async () => []),
     findSubmissions: vi.fn(async () => []),
     getActiveVerification: vi.fn(async () => null),
     resendNote: vi.fn(async (input: { submissionId: string; verificationId: string }) => input),

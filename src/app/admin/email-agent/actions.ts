@@ -17,7 +17,7 @@ import {
 import { logger } from '@/lib/logger'
 
 export type ModelCall = {
-  name: 'checkSafety' | 'classifyIntent' | 'extract' | 'extractReplyDetails' | 'writeFaqAnswer'
+  name: 'checkSafety' | 'classifyIntent' | 'extract' | 'extractReplyDetails' | 'selectFaqEntries'
   ms: number
 }
 
@@ -91,6 +91,6 @@ function timed(deps: WorkflowDeps, calls: ModelCall[]): WorkflowDeps {
     classifyIntent: time('classifyIntent', deps.classifyIntent),
     extract: time('extract', deps.extract),
     extractReplyDetails: time('extractReplyDetails', deps.extractReplyDetails),
-    writeFaqAnswer: time('writeFaqAnswer', deps.writeFaqAnswer),
+    selectFaqEntries: time('selectFaqEntries', deps.selectFaqEntries),
   }
 }

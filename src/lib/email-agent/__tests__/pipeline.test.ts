@@ -102,7 +102,7 @@ function fakeDeps(
     classifyIntent: vi.fn(async () => options.intent ?? verdict('note_status')),
     extract: vi.fn(async () => ({ ...NOTHING_EXTRACTED, ...options.extracted })),
     extractReplyDetails: vi.fn(async () => ({ firstDay: null, followUp: null })),
-    writeFaqAnswer: vi.fn(async () => ({ answer: '', faqIds: [] })),
+    selectFaqEntries: vi.fn(async () => []),
     findSubmissions: vi.fn(async (query: SubmissionQuery) => options.rows?.[query.by] ?? []),
     getActiveVerification: vi.fn(async () =>
       options.verification === undefined

@@ -68,7 +68,7 @@ export function buildWorld(scenario: Scenario): World {
       extractReplyDetails: async () => {
         throw new Error(`${scenario.id}: the workflow eval models note_status only`)
       },
-      writeFaqAnswer: async () => {
+      selectFaqEntries: async () => {
         throw new Error(`${scenario.id}: the workflow eval models note_status only`)
       },
       findSubmissions: async (query) =>
