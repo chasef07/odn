@@ -16,7 +16,12 @@ const EMAIL: InboundEmail = {
   ],
 }
 
-const raw = { ...NO_DETAILS, firstDay: null, lastDay: null }
+const raw = {
+  ...NO_DETAILS,
+  dayToChange: 'none' as const,
+  refundReason: 'none' as const,
+  employerNextStep: 'none' as const,
+}
 
 describe('validateRequestDetails', () => {
   it('keeps an authorization quote only when a patient message contains it', () => {
@@ -36,6 +41,20 @@ describe('validateRequestDetails', () => {
     )
     expect(details.firstDay).toBe('2026-12-06')
     expect(details.lastDay).toBeNull()
+  })
+
+  it('turns a none choice into null and keeps a real one', () => {
+    const none = validateRequestDetails(raw, EMAIL)
+    expect([none.dayToChange, none.refundReason, none.employerNextStep]).toEqual([null, null, null])
+    const chosen = validateRequestDetails(
+      { ...raw, dayToChange: 'last', refundReason: 'duplicate_charge', employerNextStep: 'refund' },
+      EMAIL
+    )
+    expect([chosen.dayToChange, chosen.refundReason, chosen.employerNextStep]).toEqual([
+      'last',
+      'duplicate_charge',
+      'refund',
+    ])
   })
 
   it('turns blank text into null', () => {

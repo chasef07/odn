@@ -16,10 +16,12 @@ export type RefundReason = (typeof REFUND_REASONS)[number]
 
 export const EMPLOYER_NEXT_STEPS = ['change_dates', 'other_change', 'refund'] as const
 
+const DAYS_TO_CHANGE = ['first', 'last', 'both'] as const
+
 export type RequestDetails = {
   extensionReason: string | null
   symptomsContinue: boolean | null
-  dayToChange: 'first' | 'last' | 'both' | null
+  dayToChange: (typeof DAYS_TO_CHANGE)[number] | null
   firstDay: DateOnly | null
   lastDay: DateOnly | null
   diagnosis: string | null
@@ -65,10 +67,9 @@ const requestSchema = z.object({
       'true if the patient says their symptoms are continuing or they are still sick, false if they say they have recovered.'
     ),
   dayToChange: z
-    .enum(['first', 'last', 'both'])
-    .nullable()
+    .enum([...DAYS_TO_CHANGE, 'none'])
     .describe(
-      'Which day of the note the patient wants to change: the first day, the last day or both.'
+      'Which day of the note the patient wants to change. Asking to extend the note for more days, or to cover days after it ends, is last. none if they do not say.'
     ),
   firstDay: text('The first day the patient wants the note to excuse, as YYYY-MM-DD.'),
   lastDay: text('The last day the patient wants the note to excuse, as YYYY-MM-DD.'),
@@ -83,23 +84,21 @@ const requestSchema = z.object({
     'The exact words, copied from a patient message, in which the patient says they still want the diagnosis included.'
   ),
   refundReason: z
-    .enum(REFUND_REASONS)
-    .nullable()
+    .enum([...REFUND_REASONS, 'none'])
     .describe(
-      'Why the patient asks for a refund: no_longer_needed, denied_wants_changes (we denied the request and they want something changed), denied_wants_money_back, duplicate_charge (charged twice), or other.'
+      'Why the patient asks for a refund or their money back: no_longer_needed (they do not need the note any more), denied_wants_changes (we denied the request and they want something changed), denied_wants_money_back (we denied the request and they want their money back), duplicate_charge (charged twice), other (another stated reason), or none (no refund asked, or no reason given).'
     ),
   refundDetails: text('Any detail the patient gives about the refund request, in one sentence.'),
   maybeAnswerSummary: text(
-    "A short, factual summary of the patient's answer to the doctor's question for more information."
+    'When the patient gives the symptoms, dates or other details the doctor asked them for, a short factual summary of what they said.'
   ),
   employerFeedback: text(
     'What the employer, school or other party said about why they did not accept the note.'
   ),
   employerNextStep: z
-    .enum(EMPLOYER_NEXT_STEPS)
-    .nullable()
+    .enum([...EMPLOYER_NEXT_STEPS, 'none'])
     .describe(
-      'After the note was not accepted, what the patient now asks for: change_dates (different days on the note), other_change (any other change to the note) or refund (their money back).'
+      'After the note was not accepted, what the patient now asks for: change_dates (different days on the note), other_change (any other change to the note), refund (their money back), or none if they have not said.'
     ),
   requestedChange: text(
     'Any change to the note the patient asks for, other than dates, in one sentence.'
@@ -131,17 +130,17 @@ export function validateRequestDetails(raw: RawDetails, email: InboundEmail): Re
   return {
     extensionReason: nonEmpty(raw.extensionReason),
     symptomsContinue: raw.symptomsContinue,
-    dayToChange: raw.dayToChange,
+    dayToChange: oneOf(DAYS_TO_CHANGE, raw.dayToChange),
     firstDay: day(raw.firstDay),
     lastDay: day(raw.lastDay),
     diagnosis: nonEmpty(raw.diagnosis),
     diagnosisAuthorized: raw.diagnosisAuthorized,
     authorizationQuote: patientWrote(raw.authorizationQuote, email),
-    refundReason: raw.refundReason,
+    refundReason: oneOf(REFUND_REASONS, raw.refundReason),
     refundDetails: nonEmpty(raw.refundDetails),
     maybeAnswerSummary: nonEmpty(raw.maybeAnswerSummary),
     employerFeedback: nonEmpty(raw.employerFeedback),
-    employerNextStep: raw.employerNextStep,
+    employerNextStep: oneOf(EMPLOYER_NEXT_STEPS, raw.employerNextStep),
     requestedChange: nonEmpty(raw.requestedChange),
     formType: nonEmpty(raw.formType),
     details: nonEmpty(raw.details),
@@ -184,4 +183,8 @@ function day(value: string | null): DateOnly | null {
 function nonEmpty(value: string | null): string | null {
   const trimmed = value?.trim() ?? ''
   return trimmed === '' ? null : trimmed
+}
+
+function oneOf<T extends string>(allowed: readonly T[], value: string): T | null {
+  return allowed.find((option) => option === value) ?? null
 }

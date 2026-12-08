@@ -99,7 +99,8 @@ export async function runQueueRequest(
 function extension(request: Request): WorkflowResult {
   const notApproved = requireStatus(request, SubmissionStatus.APPROVED)
   if (notApproved) return notApproved
-  const { extensionReason, symptomsContinue, dayToChange, firstDay, lastDay } = request.details
+  const { extensionReason, symptomsContinue, firstDay, lastDay } = request.details
+  const dayToChange = request.details.dayToChange ?? impliedDay(firstDay, lastDay)
 
   if (extensionReason === null) return ask(request, 'ask_extension_reason')
   if (symptomsContinue === null) return ask(request, 'ask_symptoms_continue')
@@ -198,7 +199,9 @@ function maybeReply(request: Request): WorkflowResult {
 function employerDeclined(request: Request): WorkflowResult {
   const notApproved = requireStatus(request, SubmissionStatus.APPROVED)
   if (notApproved) return notApproved
-  const { employerFeedback, employerNextStep, requestedChange } = request.details
+  const { employerFeedback, firstDay, lastDay, requestedChange } = request.details
+  const employerNextStep =
+    request.details.employerNextStep ?? (firstDay && lastDay ? 'change_dates' : null)
 
   if (timesSent(request.email, 'employer_feedback') === 0) return ask(request, 'employer_feedback')
   switch (employerNextStep) {
@@ -279,6 +282,16 @@ export function timesSent(
 ): number {
   const sent = renderTemplate(templateId, slots).text
   return (email.history ?? []).filter((m) => m.from === 'us' && m.text.includes(sent)).length
+}
+
+function impliedDay(
+  firstDay: DateOnly | null,
+  lastDay: DateOnly | null
+): RequestDetails['dayToChange'] {
+  if (firstDay && lastDay) return 'both'
+  if (lastDay) return 'last'
+  if (firstDay) return 'first'
+  return null
 }
 
 function inOrder(first: DateOnly | null, last: DateOnly | null): boolean {

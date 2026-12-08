@@ -212,6 +212,21 @@ describe('extension', () => {
     })
   })
 
+  it('reads a new end date with no day named as a change to the last day', async () => {
+    const [outcome] = await converse('extension', [
+      {
+        body: 'Still sick, please extend through Friday.',
+        details: { extensionReason: 'flu', symptomsContinue: true, lastDay: day('2026-12-11') },
+      },
+    ])
+    expect(queued(outcome, 'queued_extension')?.proposed).toEqual({
+      reason: 'flu',
+      symptomsContinue: true,
+      dayToChange: 'last',
+      lastDay: '2026-12-11',
+    })
+  })
+
   it('sends Jason a REVIEW when the patient says symptoms have stopped', async () => {
     const [outcome] = await converse('extension', [
       { body: 'I feel fine now.', details: { extensionReason: 'flu', symptomsContinue: false } },
@@ -424,6 +439,17 @@ describe('employer_declined', () => {
         employerFeedback: 'dates did not match the shift',
       },
     })
+  })
+
+  it('reads both new dates after the feedback question as a date change', async () => {
+    const outcomes = await converse('employer_declined', [
+      { body: 'Work rejected my note.' },
+      {
+        body: 'They said it must cover Dec 6 to 7.',
+        details: { firstDay: day('2026-12-06'), lastDay: day('2026-12-07') },
+      },
+    ])
+    expect(queued(outcomes[1], 'queued_dates')?.kind).toBe('DATES')
   })
 
   it('queues another change as REVIEW', async () => {
