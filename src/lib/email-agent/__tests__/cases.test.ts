@@ -1,0 +1,303 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { SupportCase, SupportCaseMessage } from '@/db/types'
+import { parseInstant, type Instant } from '@/lib/dates'
+import { INTENT_TAGS, type GateConfig, type IntentTag } from '@/lib/email-agent/classify'
+import { AGENT_SENDER, handleCaseMessage, type CaseMessage } from '../cases'
+import type { WorkflowDeps } from '../types'
+
+const db = vi.hoisted(() => ({
+  findSupportCase: vi.fn(),
+  listCaseMessages: vi.fn(),
+  recordCaseTurn: vi.fn(),
+}))
+
+vi.mock('@/db/support-cases', () => ({
+  findSupportCase: db.findSupportCase,
+  listCaseMessages: db.listCaseMessages,
+}))
+
+vi.mock('@/db/support-case-lifecycle', () => ({ recordCaseTurn: db.recordCaseTurn }))
+
+const SENDER = 'pat.example@example.com'
+const NOW = '2026-12-07T15:05:00.000Z'
+
+const GATE: GateConfig = {
+  thresholds: Object.fromEntries(INTENT_TAGS.map((tag) => [tag, 0.6])) as Record<IntentTag, number>,
+  margin: 0.3,
+  enabled: ['note_status', 'refund'],
+}
+
+const MESSAGE: CaseMessage = {
+  gmailMessageId: 'msg_2',
+  threadId: 'thread_1',
+  from: `Pat Example <${SENDER.toUpperCase()}>`,
+  subject: 'Re: Where is my note?',
+  bodyText: 'My date of birth is 1990-01-01.',
+  receivedAt: '2026-12-07T15:00:00.000Z',
+  lastSystemEmail: null,
+}
+
+function at(value: string): Instant {
+  const instant = parseInstant(value)
+  if (!instant) throw new Error(`bad instant ${value}`)
+  return instant
+}
+
+const CASE: SupportCase = {
+  id: 'case_1',
+  channel: 'EMAIL',
+  status: 'WAITING_PATIENT',
+  patientEmail: SENDER,
+  submissionId: null,
+  createdAt: at('2026-12-07T14:00:00.000Z'),
+  updatedAt: at('2026-12-07T14:01:00.000Z'),
+}
+
+function stored(change: Partial<SupportCaseMessage>): SupportCaseMessage {
+  return {
+    id: 'm',
+    caseId: CASE.id,
+    direction: 'INBOUND',
+    from: SENDER,
+    subject: 'Where is my note? #914645E0',
+    body: 'I have not received my note.',
+    sentAt: at('2026-12-07T14:00:00.000Z'),
+    outcome: null,
+    createdAt: at('2026-12-07T14:00:00.000Z'),
+    ...change,
+  }
+}
+
+const EARLIER = [
+  stored({ id: 'm1' }),
+  stored({
+    id: 'm2',
+    direction: 'OUTBOUND',
+    from: AGENT_SENDER,
+    body: 'Could you send your date of birth?',
+    sentAt: at('2026-12-07T14:01:00.000Z'),
+  }),
+]
+
+const HISTORY = [
+  {
+    from: 'patient',
+    text: 'Subject: Where is my note? #914645E0\n\nI have not received my note.',
+    sentAt: '2026-12-07T14:00:00.000Z',
+  },
+  { from: 'us', text: 'Could you send your date of birth?', sentAt: '2026-12-07T14:01:00.000Z' },
+]
+
+const INBOUND = {
+  from: MESSAGE.from,
+  subject: MESSAGE.subject,
+  body: MESSAGE.bodyText,
+  sentAt: at(MESSAGE.receivedAt),
+}
+
+function verdict(tag: IntentTag) {
+  const probabilities = Object.fromEntries(INTENT_TAGS.map((other) => [other, 0.01])) as Record<
+    IntentTag,
+    number
+  >
+  probabilities[tag] = 0.9
+  return { tag, probabilities, model: 'telnyx/decision-flash' }
+}
+
+function fakeDeps(tag: IntentTag = 'note_status') {
+  return {
+    checkSafety: vi.fn(async () => ({ emergency: 0.01, model: 'telnyx/decision-flash' })),
+    classifyIntent: vi.fn(async () => verdict(tag)),
+    extract: vi.fn(async () => ({
+      reference: null,
+      firstName: null,
+      lastName: null,
+      dateOfBirth: null,
+    })),
+    findSubmissions: vi.fn(async () => []),
+    getActiveVerification: vi.fn(async () => null),
+    resendNote: vi.fn(async (input: { submissionId: string; verificationId: string }) => input),
+    now: vi.fn(() => at(NOW)),
+  } satisfies WorkflowDeps
+}
+
+const RECORDED = {
+  supportCase: CASE,
+  inbound: stored({}),
+  reply: null,
+  request: null,
+  move: { kind: 'moved' },
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  db.findSupportCase.mockResolvedValue(CASE)
+  db.listCaseMessages.mockResolvedValue(EARLIER)
+  db.recordCaseTurn.mockResolvedValue(RECORDED)
+})
+
+describe('handleCaseMessage: dry-run', () => {
+  it('reads the case and returns the outcome but writes nothing', async () => {
+    const turn = await handleCaseMessage(CASE.id, MESSAGE, fakeDeps(), {
+      mode: 'dry-run',
+      gate: GATE,
+    })
+
+    if (!turn.ok) throw new Error('refused')
+    expect(turn).toMatchObject({
+      mode: 'dry-run',
+      caseId: CASE.id,
+      history: HISTORY,
+      recorded: null,
+    })
+    expect(turn.outcome.reply?.templateId).toBe('ask_reference')
+    expect(turn.outcome.patientCase).toEqual({ status: 'WAITING_PATIENT' })
+    expect(db.recordCaseTurn).not.toHaveBeenCalled()
+  })
+
+  it('reads no case for a first message', async () => {
+    const turn = await handleCaseMessage(null, MESSAGE, fakeDeps('refund'), {
+      mode: 'dry-run',
+      gate: GATE,
+    })
+
+    if (!turn.ok) throw new Error('refused')
+    expect(turn).toMatchObject({ caseId: null, history: [], recorded: null })
+    expect(turn.outcome.queue).toMatchObject({ kind: 'REVIEW', reason: 'no workflow' })
+    expect(db.findSupportCase).not.toHaveBeenCalled()
+    expect(db.recordCaseTurn).not.toHaveBeenCalled()
+  })
+})
+
+describe('handleCaseMessage: history', () => {
+  it('gives the classifier the earlier messages before the new one', async () => {
+    const deps = fakeDeps()
+
+    await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'dry-run', gate: GATE })
+
+    const messages = [
+      ...HISTORY,
+      {
+        from: 'patient',
+        text: `Subject: ${MESSAGE.subject}\n\n${MESSAGE.bodyText}`,
+        sentAt: MESSAGE.receivedAt,
+      },
+    ]
+    expect(deps.checkSafety).toHaveBeenCalledWith({ messages, lastSystemEmail: null })
+    expect(deps.classifyIntent).toHaveBeenCalledWith({ messages, lastSystemEmail: null })
+  })
+
+  it('gives the extractor the earlier messages', async () => {
+    const deps = fakeDeps()
+
+    await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'dry-run', gate: GATE })
+
+    expect(deps.extract).toHaveBeenCalledWith({ ...MESSAGE, history: HISTORY })
+  })
+})
+
+describe('handleCaseMessage: live', () => {
+  it('records a hand-off as a REVIEW request in one write after the models run', async () => {
+    const turn = await handleCaseMessage(CASE.id, MESSAGE, fakeDeps('refund'), {
+      mode: 'live',
+      gate: GATE,
+    })
+
+    expect(db.recordCaseTurn).toHaveBeenCalledTimes(1)
+    expect(db.recordCaseTurn).toHaveBeenCalledWith(
+      { caseId: CASE.id },
+      {
+        at: at(NOW),
+        inbound: INBOUND,
+        outcome: expect.objectContaining({ toJason: { reason: 'no workflow' } }),
+        reply: null,
+        request: {
+          kind: 'REVIEW',
+          submissionId: null,
+          proposed: {},
+          summary: MESSAGE.subject,
+          reason: 'no workflow',
+        },
+        step: 'awaitDoctor',
+      }
+    )
+    expect(turn).toMatchObject({ ok: true, caseId: CASE.id, recorded: RECORDED })
+  })
+
+  it('opens a case for the sender of a first message and stores the reply', async () => {
+    const turn = await handleCaseMessage(null, MESSAGE, fakeDeps(), {
+      mode: 'live',
+      gate: GATE,
+      channel: 'PLAYGROUND',
+    })
+
+    expect(db.listCaseMessages).not.toHaveBeenCalled()
+    expect(db.recordCaseTurn).toHaveBeenCalledWith(
+      { open: { channel: 'PLAYGROUND', patientEmail: SENDER, submissionId: null } },
+      {
+        at: at(NOW),
+        inbound: INBOUND,
+        outcome: expect.objectContaining({ patientCase: { status: 'WAITING_PATIENT' } }),
+        reply: {
+          from: AGENT_SENDER,
+          subject: MESSAGE.subject,
+          body: expect.stringContaining("We couldn't match this email"),
+          sentAt: at(NOW),
+        },
+        request: null,
+        step: 'awaitPatient',
+      }
+    )
+    expect(turn).toMatchObject({ ok: true, caseId: CASE.id })
+  })
+
+  it('writes nothing when a model call fails, so a retry starts clean', async () => {
+    const deps = fakeDeps()
+    deps.classifyIntent.mockRejectedValue(new Error('model down'))
+
+    await expect(
+      handleCaseMessage(null, MESSAGE, deps, { mode: 'live', gate: GATE })
+    ).rejects.toThrow('model down')
+    expect(db.recordCaseTurn).not.toHaveBeenCalled()
+  })
+
+  it('records the executed actions and surfaces a refused status move', async () => {
+    const refused = {
+      ...RECORDED,
+      move: { kind: 'refused', refusal: { reason: 'status', status: 'CLOSED' } },
+    }
+    db.recordCaseTurn.mockResolvedValue(refused)
+
+    const turn = await handleCaseMessage(CASE.id, MESSAGE, fakeDeps(), {
+      mode: 'live',
+      gate: GATE,
+    })
+
+    expect(turn).toMatchObject({ ok: true, recorded: refused })
+  })
+})
+
+describe('handleCaseMessage: refusals before the agent runs', () => {
+  it.each([
+    ['missing', null, { reason: 'missing', caseId: CASE.id }],
+    ['closed', { ...CASE, status: 'CLOSED' }, { reason: 'closed', caseId: CASE.id }],
+    [
+      'sender',
+      { ...CASE, patientEmail: 'someone.else@example.com' },
+      { reason: 'sender', caseId: CASE.id, sender: SENDER },
+    ],
+  ])('refuses a %s case without running the agent', async (_name, found, refusal) => {
+    db.findSupportCase.mockResolvedValue(found)
+    const deps = fakeDeps()
+
+    for (const mode of ['live', 'dry-run'] as const) {
+      expect(await handleCaseMessage(CASE.id, MESSAGE, deps, { mode, gate: GATE })).toEqual({
+        ok: false,
+        refusal,
+      })
+    }
+    expect(deps.checkSafety).not.toHaveBeenCalled()
+    expect(deps.resendNote).not.toHaveBeenCalled()
+    expect(db.recordCaseTurn).not.toHaveBeenCalled()
+  })
+})

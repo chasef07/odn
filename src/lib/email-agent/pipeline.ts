@@ -14,15 +14,26 @@ import {
 } from '@/lib/email-agent/classify'
 import { resendNote } from './actions/resend-note'
 import { extractNoteStatus } from './extract'
-import { renderTemplate } from './templates'
-import type { InboundEmail, Mode, Outcome, SubmissionQuery, WorkflowDeps } from './types'
+import { renderTemplate, type TemplateId } from './templates'
+import type {
+  InboundEmail,
+  Mode,
+  Outcome,
+  PatientCaseStatus,
+  QueueRequest,
+  SubmissionQuery,
+  WorkflowDeps,
+} from './types'
 import { runNoteStatus } from './workflows/note-status'
 
 export type {
   ActionRecord,
+  HistoryMessage,
   InboundEmail,
   Mode,
   Outcome,
+  PatientCaseStatus,
+  QueueRequest,
   ResendNoteInput,
   ResendNoteResult,
   SubmissionQuery,
@@ -61,6 +72,7 @@ function findSubmissionsFor(query: SubmissionQuery) {
 export function classifyInput(email: InboundEmail): ClassifyInput {
   return {
     messages: [
+      ...(email.history ?? []),
       {
         from: 'patient',
         text: `Subject: ${email.subject}\n\n${email.bodyText}`,
@@ -71,11 +83,48 @@ export function classifyInput(email: InboundEmail): ClassifyInput {
   }
 }
 
+export const ASKS_PATIENT: readonly TemplateId[] = [
+  'ask_reference',
+  'ask_which_submission',
+  'maybe_repeat',
+]
+
+type Decided = Omit<Outcome, 'queue' | 'patientCase'> & { queue?: QueueRequest | null }
+
 export async function processEmail(
   email: InboundEmail,
   deps: WorkflowDeps,
   opts: { mode: Mode; gate: GateConfig }
 ): Promise<Outcome> {
+  return handOff(email, await decide(email, deps, opts))
+}
+
+function handOff(email: InboundEmail, decided: Decided): Outcome {
+  const queue = decided.queue ?? (decided.toJason ? review(email, decided.toJason.reason) : null)
+  return { ...decided, queue, patientCase: { status: caseStatus(decided, queue) } }
+}
+
+function review(email: InboundEmail, reason: string): QueueRequest {
+  return {
+    kind: 'REVIEW',
+    submissionId: null,
+    proposed: {},
+    summary: email.subject.trim() === '' ? '(no subject)' : email.subject.trim(),
+    reason,
+  }
+}
+
+function caseStatus(decided: Decided, queue: QueueRequest | null): PatientCaseStatus {
+  if (queue) return 'WAITING_DOCTOR'
+  if (decided.reply && ASKS_PATIENT.includes(decided.reply.templateId)) return 'WAITING_PATIENT'
+  return 'OPEN'
+}
+
+async function decide(
+  email: InboundEmail,
+  deps: WorkflowDeps,
+  opts: { mode: Mode; gate: GateConfig }
+): Promise<Decided> {
   const input = classifyInput(email)
   const safety = await deps.checkSafety(input)
   const empty = { intent: null, gate: null, extracted: null, actions: [] }
