@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { Mail, MessageSquare, Search, Sparkles } from 'lucide-react'
+import { ClipboardCheck, Mail, MessageSquare, Search, Sparkles } from 'lucide-react'
 import { AdminStats } from '@/components/admin/AdminStats'
 import { Button } from '@/components/ui/button'
 import { LogoutButton } from '@/components/admin/LogoutButton'
@@ -88,6 +88,12 @@ export default async function AdminDashboardPage() {
                   </Button>
                 </Link>
               )}
+              <Link href="/admin/changes">
+                <Button variant="outline" className="w-full gap-2 sm:w-auto">
+                  <ClipboardCheck data-icon="inline-start" />
+                  Changes for Review
+                </Button>
+              </Link>
               <Link href="/admin/support">
                 <Button variant="outline" className="relative w-full gap-2 sm:w-auto">
                   <MessageSquare data-icon="inline-start" />
