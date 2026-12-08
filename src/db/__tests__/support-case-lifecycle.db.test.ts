@@ -3,14 +3,15 @@ import { db } from '../pool'
 import { sql } from '../sql'
 import { insert, selectAll, set } from '../table'
 import { changeRequests, supportCaseMessages, supportCases } from '../tables'
-import { addCaseMessage, findSupportCase } from '../support-cases'
+import { findSupportCase } from '../support-cases'
+import { seedSubmission } from './seed'
 import {
   decideChangeRequest,
   describeRefusal,
   openSupportCase,
-  recordAgentTurn,
+  recordCaseTurn,
   transitionCase,
-  type AgentTurn,
+  type CaseTurn,
   type CaseTransition,
   type RequestTransition,
 } from '../support-case-lifecycle'
@@ -20,24 +21,17 @@ const openedAt = new Date('2026-12-01T15:00:00.000Z')
 const at = new Date('2026-12-01T15:05:00.000Z')
 
 async function caseIn(status: SupportCaseStatus) {
-  const opened = await openSupportCase({ channel: 'EMAIL', submissionId: 'sub-1', at: openedAt })
+  const opened = await openSupportCase({
+    channel: 'EMAIL',
+    patientEmail: 'pat@example.com',
+    submissionId: null,
+    at: openedAt,
+  })
   if (status === 'OPEN') return opened
   await db.affected(
     sql`UPDATE support_cases SET ${set(supportCases, { status, updatedAt: openedAt })} WHERE id = ${opened.id}`
   )
   return { ...opened, status }
-}
-
-async function inbound(caseId: string) {
-  return addCaseMessage({
-    caseId,
-    direction: 'INBOUND',
-    from: 'pat@example.com',
-    subject: 'Where is my note?',
-    body: 'Please resend it.',
-    sentAt: openedAt,
-    outcome: null,
-  })
 }
 
 async function allMessages() {
@@ -51,14 +45,32 @@ async function allRequests() {
 }
 
 describe('openSupportCase', () => {
-  it('opens a case in OPEN with its channel and submission', async () => {
-    const opened = await openSupportCase({ channel: 'PLAYGROUND', submissionId: null, at })
+  it('refuses a submission that does not exist', async () => {
+    await expect(
+      openSupportCase({
+        channel: 'EMAIL',
+        patientEmail: 'pat@example.com',
+        submissionId: 'missing',
+        at,
+      })
+    ).rejects.toThrow(/support_cases_submission_id_fkey/)
+  })
+
+  it('opens a case in OPEN with its channel, patient and submission', async () => {
+    const submission = await seedSubmission({ status: 'APPROVED', refund: 'none' })
+    const opened = await openSupportCase({
+      channel: 'PLAYGROUND',
+      patientEmail: 'pat@example.com',
+      submissionId: submission.id,
+      at,
+    })
 
     expect(opened).toEqual({
       id: expect.any(String),
       channel: 'PLAYGROUND',
       status: 'OPEN',
-      submissionId: null,
+      patientEmail: 'pat@example.com',
+      submissionId: submission.id,
       createdAt: at,
       updatedAt: at,
     })
@@ -72,7 +84,7 @@ describe('transitionCase', () => {
     ['awaitPatient', 'WAITING_PATIENT'],
     ['awaitDoctor', 'WAITING_DOCTOR'],
   ]
-  const active: SupportCaseStatus[] = ['OPEN', 'WAITING_PATIENT', 'WAITING_DOCTOR', 'NEEDS_HUMAN']
+  const active: SupportCaseStatus[] = ['OPEN', 'WAITING_PATIENT', 'WAITING_DOCTOR']
 
   describe.each(steps)('%s', (step, to) => {
     it.each(active)(`moves a %s case to ${to} and stamps updated_at`, async (from) => {
@@ -85,15 +97,18 @@ describe('transitionCase', () => {
       expect(await findSupportCase(bystander.id)).toEqual(bystander)
     })
 
-    it('refuses a CLOSED case and leaves it alone', async () => {
-      const closed = await caseIn('CLOSED')
+    it.each(['CLOSED', 'NEEDS_HUMAN'] as const)(
+      'refuses a %s case and leaves it alone',
+      async (status) => {
+        const held = await caseIn(status)
 
-      expect(await transitionCase(step, closed.id, { at })).toEqual({
-        ok: false,
-        refusal: { reason: 'status', status: 'CLOSED' },
-      })
-      expect(await findSupportCase(closed.id)).toEqual(closed)
-    })
+        expect(await transitionCase(step, held.id, { at })).toEqual({
+          ok: false,
+          refusal: { reason: 'status', status },
+        })
+        expect(await findSupportCase(held.id)).toEqual(held)
+      }
+    )
   })
 
   it('refuses a case that does not exist', async () => {
@@ -112,7 +127,7 @@ describe('decideChangeRequest', () => {
     const row = await db.one(
       sql`${insert(changeRequests, {
         caseId: opened.id,
-        submissionId: 'sub-1',
+        submissionId: null,
         kind: 'DATES',
         proposed: { endDate: '2026-12-10' },
         summary: 'Extend to Dec 10',
@@ -171,7 +186,13 @@ describe('decideChangeRequest', () => {
   })
 })
 
-describe('recordAgentTurn', () => {
+describe('recordCaseTurn', () => {
+  const inboundFields = {
+    from: 'Pat <pat@example.com>',
+    subject: 'Where is my note?',
+    body: 'Please resend it.',
+    sentAt: openedAt,
+  }
   const reply = {
     from: 'support@example.com',
     subject: 'Re: Where is my note?',
@@ -179,113 +200,229 @@ describe('recordAgentTurn', () => {
     sentAt: at,
   }
   const outcome = { reply: 'note_resent' }
-
-  function turn(caseInbound: string, change: Partial<AgentTurn> = {}): AgentTurn {
-    return {
-      at,
-      inboundId: caseInbound,
-      outcome,
-      reply,
-      request: null,
-      step: 'reopen',
-      ...change,
-    }
+  const dates = {
+    kind: 'DATES' as const,
+    submissionId: null,
+    proposed: { endDate: '2026-12-10' },
+    summary: 'Extend to Dec 10',
+    reason: 'patient asked',
   }
 
-  it('stores the reply with its outcome and moves the case', async () => {
-    const opened = await caseIn('WAITING_PATIENT')
-    const received = await inbound(opened.id)
+  function turn(change: Partial<CaseTurn> = {}): CaseTurn {
+    return { at, inbound: inboundFields, outcome, reply, request: null, step: 'reopen', ...change }
+  }
 
-    const recorded = await recordAgentTurn(opened.id, turn(received.id))
+  async function requestOn(caseId: string, status: ChangeRequestStatus) {
+    const row = await db.one(
+      sql`${insert(changeRequests, { ...dates, caseId, status, createdAt: openedAt })} RETURNING ${selectAll(changeRequests)}`
+    )
+    if (!row) throw new Error('no request')
+    return row
+  }
 
-    const message = {
-      id: expect.any(String),
-      caseId: opened.id,
-      direction: 'OUTBOUND',
-      ...reply,
-      outcome,
-      createdAt: expect.any(Date),
-    }
+  const inboundRow = (caseId: string, withOutcome: boolean) => ({
+    id: expect.any(String),
+    caseId,
+    direction: 'INBOUND',
+    ...inboundFields,
+    outcome: withOutcome ? outcome : null,
+    createdAt: expect.any(Date),
+  })
+  const replyRow = (caseId: string) => ({
+    id: expect.any(String),
+    caseId,
+    direction: 'OUTBOUND',
+    ...reply,
+    outcome,
+    createdAt: expect.any(Date),
+  })
+  const created = (caseId: string, request: object) => ({
+    id: expect.any(String),
+    caseId,
+    status: 'PENDING',
+    decidedBy: null,
+    decidedAt: null,
+    createdAt: at,
+    ...request,
+  })
+
+  it('opens a case for the patient and stores both messages and the request', async () => {
+    const recorded = await recordCaseTurn(
+      { open: { channel: 'PLAYGROUND', patientEmail: 'pat@example.com', submissionId: null } },
+      turn({ request: dates, step: 'awaitDoctor' })
+    )
+
+    const caseId = recorded.supportCase.id
     expect(recorded).toEqual({
-      ok: true,
-      value: {
-        supportCase: { ...opened, status: 'OPEN', updatedAt: at },
-        message,
-        request: null,
+      supportCase: {
+        id: caseId,
+        channel: 'PLAYGROUND',
+        status: 'WAITING_DOCTOR',
+        patientEmail: 'pat@example.com',
+        submissionId: null,
+        createdAt: at,
+        updatedAt: at,
       },
+      inbound: inboundRow(caseId, false),
+      reply: replyRow(caseId),
+      request: created(caseId, dates),
+      move: { kind: 'moved' },
     })
-    expect(await allMessages()).toEqual([received, message])
-    expect(await allRequests()).toEqual([])
+    expect(await allMessages()).toEqual([recorded.inbound, recorded.reply])
+    expect(await allRequests()).toEqual([recorded.request])
   })
 
   it('puts the outcome on the inbound message when there is no reply', async () => {
-    const opened = await caseIn('OPEN')
-    const received = await inbound(opened.id)
-    const request = {
-      kind: 'REVIEW' as const,
-      submissionId: null,
-      proposed: {},
-      summary: 'Needs a person',
-      reason: 'no workflow',
-    }
+    const opened = await caseIn('WAITING_PATIENT')
 
-    const recorded = await recordAgentTurn(
-      opened.id,
-      turn(received.id, { reply: null, request, step: 'awaitDoctor' })
+    const recorded = await recordCaseTurn({ caseId: opened.id }, turn({ reply: null }))
+
+    expect(recorded).toEqual({
+      supportCase: { ...opened, status: 'OPEN', updatedAt: at },
+      inbound: inboundRow(opened.id, true),
+      reply: null,
+      request: null,
+      move: { kind: 'moved' },
+    })
+    expect(await allMessages()).toEqual([recorded.inbound])
+  })
+
+  it('keeps the turn and reports the refusal when the case is closed', async () => {
+    const closed = await caseIn('CLOSED')
+
+    const recorded = await recordCaseTurn({ caseId: closed.id }, turn({ request: dates }))
+
+    expect(recorded).toEqual({
+      supportCase: closed,
+      inbound: inboundRow(closed.id, false),
+      reply: replyRow(closed.id),
+      request: created(closed.id, dates),
+      move: { kind: 'refused', refusal: { reason: 'status', status: 'CLOSED' } },
+    })
+    expect(await findSupportCase(closed.id)).toEqual(closed)
+    expect(await allMessages()).toHaveLength(2)
+  })
+
+  it('holds a NEEDS_HUMAN case and queues a REVIEW instead of the turn request', async () => {
+    const held = await caseIn('NEEDS_HUMAN')
+
+    const recorded = await recordCaseTurn(
+      { caseId: held.id },
+      turn({ request: dates, step: 'awaitDoctor' })
     )
 
-    const created = {
-      id: expect.any(String),
-      caseId: opened.id,
-      ...request,
-      status: 'PENDING',
-      decidedBy: null,
-      decidedAt: null,
-      createdAt: at,
+    const review = {
+      kind: 'REVIEW',
+      submissionId: null,
+      proposed: { queued: 'DATES', endDate: '2026-12-10' },
+      summary: 'Extend to Dec 10',
+      reason: 'patient wrote while the case is NEEDS_HUMAN',
     }
     expect(recorded).toEqual({
-      ok: true,
-      value: {
-        supportCase: { ...opened, status: 'WAITING_DOCTOR', updatedAt: at },
-        message: { ...received, outcome },
-        request: created,
-      },
+      supportCase: held,
+      inbound: inboundRow(held.id, false),
+      reply: replyRow(held.id),
+      request: created(held.id, review),
+      move: { kind: 'held', status: 'NEEDS_HUMAN' },
     })
-    expect(await allMessages()).toEqual([{ ...received, outcome }])
-    expect(await allRequests()).toEqual([created])
+    expect(await findSupportCase(held.id)).toEqual(held)
+    expect(await allRequests()).toEqual([recorded.request])
   })
 
-  it('writes nothing when the case refuses the move', async () => {
-    const closed = await caseIn('CLOSED')
-    const received = await inbound(closed.id)
+  it('keeps the submission of the turn request on the held REVIEW', async () => {
+    const held = await caseIn('NEEDS_HUMAN')
+    const submission = await seedSubmission({ status: 'APPROVED', refund: 'none' })
 
-    const recorded = await recordAgentTurn(
-      closed.id,
-      turn(received.id, {
-        request: {
-          kind: 'REVIEW',
-          submissionId: null,
-          proposed: {},
-          summary: 's',
-          reason: 'r',
-        },
-      })
+    const recorded = await recordCaseTurn(
+      { caseId: held.id },
+      turn({ request: { ...dates, submissionId: submission.id } })
     )
 
-    expect(recorded).toEqual({ ok: false, refusal: { reason: 'status', status: 'CLOSED' } })
-    expect(await allMessages()).toEqual([received])
-    expect(await allRequests()).toEqual([])
-    expect(await findSupportCase(closed.id)).toEqual(closed)
+    expect(recorded.request).toMatchObject({ kind: 'REVIEW', submissionId: submission.id })
   })
 
-  it('refuses when the inbound message to annotate does not exist', async () => {
-    const opened = await caseIn('OPEN')
+  it('summarises a held turn without a request by its subject', async () => {
+    const held = await caseIn('NEEDS_HUMAN')
 
-    expect(await recordAgentTurn(opened.id, turn('missing', { reply: null }))).toEqual({
-      ok: false,
-      refusal: { reason: 'missing' },
-    })
-    expect(await findSupportCase(opened.id)).toEqual(opened)
+    const recorded = await recordCaseTurn({ caseId: held.id }, turn())
+
+    expect(recorded.request).toEqual(
+      created(held.id, {
+        kind: 'REVIEW',
+        submissionId: null,
+        proposed: {},
+        summary: 'Where is my note?',
+        reason: 'patient wrote while the case is NEEDS_HUMAN',
+      })
+    )
+  })
+
+  it('adds no request to a NEEDS_HUMAN case that already has one pending', async () => {
+    const held = await caseIn('NEEDS_HUMAN')
+    const pending = await requestOn(held.id, 'PENDING')
+
+    const recorded = await recordCaseTurn({ caseId: held.id }, turn({ request: dates }))
+
+    expect(recorded.request).toBeNull()
+    expect(recorded.move).toEqual({ kind: 'held', status: 'NEEDS_HUMAN' })
+    expect(await allRequests()).toEqual([pending])
+  })
+
+  it('holds a WAITING_DOCTOR case while a request on it is PENDING', async () => {
+    const waiting = await caseIn('WAITING_DOCTOR')
+    const pending = await requestOn(waiting.id, 'PENDING')
+
+    const recorded = await recordCaseTurn({ caseId: waiting.id }, turn({ step: 'reopen' }))
+
+    expect(recorded.move).toEqual({ kind: 'held', status: 'WAITING_DOCTOR' })
+    expect(recorded.request).toBeNull()
+    expect(await findSupportCase(waiting.id)).toEqual(waiting)
+    expect(await allRequests()).toEqual([pending])
+    expect(await allMessages()).toHaveLength(2)
+  })
+
+  it.each(['NEEDS_INFO', 'APPROVED', 'DECLINED'] as const)(
+    'moves a WAITING_DOCTOR case whose only request is %s',
+    async (status) => {
+      const waiting = await caseIn('WAITING_DOCTOR')
+      await requestOn(waiting.id, status)
+
+      const recorded = await recordCaseTurn({ caseId: waiting.id }, turn({ request: dates }))
+
+      expect(recorded.move).toEqual({ kind: 'moved' })
+      expect(recorded.supportCase.status).toBe('OPEN')
+      expect(recorded.request).toEqual(created(waiting.id, dates))
+    }
+  )
+
+  it('moves a WAITING_DOCTOR case when only another case has a pending request', async () => {
+    const waiting = await caseIn('WAITING_DOCTOR')
+    const other = await caseIn('WAITING_DOCTOR')
+    await requestOn(other.id, 'PENDING')
+
+    const recorded = await recordCaseTurn({ caseId: waiting.id }, turn())
+
+    expect(recorded.move).toEqual({ kind: 'moved' })
+    expect(await findSupportCase(other.id)).toEqual(other)
+  })
+
+  it('writes nothing when a write fails part way', async () => {
+    await expect(
+      recordCaseTurn(
+        { open: { channel: 'EMAIL', patientEmail: 'pat@example.com', submissionId: null } },
+        turn({ request: { ...dates, submissionId: 'missing' } })
+      )
+    ).rejects.toThrow(/change_requests_submission_id_fkey/)
+
+    expect(await db.rows(sql`SELECT ${selectAll(supportCases)} FROM support_cases`)).toEqual([])
+    expect(await allMessages()).toEqual([])
+  })
+
+  it('throws for a case that does not exist and writes nothing', async () => {
+    await caseIn('OPEN')
+
+    await expect(recordCaseTurn({ caseId: 'missing' }, turn())).rejects.toThrow('does not exist')
+    expect(await allMessages()).toEqual([])
   })
 })
 

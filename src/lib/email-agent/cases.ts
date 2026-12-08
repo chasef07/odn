@@ -1,11 +1,5 @@
-import {
-  describeRefusal,
-  openSupportCase,
-  recordAgentTurn,
-  type CaseTransition,
-  type RecordedTurn,
-} from '@/db/support-case-lifecycle'
-import { addCaseMessage, findSupportCase, listCaseMessages } from '@/db/support-cases'
+import { recordCaseTurn, type CaseTransition, type RecordedTurn } from '@/db/support-case-lifecycle'
+import { findSupportCase, listCaseMessages } from '@/db/support-cases'
 import type { JsonObject, SupportCase, SupportCaseChannel, SupportCaseMessage } from '@/db/types'
 import { parseInstant } from '@/lib/dates'
 import type { GateConfig } from '@/lib/email-agent/classify'
@@ -18,18 +12,27 @@ import type {
   PatientCaseStatus,
   WorkflowDeps,
 } from './types'
+import { senderAddress } from './workflows/note-status'
 
 export const AGENT_SENDER = 'OnlineDoctorNote Support'
 
 export type CaseMessage = Omit<InboundEmail, 'history'>
 
-export type CaseTurn = {
-  mode: Mode
-  caseId: string | null
-  history: HistoryMessage[]
-  outcome: Outcome
-  recorded: RecordedTurn | null
-}
+export type CaseRefusal =
+  | { reason: 'missing'; caseId: string }
+  | { reason: 'closed'; caseId: string }
+  | { reason: 'sender'; caseId: string; sender: string }
+
+export type CaseTurnResult =
+  | {
+      ok: true
+      mode: Mode
+      caseId: string | null
+      history: HistoryMessage[]
+      outcome: Outcome
+      recorded: RecordedTurn | null
+    }
+  | { ok: false; refusal: CaseRefusal }
 
 const STEP_FOR: Record<PatientCaseStatus, CaseTransition> = {
   OPEN: 'reopen',
@@ -42,58 +45,56 @@ export async function handleCaseMessage(
   message: CaseMessage,
   deps: WorkflowDeps,
   opts: { mode: Mode; gate: GateConfig; channel?: SupportCaseChannel }
-): Promise<CaseTurn> {
-  const existing = caseId === null ? null : await loadCase(caseId)
+): Promise<CaseTurnResult> {
+  const sender = senderAddress(message.from)
+  let existing: SupportCase | null = null
+  if (caseId !== null) {
+    existing = await findSupportCase(caseId)
+    const refusal = refuse(caseId, existing, sender)
+    if (refusal) return { ok: false, refusal }
+  }
   const history = existing ? toHistory(await listCaseMessages(existing.id)) : []
-  const email: InboundEmail = { ...message, history }
+  const sentAt = receivedAt(message)
+  const outcome = await processEmail({ ...message, history }, deps, opts)
 
   if (opts.mode === 'dry-run') {
-    const outcome = await processEmail(email, deps, opts)
-    return { mode: opts.mode, caseId, history, outcome, recorded: null }
+    return { ok: true, mode: opts.mode, caseId, history, outcome, recorded: null }
   }
 
   const at = deps.now()
-  const supportCase =
-    existing ??
-    (await openSupportCase({ channel: opts.channel ?? 'EMAIL', submissionId: null, at }))
-  const inbound = await addCaseMessage({
-    caseId: supportCase.id,
-    direction: 'INBOUND',
-    from: message.from,
-    subject: message.subject,
-    body: message.bodyText,
-    sentAt: receivedAt(message),
-    outcome: null,
-  })
-
-  const outcome = await processEmail(email, deps, opts)
-  const repliedAt = deps.now()
-  const recorded = await recordAgentTurn(supportCase.id, {
-    at: repliedAt,
-    inboundId: inbound.id,
-    outcome: asJson(outcome),
-    reply: outcome.reply && {
-      from: AGENT_SENDER,
-      subject: replySubject(message.subject),
-      body: outcome.reply.text,
-      sentAt: repliedAt,
-    },
-    request: outcome.queue && { ...outcome.queue, proposed: asJson(outcome.queue.proposed) },
-    step: STEP_FOR[outcome.patientCase.status],
-  })
-  if (!recorded.ok) {
-    throw new Error(
-      `Recording the turn on case ${supportCase.id} was refused: ${describeRefusal(recorded.refusal)}`
-    )
+  const recorded = await recordCaseTurn(
+    existing
+      ? { caseId: existing.id }
+      : { open: { channel: opts.channel ?? 'EMAIL', patientEmail: sender, submissionId: null } },
+    {
+      at,
+      inbound: { from: message.from, subject: message.subject, body: message.bodyText, sentAt },
+      outcome: asJson(outcome),
+      reply: outcome.reply && {
+        from: AGENT_SENDER,
+        subject: replySubject(message.subject),
+        body: outcome.reply.text,
+        sentAt: at,
+      },
+      request: outcome.queue && { ...outcome.queue, proposed: asJson(outcome.queue.proposed) },
+      step: STEP_FOR[outcome.patientCase.status],
+    }
+  )
+  return {
+    ok: true,
+    mode: opts.mode,
+    caseId: recorded.supportCase.id,
+    history,
+    outcome,
+    recorded,
   }
-  return { mode: opts.mode, caseId: supportCase.id, history, outcome, recorded: recorded.value }
 }
 
-async function loadCase(caseId: string): Promise<SupportCase> {
-  const found = await findSupportCase(caseId)
-  if (!found) throw new Error(`Support case ${caseId} does not exist`)
-  if (found.status === 'CLOSED') throw new Error(`Support case ${caseId} is closed`)
-  return found
+function refuse(caseId: string, found: SupportCase | null, sender: string): CaseRefusal | null {
+  if (!found) return { reason: 'missing', caseId }
+  if (found.status === 'CLOSED') return { reason: 'closed', caseId }
+  if (found.patientEmail !== sender) return { reason: 'sender', caseId, sender }
+  return null
 }
 
 export function toHistory(messages: SupportCaseMessage[]): HistoryMessage[] {

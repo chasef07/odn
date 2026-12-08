@@ -2,11 +2,13 @@ CREATE TABLE "support_cases" (
     "id" TEXT NOT NULL,
     "channel" TEXT NOT NULL,
     "status" TEXT NOT NULL,
+    "patient_email" TEXT NOT NULL,
     "submission_id" TEXT,
     "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updated_at" TIMESTAMP(3) NOT NULL,
 
     CONSTRAINT "support_cases_pkey" PRIMARY KEY ("id"),
+    CONSTRAINT "support_cases_submission_id_fkey" FOREIGN KEY ("submission_id") REFERENCES "submissions"("id") ON DELETE SET NULL,
     CONSTRAINT "support_cases_channel_check" CHECK ("channel" IN ('EMAIL', 'PLAYGROUND')),
     CONSTRAINT "support_cases_status_check" CHECK ("status" IN ('OPEN', 'WAITING_PATIENT', 'WAITING_DOCTOR', 'NEEDS_HUMAN', 'CLOSED'))
 );
@@ -45,7 +47,8 @@ CREATE TABLE "change_requests" (
     "created_at" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
 
     CONSTRAINT "change_requests_pkey" PRIMARY KEY ("id"),
-    CONSTRAINT "change_requests_case_id_fkey" FOREIGN KEY ("case_id") REFERENCES "support_cases"("id") ON DELETE CASCADE,
+    CONSTRAINT "change_requests_case_id_fkey" FOREIGN KEY ("case_id") REFERENCES "support_cases"("id") ON DELETE RESTRICT,
+    CONSTRAINT "change_requests_submission_id_fkey" FOREIGN KEY ("submission_id") REFERENCES "submissions"("id") ON DELETE SET NULL,
     CONSTRAINT "change_requests_kind_check" CHECK ("kind" IN ('DATES', 'EXTENSION', 'DIAGNOSIS', 'REFUND', 'MAYBE_REPLY', 'FORM', 'REVIEW')),
     CONSTRAINT "change_requests_status_check" CHECK ("status" IN ('PENDING', 'NEEDS_INFO', 'APPROVED', 'DECLINED'))
 );

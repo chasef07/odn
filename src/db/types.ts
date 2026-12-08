@@ -372,6 +372,7 @@ export type SupportCase = {
   id: string
   channel: SupportCaseChannel
   status: SupportCaseStatus
+  patientEmail: string
   submissionId: string | null
   createdAt: Date
   updatedAt: Date

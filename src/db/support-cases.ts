@@ -1,14 +1,8 @@
 import { db } from './pool'
 import { sql } from './sql'
-import { insert, selectAll, set } from './table'
+import { insert, selectAll } from './table'
 import { changeRequests, supportCaseMessages, supportCases } from './tables'
-import type {
-  ChangeRequest,
-  ChangeRequestStatus,
-  JsonValue,
-  SupportCase,
-  SupportCaseMessage,
-} from './types'
+import type { ChangeRequest, ChangeRequestStatus, SupportCase, SupportCaseMessage } from './types'
 
 export type NewCaseMessage = Omit<SupportCaseMessage, 'id' | 'createdAt'>
 
@@ -27,15 +21,6 @@ export async function addCaseMessage(message: NewCaseMessage): Promise<SupportCa
     sql`${insert(supportCaseMessages, message)} RETURNING ${selectAll(supportCaseMessages)}`
   )
   return row
-}
-
-export async function setMessageOutcome(
-  messageId: string,
-  outcome: JsonValue
-): Promise<SupportCaseMessage | null> {
-  return db.one(
-    sql`UPDATE support_case_messages SET ${set(supportCaseMessages, { outcome })} WHERE id = ${messageId} RETURNING ${selectAll(supportCaseMessages)}`
-  )
 }
 
 export async function listChangeRequests(status: ChangeRequestStatus): Promise<ChangeRequest[]> {

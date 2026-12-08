@@ -8,22 +8,15 @@ import type { WorkflowDeps } from '../types'
 const db = vi.hoisted(() => ({
   findSupportCase: vi.fn(),
   listCaseMessages: vi.fn(),
-  addCaseMessage: vi.fn(),
-  openSupportCase: vi.fn(),
-  recordAgentTurn: vi.fn(),
+  recordCaseTurn: vi.fn(),
 }))
 
 vi.mock('@/db/support-cases', () => ({
   findSupportCase: db.findSupportCase,
   listCaseMessages: db.listCaseMessages,
-  addCaseMessage: db.addCaseMessage,
 }))
 
-vi.mock('@/db/support-case-lifecycle', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/db/support-case-lifecycle')>()),
-  openSupportCase: db.openSupportCase,
-  recordAgentTurn: db.recordAgentTurn,
-}))
+vi.mock('@/db/support-case-lifecycle', () => ({ recordCaseTurn: db.recordCaseTurn }))
 
 const SENDER = 'pat.example@example.com'
 const NOW = '2026-12-07T15:05:00.000Z'
@@ -37,7 +30,7 @@ const GATE: GateConfig = {
 const MESSAGE: CaseMessage = {
   gmailMessageId: 'msg_2',
   threadId: 'thread_1',
-  from: `Pat Example <${SENDER}>`,
+  from: `Pat Example <${SENDER.toUpperCase()}>`,
   subject: 'Re: Where is my note?',
   bodyText: 'My date of birth is 1990-01-01.',
   receivedAt: '2026-12-07T15:00:00.000Z',
@@ -54,6 +47,7 @@ const CASE: SupportCase = {
   id: 'case_1',
   channel: 'EMAIL',
   status: 'WAITING_PATIENT',
+  patientEmail: SENDER,
   submissionId: null,
   createdAt: at('2026-12-07T14:00:00.000Z'),
   updatedAt: at('2026-12-07T14:01:00.000Z'),
@@ -94,6 +88,13 @@ const HISTORY = [
   { from: 'us', text: 'Could you send your date of birth?', sentAt: '2026-12-07T14:01:00.000Z' },
 ]
 
+const INBOUND = {
+  from: MESSAGE.from,
+  subject: MESSAGE.subject,
+  body: MESSAGE.bodyText,
+  sentAt: at(MESSAGE.receivedAt),
+}
+
 function verdict(tag: IntentTag) {
   const probabilities = Object.fromEntries(INTENT_TAGS.map((other) => [other, 0.01])) as Record<
     IntentTag,
@@ -120,22 +121,19 @@ function fakeDeps(tag: IntentTag = 'note_status') {
   } satisfies WorkflowDeps
 }
 
-function expectNoWrites() {
-  expect(db.openSupportCase).not.toHaveBeenCalled()
-  expect(db.addCaseMessage).not.toHaveBeenCalled()
-  expect(db.recordAgentTurn).not.toHaveBeenCalled()
+const RECORDED = {
+  supportCase: CASE,
+  inbound: stored({}),
+  reply: null,
+  request: null,
+  move: { kind: 'moved' },
 }
 
 beforeEach(() => {
   vi.clearAllMocks()
   db.findSupportCase.mockResolvedValue(CASE)
   db.listCaseMessages.mockResolvedValue(EARLIER)
-  db.openSupportCase.mockResolvedValue({ ...CASE, id: 'case_new', status: 'OPEN' })
-  db.addCaseMessage.mockImplementation(async (message) => ({ ...message, id: 'inbound_1' }))
-  db.recordAgentTurn.mockImplementation(async () => ({
-    ok: true,
-    value: { supportCase: CASE, message: stored({}), request: null },
-  }))
+  db.recordCaseTurn.mockResolvedValue(RECORDED)
 })
 
 describe('handleCaseMessage: dry-run', () => {
@@ -145,6 +143,7 @@ describe('handleCaseMessage: dry-run', () => {
       gate: GATE,
     })
 
+    if (!turn.ok) throw new Error('refused')
     expect(turn).toMatchObject({
       mode: 'dry-run',
       caseId: CASE.id,
@@ -153,19 +152,20 @@ describe('handleCaseMessage: dry-run', () => {
     })
     expect(turn.outcome.reply?.templateId).toBe('ask_reference')
     expect(turn.outcome.patientCase).toEqual({ status: 'WAITING_PATIENT' })
-    expectNoWrites()
+    expect(db.recordCaseTurn).not.toHaveBeenCalled()
   })
 
-  it('opens no case for a first message', async () => {
+  it('reads no case for a first message', async () => {
     const turn = await handleCaseMessage(null, MESSAGE, fakeDeps('refund'), {
       mode: 'dry-run',
       gate: GATE,
     })
 
+    if (!turn.ok) throw new Error('refused')
     expect(turn).toMatchObject({ caseId: null, history: [], recorded: null })
     expect(turn.outcome.queue).toMatchObject({ kind: 'REVIEW', reason: 'no workflow' })
     expect(db.findSupportCase).not.toHaveBeenCalled()
-    expectNoWrites()
+    expect(db.recordCaseTurn).not.toHaveBeenCalled()
   })
 })
 
@@ -197,97 +197,107 @@ describe('handleCaseMessage: history', () => {
 })
 
 describe('handleCaseMessage: live', () => {
-  it('turns a hand-off into a REVIEW request and moves the case to WAITING_DOCTOR', async () => {
+  it('records a hand-off as a REVIEW request in one write after the models run', async () => {
     const turn = await handleCaseMessage(CASE.id, MESSAGE, fakeDeps('refund'), {
       mode: 'live',
       gate: GATE,
     })
 
-    expect(db.addCaseMessage).toHaveBeenCalledWith({
-      caseId: CASE.id,
-      direction: 'INBOUND',
-      from: MESSAGE.from,
-      subject: MESSAGE.subject,
-      body: MESSAGE.bodyText,
-      sentAt: at(MESSAGE.receivedAt),
-      outcome: null,
-    })
-    expect(db.recordAgentTurn).toHaveBeenCalledWith(CASE.id, {
-      at: at(NOW),
-      inboundId: 'inbound_1',
-      outcome: expect.objectContaining({ toJason: { reason: 'no workflow' } }),
-      reply: null,
-      request: {
-        kind: 'REVIEW',
-        submissionId: null,
-        proposed: {},
-        summary: MESSAGE.subject,
-        reason: 'no workflow',
-      },
-      step: 'awaitDoctor',
-    })
-    expect(turn.caseId).toBe(CASE.id)
-    expect(turn.recorded).not.toBeNull()
+    expect(db.recordCaseTurn).toHaveBeenCalledTimes(1)
+    expect(db.recordCaseTurn).toHaveBeenCalledWith(
+      { caseId: CASE.id },
+      {
+        at: at(NOW),
+        inbound: INBOUND,
+        outcome: expect.objectContaining({ toJason: { reason: 'no workflow' } }),
+        reply: null,
+        request: {
+          kind: 'REVIEW',
+          submissionId: null,
+          proposed: {},
+          summary: MESSAGE.subject,
+          reason: 'no workflow',
+        },
+        step: 'awaitDoctor',
+      }
+    )
+    expect(turn).toMatchObject({ ok: true, caseId: CASE.id, recorded: RECORDED })
   })
 
-  it('opens a case for a first message and stores the reply with no request', async () => {
-    await handleCaseMessage(null, MESSAGE, fakeDeps(), {
+  it('opens a case for the sender of a first message and stores the reply', async () => {
+    const turn = await handleCaseMessage(null, MESSAGE, fakeDeps(), {
       mode: 'live',
       gate: GATE,
       channel: 'PLAYGROUND',
     })
 
-    expect(db.openSupportCase).toHaveBeenCalledWith({
-      channel: 'PLAYGROUND',
-      submissionId: null,
-      at: at(NOW),
-    })
     expect(db.listCaseMessages).not.toHaveBeenCalled()
-    expect(db.recordAgentTurn).toHaveBeenCalledWith('case_new', {
-      at: at(NOW),
-      inboundId: 'inbound_1',
-      outcome: expect.objectContaining({ patientCase: { status: 'WAITING_PATIENT' } }),
-      reply: {
-        from: AGENT_SENDER,
-        subject: MESSAGE.subject,
-        body: expect.stringContaining("We couldn't match this email"),
-        sentAt: at(NOW),
-      },
-      request: null,
-      step: 'awaitPatient',
-    })
+    expect(db.recordCaseTurn).toHaveBeenCalledWith(
+      { open: { channel: 'PLAYGROUND', patientEmail: SENDER, submissionId: null } },
+      {
+        at: at(NOW),
+        inbound: INBOUND,
+        outcome: expect.objectContaining({ patientCase: { status: 'WAITING_PATIENT' } }),
+        reply: {
+          from: AGENT_SENDER,
+          subject: MESSAGE.subject,
+          body: expect.stringContaining("We couldn't match this email"),
+          sentAt: at(NOW),
+        },
+        request: null,
+        step: 'awaitPatient',
+      }
+    )
+    expect(turn).toMatchObject({ ok: true, caseId: CASE.id })
   })
 
-  it('fails loudly when the case refuses the turn', async () => {
-    db.recordAgentTurn.mockResolvedValue({
-      ok: false,
-      refusal: { reason: 'status', status: 'CLOSED' },
-    })
+  it('writes nothing when a model call fails, so a retry starts clean', async () => {
+    const deps = fakeDeps()
+    deps.classifyIntent.mockRejectedValue(new Error('model down'))
 
     await expect(
-      handleCaseMessage(CASE.id, MESSAGE, fakeDeps(), { mode: 'live', gate: GATE })
-    ).rejects.toThrow('the status is CLOSED')
+      handleCaseMessage(null, MESSAGE, deps, { mode: 'live', gate: GATE })
+    ).rejects.toThrow('model down')
+    expect(db.recordCaseTurn).not.toHaveBeenCalled()
+  })
+
+  it('records the executed actions and surfaces a refused status move', async () => {
+    const refused = {
+      ...RECORDED,
+      move: { kind: 'refused', refusal: { reason: 'status', status: 'CLOSED' } },
+    }
+    db.recordCaseTurn.mockResolvedValue(refused)
+
+    const turn = await handleCaseMessage(CASE.id, MESSAGE, fakeDeps(), {
+      mode: 'live',
+      gate: GATE,
+    })
+
+    expect(turn).toMatchObject({ ok: true, recorded: refused })
   })
 })
 
-describe('handleCaseMessage: case checks', () => {
-  it('refuses a case that does not exist', async () => {
-    db.findSupportCase.mockResolvedValue(null)
-
-    await expect(
-      handleCaseMessage('missing', MESSAGE, fakeDeps(), { mode: 'live', gate: GATE })
-    ).rejects.toThrow('does not exist')
-    expectNoWrites()
-  })
-
-  it('refuses a closed case before running the agent', async () => {
-    db.findSupportCase.mockResolvedValue({ ...CASE, status: 'CLOSED' })
+describe('handleCaseMessage: refusals before the agent runs', () => {
+  it.each([
+    ['missing', null, { reason: 'missing', caseId: CASE.id }],
+    ['closed', { ...CASE, status: 'CLOSED' }, { reason: 'closed', caseId: CASE.id }],
+    [
+      'sender',
+      { ...CASE, patientEmail: 'someone.else@example.com' },
+      { reason: 'sender', caseId: CASE.id, sender: SENDER },
+    ],
+  ])('refuses a %s case without running the agent', async (_name, found, refusal) => {
+    db.findSupportCase.mockResolvedValue(found)
     const deps = fakeDeps()
 
-    await expect(
-      handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'live', gate: GATE })
-    ).rejects.toThrow('is closed')
+    for (const mode of ['live', 'dry-run'] as const) {
+      expect(await handleCaseMessage(CASE.id, MESSAGE, deps, { mode, gate: GATE })).toEqual({
+        ok: false,
+        refusal,
+      })
+    }
     expect(deps.checkSafety).not.toHaveBeenCalled()
-    expectNoWrites()
+    expect(deps.resendNote).not.toHaveBeenCalled()
+    expect(db.recordCaseTurn).not.toHaveBeenCalled()
   })
 })

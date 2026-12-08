@@ -2,14 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { db } from '../pool'
 import { sql } from '../sql'
 import { insert, selectAll } from '../table'
-import { changeRequests, supportCaseMessages } from '../tables'
+import { changeRequests } from '../tables'
 import {
   addCaseMessage,
   findSupportCase,
   listCaseChangeRequests,
   listCaseMessages,
   listChangeRequests,
-  setMessageOutcome,
 } from '../support-cases'
 import { openSupportCase } from '../support-case-lifecycle'
 import type { ChangeRequest, ChangeRequestStatus } from '../types'
@@ -17,7 +16,12 @@ import type { ChangeRequest, ChangeRequestStatus } from '../types'
 const at = new Date('2026-12-01T15:00:00.000Z')
 
 function openCase() {
-  return openSupportCase({ channel: 'PLAYGROUND', submissionId: null, at })
+  return openSupportCase({
+    channel: 'PLAYGROUND',
+    patientEmail: 'pat@example.com',
+    submissionId: null,
+    at,
+  })
 }
 
 function message(caseId: string, body: string, sentAt: Date) {
@@ -87,27 +91,6 @@ describe('addCaseMessage and listCaseMessages', () => {
 
   it('refuses a message on a case that does not exist', async () => {
     await expect(message('missing', 'hi', at)).rejects.toThrow()
-  })
-})
-
-describe('setMessageOutcome', () => {
-  it('sets the outcome on that message only', async () => {
-    const opened = await openCase()
-    const target = await message(opened.id, 'target', at)
-    const bystander = await message(opened.id, 'bystander', new Date('2026-12-01T16:00:00.000Z'))
-
-    const updated = await setMessageOutcome(target.id, { toJason: { reason: 'no workflow' } })
-
-    expect(updated).toEqual({ ...target, outcome: { toJason: { reason: 'no workflow' } } })
-    expect(
-      await db.rows(
-        sql`SELECT ${selectAll(supportCaseMessages)} FROM support_case_messages ORDER BY sent_at`
-      )
-    ).toEqual([updated, bystander])
-  })
-
-  it('returns null for a message that does not exist', async () => {
-    expect(await setMessageOutcome('missing', {})).toBeNull()
   })
 })
 

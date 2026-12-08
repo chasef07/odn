@@ -327,6 +327,7 @@ export const supportCases = defineTable<SupportCase>('support_cases', {
   id: uuid('id'),
   channel: col('channel', 'text'),
   status: col('status', 'text'),
+  patientEmail: col('patient_email', 'text'),
   submissionId: nullable('submission_id', 'text'),
   createdAt: col('created_at', 'timestamp'),
   updatedAt: col('updated_at', 'timestamp'),

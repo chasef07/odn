@@ -21,7 +21,7 @@ export default async function SupportCasePage({ params }: { params: Promise<{ id
     >
       <h1 className="text-foreground mb-1 text-2xl font-bold">Support case</h1>
       <p className="text-muted-foreground mb-6 text-sm">
-        {supportCase.channel} · {supportCase.status} · opened{' '}
+        {supportCase.patientEmail} · {supportCase.channel} · {supportCase.status} · opened{' '}
         {formatInstantET(instantOf(supportCase.createdAt))}
         {supportCase.submissionId && (
           <>
