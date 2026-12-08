@@ -1,17 +1,21 @@
-import { findActiveNoteVerification } from '@/db/email-agent'
+import { findActiveNoteVerification, type ActiveNoteVerification } from '@/db/email-agent'
 import { findSubmissionById, recordApprovalEmailSent } from '@/db/submissions'
-import { SubmissionStatus } from '@/db/types'
+import { SubmissionStatus, type Submission } from '@/db/types'
 import { now } from '@/lib/dates'
-import { sendApprovalEmail } from '@/lib/email'
 import { getVerificationUrl } from '@/lib/note-verification'
 import { generateDoctorNotePDF, generatePDFFilename } from '@/lib/pdf/generate-pdf'
 import { generateQrCodeDataUrl } from '@/lib/qr-code'
-import type { ResendNoteInput, ResendNoteResult } from '../types'
+import type { ResendNoteInput, ResendNoteResult, SendPatientEmail } from '../types'
 
-export async function resendNote({
-  submissionId,
-  verificationId,
-}: ResendNoteInput): Promise<ResendNoteResult> {
+export type ActiveNote = {
+  submission: Submission
+  verification: ActiveNoteVerification
+  verificationUrl: string
+  pdfBuffer: Buffer
+  pdfFilename: string
+}
+
+export async function renderActiveNote(submissionId: string): Promise<ActiveNote> {
   const submission = await findSubmissionById(submissionId)
   if (!submission) throw new Error('Submission not found')
   if (submission.status !== SubmissionStatus.APPROVED) {
@@ -21,9 +25,7 @@ export async function resendNote({
     throw new Error('Approval PDF options are unknown, so the note cannot be re-rendered')
   }
   const verification = await findActiveNoteVerification(submissionId)
-  if (!verification || verification.id !== verificationId) {
-    throw new Error('The active verification changed since the workflow read it')
-  }
+  if (!verification) throw new Error('The submission has no active verification')
 
   const verificationUrl = getVerificationUrl(verification.verificationSlug)
   const pdfBuffer = await generateDoctorNotePDF(
@@ -37,16 +39,34 @@ export async function resendNote({
       qrCodeDataUrl: await generateQrCodeDataUrl(verificationUrl),
     }
   )
+  return {
+    submission,
+    verification,
+    verificationUrl,
+    pdfBuffer,
+    pdfFilename: generatePDFFilename(submission.id),
+  }
+}
 
-  await sendApprovalEmail({
+export async function resendNote(
+  { submissionId, verificationId }: ResendNoteInput,
+  { sendPatientEmail }: { sendPatientEmail: SendPatientEmail }
+): Promise<ResendNoteResult> {
+  const note = await renderActiveNote(submissionId)
+  if (note.verification.id !== verificationId) {
+    throw new Error('The active verification changed since the workflow read it')
+  }
+  const { submission } = note
+
+  await sendPatientEmail({
     to: submission.email,
     patientName: `${submission.patientFirstName} ${submission.patientLastName}`,
     notePurpose: submission.notePurpose,
     absenceReason: submission.absenceReason,
-    medicalRecordNumber: verification.medicalRecordNumber,
-    verificationUrl,
-    pdfBuffer,
-    pdfFilename: generatePDFFilename(submission.id),
+    medicalRecordNumber: note.verification.medicalRecordNumber,
+    verificationUrl: note.verificationUrl,
+    pdfBuffer: note.pdfBuffer,
+    pdfFilename: note.pdfFilename,
   })
   await recordApprovalEmailSent(submissionId, now())
 

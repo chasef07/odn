@@ -30,7 +30,11 @@ describe('workflow eval against the real processEmail', () => {
     'scores every check with the real Telnyx models',
     async () => {
       vi.stubEnv('TELNYX_INFERENCE_API_KEY', TELNYX_KEY)
-      const live = liveDeps()
+      const live = liveDeps({
+        sendPatientEmail: async () => {
+          throw new Error('The eval never emails a patient')
+        },
+      })
       const report = await runWorkflowEval(await readScenarios(SCENARIOS), processEmail, {
         kind: 'real',
         deps: {

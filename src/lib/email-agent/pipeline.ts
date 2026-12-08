@@ -21,6 +21,7 @@ import type {
   Outcome,
   PatientCaseStatus,
   QueueRequest,
+  SendPatientEmail,
   SubmissionQuery,
   WorkflowDeps,
 } from './types'
@@ -36,20 +37,25 @@ export type {
   QueueRequest,
   ResendNoteInput,
   ResendNoteResult,
+  SendPatientEmail,
   SubmissionQuery,
   WorkflowDeps,
 } from './types'
 
 export const EMERGENCY_THRESHOLD = 0.2
 
-export function liveDeps(): WorkflowDeps {
+export function liveDeps({
+  sendPatientEmail,
+}: {
+  sendPatientEmail: SendPatientEmail
+}): WorkflowDeps {
   return {
     checkSafety: (input) => checkSafety(input),
     classifyIntent: (input) => classifyIntent(input),
     extract: extractNoteStatus,
     findSubmissions: findSubmissionsFor,
     getActiveVerification: findActiveNoteVerification,
-    resendNote,
+    resendNote: (input) => resendNote(input, { sendPatientEmail }),
     now,
   }
 }

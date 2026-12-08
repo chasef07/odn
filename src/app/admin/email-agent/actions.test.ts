@@ -1,15 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { instantOf } from '@/lib/dates'
-import { INTENT_TAGS, type IntentTag } from '@/lib/email-agent/classify'
-import type { WorkflowDeps } from '@/lib/email-agent/pipeline'
-import { runEmailAgentPlayground, type PlaygroundInput } from './actions'
+import {
+  runPlaygroundConversation,
+  seedPlaygroundTestPatients,
+  sendPlaygroundMessage,
+  type PlaygroundMessageInput,
+} from './actions'
 
-const SENDER = 'pat.example@example.com'
-const SUBMISSION_ID = '914645e0-0000-4000-8000-000000000001'
-
-const { mockGetSession, deps } = vi.hoisted(() => ({
+const { mockGetSession, mocks } = vi.hoisted(() => ({
   mockGetSession: vi.fn(),
-  deps: {} as { current: WorkflowDeps },
+  mocks: {
+    runPlaygroundTurn: vi.fn(),
+    seedPlaygroundPatients: vi.fn(),
+    runConversation: vi.fn(),
+  },
 }))
 
 vi.mock('@/lib/auth', () => ({ auth: { api: { getSession: mockGetSession } } }))
@@ -19,131 +22,117 @@ vi.mock('next/navigation', () => ({
   }),
 }))
 vi.mock('next/headers', () => ({ headers: vi.fn(async () => new Headers()) }))
-vi.mock('@/lib/email-agent/pipeline', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/lib/email-agent/pipeline')>()),
-  liveDeps: () => deps.current,
+vi.mock('@/lib/email-agent/playground/turn', () => ({
+  runPlaygroundTurn: mocks.runPlaygroundTurn,
+}))
+vi.mock('@/lib/email-agent/playground/patients', () => ({
+  seedPlaygroundPatients: mocks.seedPlaygroundPatients,
+}))
+vi.mock('@/lib/email-agent/playground/run-conversation', () => ({
+  runConversation: mocks.runConversation,
 }))
 
-function noteStatusProbabilities(): Record<IntentTag, number> {
-  const rest = 0.05 / (INTENT_TAGS.length - 1)
-  const probabilities = Object.fromEntries(INTENT_TAGS.map((tag) => [tag, rest])) as Record<
-    IntentTag,
-    number
-  >
-  probabilities.note_status = 0.95
-  return probabilities
-}
-
-function approvedSubmissionDeps() {
-  return {
-    checkSafety: vi.fn(async () => ({
-      emergency: 0.01,
-      model: 'telnyx/decision-flash' as const,
-    })),
-    classifyIntent: vi.fn(async () => ({
-      tag: 'note_status' as const,
-      probabilities: noteStatusProbabilities(),
-      model: 'telnyx/decision-flash' as const,
-    })),
-    extract: vi.fn(async () => ({
-      reference: '914645E0',
-      firstName: null,
-      lastName: null,
-      dateOfBirth: null,
-    })),
-    findSubmissions: vi.fn(async () => [
-      {
-        id: SUBMISSION_ID,
-        email: SENDER,
-        status: 'APPROVED' as const,
-        maybeReason: null,
-        maybeApprovedDays: null,
-        maybeEmailSentAt: null,
-        createdAt: instantOf(new Date(0)),
-      },
-    ]),
-    getActiveVerification: vi.fn(async () => ({
-      id: 'ver_1',
-      medicalRecordNumber: 'TESTMRN1',
-      verificationSlug: 'v_test',
-      issueDate: new Date(0),
-    })),
-    resendNote: vi.fn(async (input: { submissionId: string; verificationId: string }) => input),
-    now: vi.fn(() => instantOf(new Date(0))),
-  } satisfies WorkflowDeps
-}
-
-const INPUT: PlaygroundInput = {
-  from: `Pat Example <${SENDER}>`,
-  subject: 'Where is my note? #914645E0',
+const INPUT: PlaygroundMessageInput = {
+  caseId: null,
+  from: 'Pat Example <pat.example@example.com>',
+  subject: 'Where is my note?',
   bodyText: 'Hi, I paid yesterday and have not received my note.',
   lastSystemEmail: 'approval',
   mode: 'dry-run',
 }
+const SCENARIO = 'note-status-approved-resend-twice'
+const OFF = { ok: false, error: 'The email agent playground is switched off' }
+const NOT_LIVE = { ok: false, error: 'Live mode needs EMAIL_AGENT_PLAYGROUND_LIVE=true' }
 
-describe('runEmailAgentPlayground', () => {
-  let fake: ReturnType<typeof approvedSubmissionDeps>
+function nothingRan() {
+  expect(mocks.runPlaygroundTurn).not.toHaveBeenCalled()
+  expect(mocks.seedPlaygroundPatients).not.toHaveBeenCalled()
+  expect(mocks.runConversation).not.toHaveBeenCalled()
+}
 
+describe('email agent playground actions', () => {
   beforeEach(() => {
     vi.unstubAllEnvs()
-    fake = approvedSubmissionDeps()
-    deps.current = fake
+    vi.clearAllMocks()
     mockGetSession.mockResolvedValue({
       user: { id: 'doctor_123', email: 'doctor@example.test', emailVerified: true },
     })
     vi.stubEnv('EMAIL_AGENT_PLAYGROUND', 'true')
+    mocks.runPlaygroundTurn.mockResolvedValue({ ok: true })
+    mocks.seedPlaygroundPatients.mockResolvedValue([])
+    mocks.runConversation.mockResolvedValue({ id: SCENARIO, pass: true })
   })
 
-  it('refuses when EMAIL_AGENT_PLAYGROUND is off', async () => {
+  it('refuses every action when EMAIL_AGENT_PLAYGROUND is off, even with live on', async () => {
     vi.stubEnv('EMAIL_AGENT_PLAYGROUND', '')
-    const run = await runEmailAgentPlayground(INPUT)
-    expect(run).toEqual({ ok: false, error: 'The email agent playground is switched off' })
-    expect(fake.checkSafety).not.toHaveBeenCalled()
+    vi.stubEnv('EMAIL_AGENT_PLAYGROUND_LIVE', 'true')
+    expect(await sendPlaygroundMessage(INPUT)).toEqual(OFF)
+    expect(await seedPlaygroundTestPatients()).toEqual(OFF)
+    expect(await runPlaygroundConversation(SCENARIO)).toEqual(OFF)
+    nothingRan()
   })
 
   it('refuses a non-admin before anything runs', async () => {
     mockGetSession.mockResolvedValue(null)
-    await expect(runEmailAgentPlayground(INPUT)).rejects.toThrow('redirected')
-    expect(fake.checkSafety).not.toHaveBeenCalled()
+    await expect(sendPlaygroundMessage(INPUT)).rejects.toThrow('redirected')
+    await expect(seedPlaygroundTestPatients()).rejects.toThrow('redirected')
+    await expect(runPlaygroundConversation(SCENARIO)).rejects.toThrow('redirected')
+    nothingRan()
   })
 
-  it('refuses live mode without EMAIL_AGENT_PLAYGROUND_LIVE', async () => {
-    const run = await runEmailAgentPlayground({ ...INPUT, mode: 'live' })
-    expect(run).toEqual({ ok: false, error: 'Live mode needs EMAIL_AGENT_PLAYGROUND_LIVE=true' })
-    expect(fake.checkSafety).not.toHaveBeenCalled()
-    expect(fake.resendNote).not.toHaveBeenCalled()
+  it('refuses live mode, seeding and scenarios without EMAIL_AGENT_PLAYGROUND_LIVE', async () => {
+    expect(await sendPlaygroundMessage({ ...INPUT, mode: 'live' })).toEqual(NOT_LIVE)
+    expect(await seedPlaygroundTestPatients()).toEqual(NOT_LIVE)
+    expect(await runPlaygroundConversation(SCENARIO)).toEqual(NOT_LIVE)
+    nothingRan()
   })
 
-  it('runs the workflow in dry-run without calling resendNote', async () => {
-    const run = await runEmailAgentPlayground(INPUT)
-    if (!run.ok) throw new Error(run.error)
-    expect(fake.resendNote).not.toHaveBeenCalled()
-    expect(run.mode).toBe('dry-run')
-    expect(run.outcome.actions).toEqual([
+  it('runs a dry-run turn on the given case', async () => {
+    const caseId = '914645e0-0000-4000-8000-000000000001'
+    await sendPlaygroundMessage({ ...INPUT, caseId })
+    expect(mocks.runPlaygroundTurn).toHaveBeenCalledWith(
+      caseId,
       {
-        name: 'resendNote',
-        input: { submissionId: SUBMISSION_ID, verificationId: 'ver_1' },
-        executed: false,
+        from: INPUT.from,
+        subject: INPUT.subject,
+        bodyText: INPUT.bodyText,
+        lastSystemEmail: 'approval',
       },
-    ])
-    expect(run.outcome.reply?.templateId).toBe('note_resent')
-    expect(run.calls.map((call) => call.name)).toEqual(['checkSafety', 'classifyIntent', 'extract'])
+      { mode: 'dry-run' }
+    )
   })
 
-  it('calls resendNote in live mode when EMAIL_AGENT_PLAYGROUND_LIVE is on', async () => {
+  it('runs live turns, seeding and scenarios when live is on', async () => {
     vi.stubEnv('EMAIL_AGENT_PLAYGROUND_LIVE', 'true')
-    const run = await runEmailAgentPlayground({ ...INPUT, mode: 'live' })
-    if (!run.ok) throw new Error(run.error)
-    expect(fake.resendNote).toHaveBeenCalledWith({
-      submissionId: SUBMISSION_ID,
-      verificationId: 'ver_1',
+    await sendPlaygroundMessage({ ...INPUT, mode: 'live' })
+    expect(mocks.runPlaygroundTurn).toHaveBeenCalledWith(null, expect.anything(), {
+      mode: 'live',
     })
-    expect(run.outcome.actions[0].executed).toBe(true)
+    expect(await seedPlaygroundTestPatients()).toEqual({ ok: true, patients: [] })
+    expect(mocks.seedPlaygroundPatients).toHaveBeenCalledWith('doctor_123')
+    expect(await runPlaygroundConversation(SCENARIO)).toEqual({
+      ok: true,
+      run: { id: SCENARIO, pass: true },
+    })
+    expect(mocks.runConversation).toHaveBeenCalledWith(
+      expect.objectContaining({ id: SCENARIO }),
+      { adminId: 'doctor_123' }
+    )
   })
 
-  it('returns a model failure as an error instead of throwing', async () => {
-    fake.checkSafety.mockRejectedValue(new Error('Decision model returned 500: boom'))
-    const run = await runEmailAgentPlayground(INPUT)
-    expect(run).toEqual({ ok: false, error: 'Decision model returned 500: boom' })
+  it('refuses an unknown scenario and a bad message', async () => {
+    vi.stubEnv('EMAIL_AGENT_PLAYGROUND_LIVE', 'true')
+    expect(await runPlaygroundConversation('nope')).toEqual({ ok: false, error: 'No scenario nope' })
+    expect(await sendPlaygroundMessage({ ...INPUT, bodyText: ' ' })).toEqual({
+      ok: false,
+      error: 'Body is required',
+    })
+    nothingRan()
+  })
+
+  it('returns a seeding failure as an error instead of throwing', async () => {
+    vi.stubEnv('EMAIL_AGENT_PLAYGROUND_LIVE', 'true')
+    mocks.seedPlaygroundPatients.mockRejectedValue(new Error('boom'))
+    expect(await seedPlaygroundTestPatients()).toEqual({ ok: false, error: 'boom' })
   })
 })

@@ -1,0 +1,135 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createVerifiedUser } from '@/db/auth'
+import {
+  countSubmissions,
+  findSubmissionById,
+  findSubmissionIdForPaymentIntent,
+} from '@/db/submissions'
+import { listCaseChangeRequests, listCaseMessages } from '@/db/support-cases'
+import { parseDateOnly } from '@/lib/dates'
+import { INTENT_TAGS, type IntentTag } from '@/lib/email-agent/classify'
+import { CONVERSATIONS, type ConversationTurn } from '../conversations'
+import {
+  PLAYGROUND_PATIENTS,
+  PLAYGROUND_PATIENT_KEYS,
+  PLAYGROUND_PAYMENT_PREFIX,
+} from '../fixtures'
+import { seedPlaygroundPatients } from '../patients'
+import { runConversation } from '../run-conversation'
+import { RECORDED_SENDER, type ModelDeps } from '../turn'
+
+const resend = vi.hoisted(() => ({ constructed: vi.fn(), send: vi.fn() }))
+
+vi.mock('resend', () => ({
+  Resend: class {
+    constructor() {
+      resend.constructed()
+    }
+    emails = { send: resend.send }
+  },
+}))
+vi.mock('@/lib/pdf/generate-pdf', () => ({
+  generateDoctorNotePDF: vi.fn(async () => Buffer.from('%PDF-fake')),
+  generatePDFFilename: vi.fn((id: string) => `doctors-note-${id.slice(0, 8)}.pdf`),
+}))
+vi.mock('@/lib/qr-code', () => ({
+  generateQrCodeDataUrl: vi.fn(async () => 'data:image/png;base64,'),
+}))
+
+function verdict(tag: IntentTag) {
+  const rest = 0.05 / (INTENT_TAGS.length - 1)
+  const probabilities = Object.fromEntries(
+    INTENT_TAGS.map((t) => [t, t === tag ? 0.95 : rest])
+  ) as Record<IntentTag, number>
+  return { tag, probabilities, model: 'fake-decision' }
+}
+
+function fakeModels(turn: ConversationTurn): ModelDeps {
+  const { extracted = {} } = turn
+  return {
+    checkSafety: async () => ({
+      emergency: turn.expect.tag === null ? 0.9 : 0.01,
+      model: 'fake-safety',
+    }),
+    classifyIntent: async () => verdict(turn.expect.tag ?? 'other'),
+    extract: async () => ({
+      reference: extracted.reference ?? null,
+      firstName: extracted.firstName ?? null,
+      lastName: extracted.lastName ?? null,
+      dateOfBirth: extracted.dateOfBirth ? parseDateOnly(extracted.dateOfBirth) : null,
+    }),
+  }
+}
+
+let adminId: string
+
+beforeEach(async () => {
+  vi.clearAllMocks()
+  adminId = (await createVerifiedUser({ email: 'doctor@example.com', name: 'Doc' })).id
+})
+
+describe('seedPlaygroundPatients', () => {
+  it('creates one example.com playground submission per state and re-creates them', async () => {
+    const first = await seedPlaygroundPatients(adminId)
+    const second = await seedPlaygroundPatients(adminId)
+
+    expect(await countSubmissions()).toBe(PLAYGROUND_PATIENT_KEYS.length)
+    expect(second.map((p) => p.key)).toEqual(PLAYGROUND_PATIENT_KEYS)
+    for (const patient of second) {
+      const fixture = PLAYGROUND_PATIENTS[patient.key]
+      const row = await findSubmissionById(patient.submissionId)
+      expect(row?.email).toBe(fixture.email)
+      expect(row?.email).toMatch(/@example\.com$/)
+      expect(row?.status).toBe(fixture.status)
+      expect(row?.stripePaymentIntentId).toBe(`${PLAYGROUND_PAYMENT_PREFIX}${patient.key}`)
+      expect(await findSubmissionIdForPaymentIntent(row!.stripePaymentIntentId)).toEqual({
+        id: patient.submissionId,
+      })
+    }
+    for (const old of first) expect(await findSubmissionById(old.submissionId)).toBeNull()
+
+    const byKey = Object.fromEntries(second.map((p) => [p.key, p.submissionId]))
+    expect((await findSubmissionById(byKey.maybe))?.maybeEmailSentAt).not.toBeNull()
+    expect((await findSubmissionById(byKey.denied))?.denialReason).toBe('Legal')
+    expect((await findSubmissionById(byKey.approved))?.approvalWithRestrictions).toBe(false)
+  })
+})
+
+describe('playground conversations with fake models', () => {
+  it.each(CONVERSATIONS.map((c) => [c.id, c] as const))('%s passes', async (_, conversation) => {
+    const run = await runConversation(conversation, { adminId, modelsFor: fakeModels })
+    expect(run.turns.flatMap((t) => t.mismatches)).toEqual([])
+    expect(run.pass).toBe(true)
+  })
+
+  it('records the resent note on the case and never calls Resend', async () => {
+    const conversation = CONVERSATIONS.find((c) => c.id === 'note-status-approved-resend-twice')!
+    const run = await runConversation(conversation, { adminId, modelsFor: fakeModels })
+
+    expect(resend.constructed).not.toHaveBeenCalled()
+    expect(resend.send).not.toHaveBeenCalled()
+    const first = run.turns[0].result
+    if (!first.ok) throw new Error(first.error)
+    expect(first.emails).toEqual([
+      expect.objectContaining({
+        to: PLAYGROUND_PATIENTS.approved.email,
+        subject: "Your Doctor's Note is Approved!",
+        attachmentName: expect.stringMatching(/^doctors-note-.*\.pdf$/),
+      }),
+    ])
+
+    const messages = await listCaseMessages(run.caseId!)
+    const recorded = messages.filter((m) => m.from === RECORDED_SENDER)
+    expect(recorded).toHaveLength(2)
+    expect(recorded[0].body).toMatch(/Attachment: doctors-note-.*\.pdf$/)
+    expect(messages.map((m) => m.direction)).toEqual([
+      'INBOUND',
+      'OUTBOUND',
+      'OUTBOUND',
+      'INBOUND',
+      'OUTBOUND',
+      'OUTBOUND',
+    ])
+    expect(await listCaseChangeRequests(run.caseId!)).toEqual([])
+  })
+})
