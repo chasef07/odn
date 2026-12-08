@@ -1,4 +1,4 @@
-import { db } from './pool'
+import { db, type Db } from './pool'
 import { and, array, count, likeContains, likeStartsWith, or, sql, type Sql } from './sql'
 import { insert, select, selectAll, set, type Patch } from './table'
 import {
@@ -687,17 +687,25 @@ export async function deleteAllSubmissions(): Promise<number> {
   return deleteEveryRow(submissions)
 }
 
-export type SmsSupportAutomationSubmissionUpdate = {
+export type NoteReissueUpdate = {
   denialReason: null
   denialNote: null
   reviewedAt: Date
   updatedAt: Date
   patientDateOfBirth?: Date
+  patientFirstName?: string
+  patientLastName?: string
   notePurpose?: string
   otherNotePurpose?: string | null
+  recipient?: string
+  guardianFirstName?: string | null
+  guardianLastName?: string | null
+  guardianDateOfBirth?: Date | null
 }
 
-export type SmsSupportAutomationCommitResult = 'cancelled' | 'submission_changed' | 'updated'
+export type NoteReissueCommitResult = 'submission_changed' | 'updated'
+
+export type SmsSupportAutomationCommitResult = 'cancelled' | NoteReissueCommitResult
 
 export async function findLatestSubmissionIdForInboundSmsPhone(
   smsPhoneE164: string
@@ -811,7 +819,7 @@ export async function commitSupportAutomationSubmissionUpdate({
   submissionId: string
   submissionUpdatedAt: Date
   committedAt: Date
-  updateData: SmsSupportAutomationSubmissionUpdate
+  updateData: NoteReissueUpdate
 }): Promise<SmsSupportAutomationCommitResult> {
   return db.transaction(async (tx) => {
     const ticket = await transition('commitAutomation', ticketId, { at: committedAt }, tx)
@@ -822,12 +830,31 @@ export async function commitSupportAutomationSubmissionUpdate({
 
     if (!job.ok) return 'cancelled'
 
-    const submissionUpdate = await tx.affected(
-      sql`UPDATE submissions SET ${set(submissionDetails, updateData)} WHERE id = ${submissionId} AND status = ${SubmissionStatus.APPROVED} AND updated_at = ${submissionUpdatedAt}`
+    return updateApprovedSubmissionIfUnchanged(
+      { submissionId, submissionUpdatedAt, updateData },
+      tx
     )
-
-    if (submissionUpdate !== 1) return 'submission_changed'
-
-    return 'updated'
   })
+}
+
+export async function commitNoteCorrection(commit: {
+  submissionId: string
+  submissionUpdatedAt: Date
+  updateData: NoteReissueUpdate
+}): Promise<NoteReissueCommitResult> {
+  return updateApprovedSubmissionIfUnchanged(commit)
+}
+
+async function updateApprovedSubmissionIfUnchanged(
+  {
+    submissionId,
+    submissionUpdatedAt,
+    updateData,
+  }: { submissionId: string; submissionUpdatedAt: Date; updateData: NoteReissueUpdate },
+  on: Db = db
+): Promise<NoteReissueCommitResult> {
+  const updated = await on.affected(
+    sql`UPDATE submissions SET ${set(submissionDetails, updateData)} WHERE id = ${submissionId} AND status = ${SubmissionStatus.APPROVED} AND updated_at = ${submissionUpdatedAt}`
+  )
+  return updated === 1 ? 'updated' : 'submission_changed'
 }

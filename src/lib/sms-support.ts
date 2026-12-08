@@ -23,17 +23,11 @@ import {
   findLatestApprovedSubmissionIdsForSupportPhone,
   findSmsSupportSubmissionCandidatesForPhone,
 } from '@/db/submissions'
-import {
-  ageOn,
-  dateOnlyFromUtcDate,
-  instantOf,
-  parseDateOnly,
-  todayUTC,
-  type DateOnly,
-} from '@/lib/dates'
+import { dateOnlyFromUtcDate, instantOf, parseDateOnly, todayUTC, type DateOnly } from '@/lib/dates'
 import { DATE_LIMITS } from '@/lib/validation-constants'
 import { toE164UsPhone } from '@/lib/phone-utils'
 import { normalizeMedicalRecordNumber } from '@/lib/note-verification'
+import { isMinorOn } from '@/lib/note-reissue'
 import { normalizeSmsKeyword } from '@/lib/telnyx'
 import {
   additionalFormManualSms,
@@ -653,8 +647,8 @@ async function collectDob(ticket: ConversingTicket, body: string): Promise<void>
     return
   }
 
-  const currentAdult = ageOn(dateOnlyFromUtcDate(submission.patientDateOfBirth), today) >= 18
-  const nextAdult = ageOn(dateOfBirth, today) >= 18
+  const currentAdult = !isMinorOn(dateOnlyFromUtcDate(submission.patientDateOfBirth), today)
+  const nextAdult = !isMinorOn(dateOfBirth, today)
   if (currentAdult && !nextAdult) {
     await moveToCsr(ticket, {
       category: SMS_SUPPORT_CATEGORY.CHANGE_DOB,
