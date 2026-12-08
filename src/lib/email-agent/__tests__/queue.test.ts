@@ -1,0 +1,562 @@
+import { describe, expect, it, vi } from 'vitest'
+import type { EmailAgentSubmission } from '@/db/email-agent'
+import { instantOf, parseDateOnly, parseInstant, type DateOnly, type Instant } from '@/lib/dates'
+import {
+  INTENT_TAGS,
+  type GateConfig,
+  type IntentTag,
+  type IntentVerdict,
+} from '@/lib/email-agent/classify'
+import type { NoteStatusExtraction } from '../extract'
+import { NO_DETAILS, type RequestDetails } from '../extract-request'
+import {
+  processEmail,
+  type EmailAttachment,
+  type HistoryMessage,
+  type InboundEmail,
+  type Outcome,
+  type SubmissionQuery,
+  type WorkflowDeps,
+} from '../pipeline'
+import { MAX_ASKS, QUEUE_TAGS, type QueueTag } from '../workflows/queue'
+import { BANNED_PROMISES } from './banned-promises'
+
+const SENDER = 'sam.sample@example.com'
+const SUBMISSION_ID = 'c0ffee00-0000-4000-8000-000000000001'
+const NOW = '2026-12-07T15:00:00.000Z'
+
+const GATE: GateConfig = {
+  thresholds: Object.fromEntries(INTENT_TAGS.map((tag) => [tag, 0.6])) as Record<IntentTag, number>,
+  margin: 0.3,
+  enabled: INTENT_TAGS,
+}
+
+const NO_IDENTITY: NoteStatusExtraction = {
+  reference: null,
+  firstName: null,
+  lastName: null,
+  dateOfBirth: null,
+}
+
+const PDF: EmailAttachment = {
+  id: 'att_1',
+  filename: 'amazon-form.pdf',
+  contentType: 'application/pdf',
+}
+
+function at(value: string): Instant {
+  const instant = parseInstant(value)
+  if (!instant) throw new Error(`bad instant ${value}`)
+  return instant
+}
+
+function day(value: string): DateOnly {
+  const parsed = parseDateOnly(value)
+  if (!parsed) throw new Error(`bad day ${value}`)
+  return parsed
+}
+
+function verdict(tag: IntentTag): IntentVerdict {
+  const rest = 0.1 / (INTENT_TAGS.length - 1)
+  const probabilities = Object.fromEntries(INTENT_TAGS.map((t) => [t, rest])) as Record<
+    IntentTag,
+    number
+  >
+  probabilities[tag] = 0.9
+  return { tag, probabilities, model: 'fake-decision' }
+}
+
+function submission(overrides: Partial<EmailAgentSubmission> = {}): EmailAgentSubmission {
+  return {
+    id: SUBMISSION_ID,
+    email: SENDER,
+    status: 'APPROVED',
+    maybeReason: null,
+    maybeApprovedDays: null,
+    maybeEmailSentAt: null,
+    createdAt: instantOf(at('2026-12-01T15:00:00.000Z')),
+    ...overrides,
+  }
+}
+
+type Turn = {
+  body: string
+  details?: Partial<RequestDetails>
+  identity?: Partial<NoteStatusExtraction>
+  attachments?: EmailAttachment[]
+}
+
+type World = { rows?: Partial<Record<SubmissionQuery['by'], EmailAgentSubmission[]>> }
+
+function deps(tag: QueueTag, turn: Turn, world: World) {
+  const rows = world.rows ?? { email: [submission()], reference: [submission()] }
+  return {
+    checkSafety: vi.fn(async () => ({ emergency: 0.01, model: 'fake-safety' })),
+    classifyIntent: vi.fn(async () => verdict(tag)),
+    extract: vi.fn(async () => ({ ...NO_IDENTITY, ...turn.identity })),
+    extractRequest: vi.fn(async (_email: InboundEmail) => ({ ...NO_DETAILS, ...turn.details })),
+    findSubmissions: vi.fn(async (query: SubmissionQuery) => rows[query.by] ?? []),
+    getActiveVerification: vi.fn(async () => null),
+    resendNote: vi.fn(async (input: { submissionId: string; verificationId: string }) => input),
+    now: vi.fn(() => at(NOW)),
+  } satisfies WorkflowDeps
+}
+
+async function converse(tag: QueueTag, turns: Turn[], world: World = {}): Promise<Outcome[]> {
+  const history: HistoryMessage[] = []
+  const outcomes: Outcome[] = []
+  for (const [index, turn] of turns.entries()) {
+    const email: InboundEmail = {
+      gmailMessageId: `msg_${index}`,
+      threadId: 'thread_1',
+      from: `Sam Sample <${SENDER}>`,
+      subject: 'About my note',
+      bodyText: turn.body,
+      receivedAt: NOW,
+      lastSystemEmail: 'approval',
+      history: [...history],
+      attachments: turn.attachments,
+    }
+    const outcome = await processEmail(email, deps(tag, turn, world), {
+      mode: 'dry-run',
+      gate: GATE,
+    })
+    for (const phrase of BANNED_PROMISES) expect(outcome.reply?.text ?? '').not.toMatch(phrase)
+    expect(outcome.actions.every((action) => !action.executed)).toBe(true)
+    outcomes.push(outcome)
+    history.push({
+      from: 'patient',
+      text: `Subject: ${email.subject}\n\n${turn.body}`,
+      sentAt: NOW,
+    })
+    if (outcome.reply) history.push({ from: 'us', text: outcome.reply.text, sentAt: NOW })
+  }
+  return outcomes
+}
+
+function asks(outcome: Outcome, templateId: string) {
+  expect(outcome.reply?.templateId).toBe(templateId)
+  expect(outcome.queue).toBeNull()
+  expect(outcome.toJason).toBeNull()
+  expect(outcome.patientCase.status).toBe('WAITING_PATIENT')
+}
+
+function queued(outcome: Outcome, templateId: string) {
+  expect(outcome.reply?.templateId).toBe(templateId)
+  expect(outcome.toJason).toBeNull()
+  expect(outcome.queue?.submissionId).toBe(SUBMISSION_ID)
+  expect(outcome.patientCase.status).toBe('WAITING_DOCTOR')
+  return outcome.queue
+}
+
+describe('extension', () => {
+  it('asks for the reason, symptoms, day and date one at a time, then queues EXTENSION', async () => {
+    const reason = { extensionReason: 'still has a fever' }
+    const outcomes = await converse('extension', [
+      { body: 'Can you extend my note?' },
+      { body: 'I still have a fever.', details: reason },
+      { body: 'Yes, still sick.', details: { ...reason, symptomsContinue: true } },
+      {
+        body: 'The last day.',
+        details: { ...reason, symptomsContinue: true, dayToChange: 'last' },
+      },
+      {
+        body: 'December 10.',
+        details: {
+          ...reason,
+          symptomsContinue: true,
+          dayToChange: 'last',
+          lastDay: day('2026-12-10'),
+        },
+      },
+    ])
+    asks(outcomes[0], 'ask_extension_reason')
+    asks(outcomes[1], 'ask_symptoms_continue')
+    asks(outcomes[2], 'ask_extension_day')
+    asks(outcomes[3], 'ask_extension_dates')
+    expect(outcomes[3].reply?.text).toContain('What exact date should your note now end?')
+    expect(queued(outcomes[4], 'queued_extension')).toEqual({
+      kind: 'EXTENSION',
+      submissionId: SUBMISSION_ID,
+      proposed: {
+        reason: 'still has a fever',
+        symptomsContinue: true,
+        dayToChange: 'last',
+        lastDay: '2026-12-10',
+      },
+      summary: 'Extend the note: last day 2026-12-10',
+      reason: 'patient asked to extend the note',
+    })
+  })
+
+  it('needs both dates in order when both days change', async () => {
+    const both = { extensionReason: 'flu', symptomsContinue: true, dayToChange: 'both' as const }
+    const [reversed, given] = await converse('extension', [
+      {
+        body: 'From the 12th back to the 9th.',
+        details: { ...both, firstDay: day('2026-12-12'), lastDay: day('2026-12-09') },
+      },
+      {
+        body: 'Sorry, the 9th to the 12th.',
+        details: { ...both, firstDay: day('2026-12-09'), lastDay: day('2026-12-12') },
+      },
+    ])
+    asks(reversed, 'ask_extension_dates')
+    expect(reversed.reply?.slots).toEqual({ which: 'start and end' })
+    expect(queued(given, 'queued_extension')?.proposed).toEqual({
+      reason: 'flu',
+      symptomsContinue: true,
+      dayToChange: 'both',
+      firstDay: '2026-12-09',
+      lastDay: '2026-12-12',
+    })
+  })
+
+  it('sends Jason a REVIEW when the patient says symptoms have stopped', async () => {
+    const [outcome] = await converse('extension', [
+      { body: 'I feel fine now.', details: { extensionReason: 'flu', symptomsContinue: false } },
+    ])
+    expect(queued(outcome, 'queued_review')).toMatchObject({
+      kind: 'REVIEW',
+      proposed: { extensionReason: 'flu', symptomsContinue: false },
+    })
+  })
+
+  it('hands an extension on a note that is not approved to Jason', async () => {
+    const pending = submission({ status: 'PENDING_REVIEW' })
+    const [outcome] = await converse('extension', [{ body: 'Extend please' }], {
+      rows: { email: [pending] },
+    })
+    expect(outcome.toJason).toEqual({ reason: 'extension on a PENDING_REVIEW submission' })
+    expect(outcome.queue?.kind).toBe('REVIEW')
+    expect(outcome.reply).toBeNull()
+  })
+})
+
+describe('dates_wrong', () => {
+  it('asks for both days with the void warning, then queues DATES', async () => {
+    const outcomes = await converse('dates_wrong', [
+      { body: 'The dates on my note are wrong.' },
+      {
+        body: 'It should be the 8th to the 6th.',
+        details: { firstDay: day('2026-12-08'), lastDay: day('2026-12-06') },
+      },
+      {
+        body: 'Sorry, December 6 to December 8.',
+        details: { firstDay: day('2026-12-06'), lastDay: day('2026-12-08') },
+      },
+    ])
+    asks(outcomes[0], 'ask_correct_dates')
+    expect(outcomes[0].reply?.text).toContain('your original note is voided')
+    asks(outcomes[1], 'ask_correct_dates')
+    expect(queued(outcomes[2], 'queued_dates')).toEqual({
+      kind: 'DATES',
+      submissionId: SUBMISSION_ID,
+      proposed: { firstDay: '2026-12-06', lastDay: '2026-12-08' },
+      summary: 'Change the dates to 2026-12-06 through 2026-12-08',
+      reason: 'patient says the dates on the note are wrong',
+    })
+    expect(outcomes[2].reply?.text).toContain('your original note is voided')
+  })
+})
+
+describe('diagnosis_change', () => {
+  const wants = {
+    diagnosis: 'strep throat',
+    diagnosisAuthorized: true,
+    authorizationQuote: 'Yes, I authorize you to include it',
+  }
+
+  it('sends the HIPAA recommendation first, then queues DIAGNOSIS with the authorization', async () => {
+    const outcomes = await converse('diagnosis_change', [
+      { body: 'Please add strep throat to my note.', details: { diagnosis: 'strep throat' } },
+      { body: 'Yes, I authorize you to include it.', details: wants },
+    ])
+    asks(outcomes[0], 'diagnosis_privacy')
+    expect(outcomes[0].reply?.text).toContain('HIPAA')
+    expect(queued(outcomes[1], 'queued_diagnosis')).toEqual({
+      kind: 'DIAGNOSIS',
+      submissionId: SUBMISSION_ID,
+      proposed: {
+        diagnosis: 'strep throat',
+        authorization: { quote: 'Yes, I authorize you to include it', receivedAt: NOW },
+      },
+      summary: 'Add the diagnosis: strep throat',
+      reason: 'patient authorized a diagnosis on the note after the privacy recommendation',
+    })
+  })
+
+  it('never queues before the recommendation, even if the first email authorizes', async () => {
+    const [outcome] = await converse('diagnosis_change', [
+      { body: 'Add strep, I authorize it.', details: wants },
+    ])
+    asks(outcome, 'diagnosis_privacy')
+  })
+
+  it('asks for the diagnosis, and asks again for an authorization with no quote', async () => {
+    const outcomes = await converse('diagnosis_change', [
+      { body: 'Can you add my diagnosis?' },
+      { body: 'Yes I still want it.', details: { diagnosisAuthorized: true } },
+      { body: 'Strep throat.', details: { diagnosis: 'strep throat' } },
+    ])
+    asks(outcomes[1], 'ask_diagnosis')
+    asks(outcomes[2], 'diagnosis_privacy')
+  })
+
+  it('leaves the note alone when the patient no longer wants it', async () => {
+    const outcomes = await converse('diagnosis_change', [
+      { body: 'Add strep please.', details: { diagnosis: 'strep throat' } },
+      {
+        body: 'Never mind then.',
+        details: { diagnosis: 'strep throat', diagnosisAuthorized: false },
+      },
+    ])
+    expect(outcomes[1].reply?.templateId).toBe('diagnosis_not_added')
+    expect(outcomes[1].queue).toBeNull()
+    expect(outcomes[1].patientCase.status).toBe('OPEN')
+  })
+})
+
+describe('refund', () => {
+  it('asks the reason, says a refund voids the note, then queues REFUND without promising it', async () => {
+    const outcomes = await converse('refund', [
+      { body: 'I want a refund.' },
+      {
+        body: 'I was charged twice.',
+        details: { refundReason: 'duplicate_charge', refundDetails: 'two charges on Dec 1' },
+      },
+    ])
+    asks(outcomes[0], 'ask_refund_reason')
+    expect(outcomes[0].reply?.text).toContain('if a refund is made, your note is voided')
+    expect(queued(outcomes[1], 'queued_refund')).toEqual({
+      kind: 'REFUND',
+      submissionId: SUBMISSION_ID,
+      proposed: { reason: 'duplicate_charge', details: 'two charges on Dec 1' },
+      summary: 'Refund request: duplicate_charge',
+      reason: 'patient asked for a refund',
+    })
+    expect(outcomes[1].reply?.text).toContain('if a refund is made, your note is voided')
+    expect(outcomes[1].reply?.text).not.toMatch(
+      /will be refunded|refund (is|has been) (issued|approved)/i
+    )
+  })
+
+  it('queues a refund on a denied request too', async () => {
+    const [outcome] = await converse(
+      'refund',
+      [
+        {
+          body: 'Denied, I want my money back.',
+          details: { refundReason: 'denied_wants_money_back' },
+        },
+      ],
+      { rows: { email: [submission({ status: 'DENIED' })] } }
+    )
+    expect(queued(outcome, 'queued_refund')?.proposed).toEqual({
+      reason: 'denied_wants_money_back',
+      details: null,
+    })
+  })
+})
+
+describe('maybe_reply', () => {
+  const maybe = submission({
+    status: 'MAYBE',
+    maybeReason: 'MORE_INFO_NEEDED',
+    maybeEmailSentAt: new Date(0),
+  })
+
+  it('repeats the question until answered, then queues MAYBE_REPLY with the summary', async () => {
+    const outcomes = await converse(
+      'maybe_reply',
+      [
+        { body: 'Hi, got your email.' },
+        {
+          body: 'Fever since Monday.',
+          details: { maybeAnswerSummary: 'Fever since Monday, 101F.' },
+        },
+      ],
+      { rows: { email: [maybe] } }
+    )
+    asks(outcomes[0], 'maybe_repeat')
+    expect(queued(outcomes[1], 'queued_maybe_reply')).toEqual({
+      kind: 'MAYBE_REPLY',
+      submissionId: SUBMISSION_ID,
+      proposed: { summary: 'Fever since Monday, 101F.' },
+      summary: 'Fever since Monday, 101F.',
+      reason: "patient answered the doctor's question",
+    })
+  })
+
+  it('hands an answer on a request that is not in MAYBE to Jason', async () => {
+    const [outcome] = await converse('maybe_reply', [
+      { body: 'Here is my answer.', details: { maybeAnswerSummary: 'Cough.' } },
+    ])
+    expect(outcome.toJason).toEqual({ reason: 'maybe_reply on a APPROVED submission' })
+  })
+})
+
+describe('employer_declined', () => {
+  it('asks for feedback first, then queues DATES for a date change', async () => {
+    const dates = { firstDay: day('2026-12-06'), lastDay: day('2026-12-07') }
+    const outcomes = await converse('employer_declined', [
+      {
+        body: 'My employer did not accept the note.',
+        details: { employerNextStep: 'change_dates', ...dates },
+      },
+      { body: 'They said nothing useful.' },
+      {
+        body: 'They need it to cover Dec 6 to 7.',
+        details: {
+          employerFeedback: 'dates did not match the shift',
+          employerNextStep: 'change_dates',
+          ...dates,
+        },
+      },
+    ])
+    asks(outcomes[0], 'employer_feedback')
+    asks(outcomes[1], 'ask_employer_change')
+    expect(queued(outcomes[2], 'queued_dates')).toMatchObject({
+      kind: 'DATES',
+      proposed: {
+        firstDay: '2026-12-06',
+        lastDay: '2026-12-07',
+        employerFeedback: 'dates did not match the shift',
+      },
+    })
+  })
+
+  it('queues another change as REVIEW', async () => {
+    const outcomes = await converse('employer_declined', [
+      { body: 'School rejected it.' },
+      {
+        body: 'They want the note on letterhead.',
+        details: { employerNextStep: 'other_change', requestedChange: 'note on letterhead' },
+      },
+    ])
+    expect(queued(outcomes[1], 'queued_review')).toMatchObject({
+      kind: 'REVIEW',
+      proposed: { employerFeedback: null, requestedChange: 'note on letterhead' },
+    })
+  })
+
+  it('turns money back into a REFUND request without having offered one', async () => {
+    const outcomes = await converse('employer_declined', [
+      { body: 'Work did not accept it.' },
+      { body: 'I just want my money back.', details: { employerNextStep: 'refund' } },
+      {
+        body: 'No longer needed.',
+        details: { employerNextStep: 'refund', refundReason: 'no_longer_needed' },
+      },
+    ])
+    expect(outcomes[0].reply?.text).not.toMatch(/refund|money back/i)
+    asks(outcomes[1], 'ask_refund_reason')
+    expect(queued(outcomes[2], 'queued_refund')?.kind).toBe('REFUND')
+  })
+})
+
+describe('form', () => {
+  it('asks for the form as a PDF, then queues FORM once a PDF is attached', async () => {
+    const outcomes = await converse('form', [
+      { body: 'Can the doctor fill my Amazon form?', details: { formType: 'Amazon form' } },
+      {
+        body: 'Here is a photo.',
+        details: { formType: 'Amazon form' },
+        attachments: [{ id: 'att_0', filename: 'form.jpg', contentType: 'image/jpeg' }],
+      },
+      { body: 'Attached.', details: { formType: 'Amazon form' }, attachments: [PDF] },
+    ])
+    asks(outcomes[0], 'ask_form_pdf')
+    asks(outcomes[1], 'ask_form_pdf')
+    expect(queued(outcomes[2], 'queued_form')).toEqual({
+      kind: 'FORM',
+      submissionId: SUBMISSION_ID,
+      proposed: { attachmentId: 'att_1', filename: 'amazon-form.pdf', formType: 'Amazon form' },
+      summary: 'Complete a form: Amazon form',
+      reason: 'patient sent a form for the doctor',
+    })
+  })
+})
+
+describe('under_18', () => {
+  it('asks a sender it cannot match for a reference, then queues REVIEW with the details', async () => {
+    const outcomes = await converse(
+      'under_18',
+      [
+        { body: 'The note is for my son, he is 15.' },
+        {
+          body: 'Reference #C0FFEE00. He is 15.',
+          identity: { reference: 'C0FFEE00' },
+          details: { details: 'patient is 15; parent writing' },
+        },
+      ],
+      { rows: { reference: [submission()] } }
+    )
+    asks(outcomes[0], 'ask_reference')
+    expect(queued(outcomes[1], 'queued_review')).toEqual({
+      kind: 'REVIEW',
+      submissionId: SUBMISSION_ID,
+      proposed: { details: 'patient is 15; parent writing' },
+      summary: 'under_18: patient is under 18',
+      reason: 'patient is under 18',
+    })
+  })
+})
+
+describe('every queue tag', () => {
+  it.each(QUEUE_TAGS)('%s hands an unverified sender to Jason without a reply', async (tag) => {
+    const elsewhere = submission({ email: 'someone.else@example.com' })
+    const [outcome] = await converse(
+      tag,
+      [{ body: 'Reference #C0FFEE00', identity: { reference: 'C0FFEE00' } }],
+      { rows: { reference: [elsewhere] } }
+    )
+    expect(outcome.toJason).toEqual({ reason: 'unverified sender' })
+    expect(outcome.reply).toBeNull()
+    expect(outcome.queue).toMatchObject({ kind: 'REVIEW', submissionId: null })
+  })
+
+  it.each(QUEUE_TAGS)('%s reports both extractions in the outcome', async (tag) => {
+    const [outcome] = await converse(tag, [
+      { body: 'Hello', identity: { firstName: 'Sam' }, details: { details: 'note' } },
+    ])
+    expect(outcome.extracted).toMatchObject({ firstName: 'Sam', details: 'note' })
+  })
+})
+
+describe('asking', () => {
+  it(`hands the case to Jason as REVIEW after asking the same question ${MAX_ASKS} times`, async () => {
+    const outcomes = await converse('refund', [
+      { body: 'Refund.', details: { refundDetails: 'unhappy' } },
+      { body: 'Refund!', details: { refundDetails: 'unhappy' } },
+      { body: 'REFUND', details: { refundDetails: 'unhappy' } },
+    ])
+    asks(outcomes[0], 'ask_refund_reason')
+    asks(outcomes[1], 'ask_refund_reason')
+    expect(queued(outcomes[2], 'queued_review')).toMatchObject({
+      kind: 'REVIEW',
+      proposed: { refundDetails: 'unhappy' },
+      reason: `no answer after asking ${MAX_ASKS} times (ask_refund_reason)`,
+    })
+  })
+
+  it('passes the whole thread to the request extraction', async () => {
+    const history: HistoryMessage[] = [{ from: 'us', text: 'earlier reply', sentAt: NOW }]
+    const fake = deps('refund', { body: 'x' }, {})
+    await processEmail(
+      {
+        gmailMessageId: 'm',
+        threadId: 't',
+        from: SENDER,
+        subject: 's',
+        bodyText: 'x',
+        receivedAt: NOW,
+        lastSystemEmail: null,
+        history,
+      },
+      fake,
+      { mode: 'dry-run', gate: GATE }
+    )
+    expect(fake.extractRequest.mock.calls[0][0].history).toEqual(history)
+  })
+})

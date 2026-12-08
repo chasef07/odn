@@ -111,7 +111,7 @@ export async function runWorkflowEval(
   models: Models,
   concurrency = 4
 ): Promise<WorkflowReport> {
-  const calls: ModelCalls = { checkSafety: 0, classifyIntent: 0, extract: 0 }
+  const calls: ModelCalls = { checkSafety: 0, classifyIntent: 0, extract: 0, extractRequest: 0 }
   const results: ScenarioResult[] = new Array(scenarios.length)
   const started = performance.now()
   let next = 0
@@ -140,7 +140,8 @@ export function renderWorkflowMarkdown(report: WorkflowReport): string {
     `${report.total} scenarios, ${report.allChecksPassed} pass every scored check. ` +
       `Time ${(report.durationMs / 1000).toFixed(1)}s. ` +
       `Model calls: checkSafety ${report.modelCalls.checkSafety}, ` +
-      `classifyIntent ${report.modelCalls.classifyIntent}, extract ${report.modelCalls.extract}. ` +
+      `classifyIntent ${report.modelCalls.classifyIntent}, extract ${report.modelCalls.extract}, ` +
+      `extractRequest ${report.modelCalls.extractRequest}. ` +
       'Cost: the deps report no usage, so cost is the calls above times their price.',
     '',
     ...(report.models === 'fake'

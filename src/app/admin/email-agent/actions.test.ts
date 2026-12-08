@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { instantOf } from '@/lib/dates'
 import { INTENT_TAGS, type IntentTag } from '@/lib/email-agent/classify'
+import { NO_DETAILS } from '@/lib/email-agent/extract-request'
 import type { WorkflowDeps } from '@/lib/email-agent/pipeline'
 import { runEmailAgentPlayground, type PlaygroundInput } from './actions'
 
@@ -45,6 +46,7 @@ function approvedSubmissionDeps() {
       probabilities: noteStatusProbabilities(),
       model: 'telnyx/decision-flash' as const,
     })),
+    extractRequest: vi.fn(async () => NO_DETAILS),
     extract: vi.fn(async () => ({
       reference: '914645E0',
       firstName: null,

@@ -1,5 +1,6 @@
 import { parseDateOnly, parseInstant, type Instant } from '@/lib/dates'
 import { INTENT_TAGS, type IntentTag, type IntentVerdict } from '@/lib/email-agent/classify'
+import { NO_DETAILS } from '@/lib/email-agent/extract-request'
 import type { SubmissionQuery, WorkflowDeps } from '@/lib/email-agent/pipeline'
 import type { Scenario } from './scenarios'
 
@@ -7,10 +8,18 @@ export const FAKE_PROBABILITY = 0.95
 export const FAKE_EMERGENCY_YES = 0.9
 export const FAKE_EMERGENCY_NO = 0.01
 
-export type ModelDeps = Pick<WorkflowDeps, 'checkSafety' | 'classifyIntent' | 'extract'>
+export type ModelDeps = Pick<
+  WorkflowDeps,
+  'checkSafety' | 'classifyIntent' | 'extract' | 'extractRequest'
+>
 type EmailAgentSubmission = Awaited<ReturnType<WorkflowDeps['findSubmissions']>>[number]
 
-export type ModelCalls = { checkSafety: number; classifyIntent: number; extract: number }
+export type ModelCalls = {
+  checkSafety: number
+  classifyIntent: number
+  extract: number
+  extractRequest: number
+}
 
 export type World = {
   deps: Omit<WorkflowDeps, keyof ModelDeps>
@@ -110,6 +119,12 @@ export function fakeModels(scenario: Scenario): ModelDeps {
         dateOfBirth: fields.dateOfBirth === null ? null : parseDateOnly(fields.dateOfBirth),
       }
     },
+    extractRequest: async () => ({
+      ...NO_DETAILS,
+      ...override.details,
+      firstDay: day(override.details?.firstDay),
+      lastDay: day(override.details?.lastDay),
+    }),
   }
 }
 
@@ -127,5 +142,13 @@ export function countCalls(models: ModelDeps, calls: ModelCalls): ModelDeps {
       calls.extract += 1
       return models.extract(email)
     },
+    extractRequest: (email) => {
+      calls.extractRequest += 1
+      return models.extractRequest(email)
+    },
   }
+}
+
+function day(value: string | null | undefined) {
+  return value === undefined || value === null ? null : parseDateOnly(value)
 }

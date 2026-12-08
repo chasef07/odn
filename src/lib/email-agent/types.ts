@@ -7,9 +7,12 @@ import type {
   SafetyVerdict,
 } from '@/lib/email-agent/classify'
 import type { NoteStatusExtraction } from './extract'
+import type { RequestDetails } from './extract-request'
 import type { Reply } from './templates'
 
 export type HistoryMessage = { from: 'patient' | 'us'; text: string; sentAt: string }
+
+export type EmailAttachment = { id: string; filename: string; contentType: string }
 
 export type InboundEmail = {
   gmailMessageId: string
@@ -20,6 +23,7 @@ export type InboundEmail = {
   receivedAt: string
   lastSystemEmail: 'maybe' | 'approval' | 'denial' | 'payment' | 'update' | null
   history?: HistoryMessage[]
+  attachments?: EmailAttachment[]
 }
 
 export type ActionRecord = {
@@ -64,6 +68,7 @@ export type WorkflowDeps = {
   checkSafety: (input: ClassifyInput) => Promise<SafetyVerdict>
   classifyIntent: (input: ClassifyInput) => Promise<IntentVerdict>
   extract: (email: InboundEmail) => Promise<NoteStatusExtraction>
+  extractRequest: (email: InboundEmail) => Promise<RequestDetails>
   findSubmissions: (query: SubmissionQuery) => Promise<EmailAgentSubmission[]>
   getActiveVerification: (submissionId: string) => Promise<ActiveNoteVerification | null>
   resendNote: (input: ResendNoteInput) => Promise<ResendNoteResult>

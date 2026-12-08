@@ -1,0 +1,187 @@
+import { generateText, Output } from 'ai'
+import { z } from 'zod'
+import { structuredOutputModel } from '@/lib/agent/model'
+import { parseDateOnly, parseInstant, todayET, type DateOnly } from '@/lib/dates'
+import type { InboundEmail } from './types'
+
+export const REFUND_REASONS = [
+  'no_longer_needed',
+  'denied_wants_changes',
+  'denied_wants_money_back',
+  'duplicate_charge',
+  'other',
+] as const
+
+export type RefundReason = (typeof REFUND_REASONS)[number]
+
+export const EMPLOYER_NEXT_STEPS = ['change_dates', 'other_change', 'refund'] as const
+
+export type RequestDetails = {
+  extensionReason: string | null
+  symptomsContinue: boolean | null
+  dayToChange: 'first' | 'last' | 'both' | null
+  firstDay: DateOnly | null
+  lastDay: DateOnly | null
+  diagnosis: string | null
+  diagnosisAuthorized: boolean | null
+  authorizationQuote: string | null
+  refundReason: RefundReason | null
+  refundDetails: string | null
+  maybeAnswerSummary: string | null
+  employerFeedback: string | null
+  employerNextStep: (typeof EMPLOYER_NEXT_STEPS)[number] | null
+  requestedChange: string | null
+  formType: string | null
+  details: string | null
+}
+
+export const NO_DETAILS: RequestDetails = {
+  extensionReason: null,
+  symptomsContinue: null,
+  dayToChange: null,
+  firstDay: null,
+  lastDay: null,
+  diagnosis: null,
+  diagnosisAuthorized: null,
+  authorizationQuote: null,
+  refundReason: null,
+  refundDetails: null,
+  maybeAnswerSummary: null,
+  employerFeedback: null,
+  employerNextStep: null,
+  requestedChange: null,
+  formType: null,
+  details: null,
+}
+
+const text = (description: string) => z.string().nullable().describe(description)
+
+const requestSchema = z.object({
+  extensionReason: text('Why the patient wants the note extended, in their words.'),
+  symptomsContinue: z
+    .boolean()
+    .nullable()
+    .describe(
+      'true if the patient says their symptoms are continuing or they are still sick, false if they say they have recovered.'
+    ),
+  dayToChange: z
+    .enum(['first', 'last', 'both'])
+    .nullable()
+    .describe(
+      'Which day of the note the patient wants to change: the first day, the last day or both.'
+    ),
+  firstDay: text('The first day the patient wants the note to excuse, as YYYY-MM-DD.'),
+  lastDay: text('The last day the patient wants the note to excuse, as YYYY-MM-DD.'),
+  diagnosis: text('The diagnosis or condition the patient wants on the note.'),
+  diagnosisAuthorized: z
+    .boolean()
+    .nullable()
+    .describe(
+      'After our privacy recommendation, true if the patient replies that they still want the diagnosis on the note and authorize it, false if they no longer want it.'
+    ),
+  authorizationQuote: text(
+    'The exact words, copied from a patient message, in which the patient says they still want the diagnosis included.'
+  ),
+  refundReason: z
+    .enum(REFUND_REASONS)
+    .nullable()
+    .describe(
+      'Why the patient asks for a refund: no_longer_needed, denied_wants_changes (we denied the request and they want something changed), denied_wants_money_back, duplicate_charge (charged twice), or other.'
+    ),
+  refundDetails: text('Any detail the patient gives about the refund request, in one sentence.'),
+  maybeAnswerSummary: text(
+    "A short, factual summary of the patient's answer to the doctor's question for more information."
+  ),
+  employerFeedback: text(
+    'What the employer, school or other party said about why they did not accept the note.'
+  ),
+  employerNextStep: z
+    .enum(EMPLOYER_NEXT_STEPS)
+    .nullable()
+    .describe(
+      'After the note was not accepted, what the patient now asks for: change_dates (different days on the note), other_change (any other change to the note) or refund (their money back).'
+    ),
+  requestedChange: text(
+    'Any change to the note the patient asks for, other than dates, in one sentence.'
+  ),
+  formType: text('The kind of form the patient wants completed, such as an Amazon form or FMLA.'),
+  details: text('Anything else the patient states that the doctor would need, in one sentence.'),
+})
+
+type RawDetails = z.infer<typeof requestSchema>
+
+const INSTRUCTIONS = [
+  'You read a support email thread between a patient and OnlineDoctorNote, a telehealth service that issues doctor notes. Messages marked PATIENT are from the patient; messages marked US are our replies. Earlier messages come first.',
+  'Fill in only what the patient states in their own messages. Use our messages only to understand what the patient is answering. Leave a field null when no patient message gives it. Never guess.',
+  'Dates: write every date as YYYY-MM-DD. Resolve a named day such as "tomorrow" or "Friday" against today, given below. Never count a date from a number of days, such as "two more days"; leave it null.',
+].join(' ')
+
+export async function extractRequestDetails(email: InboundEmail): Promise<RequestDetails> {
+  const { output } = await generateText({
+    model: structuredOutputModel(),
+    output: Output.object({ schema: requestSchema }),
+    system: `${INSTRUCTIONS} Today in New York is ${receivedDay(email)}.`,
+    temperature: 0,
+    prompt: threadText(email),
+  })
+  return validateRequestDetails(output, email)
+}
+
+export function validateRequestDetails(raw: RawDetails, email: InboundEmail): RequestDetails {
+  return {
+    extensionReason: nonEmpty(raw.extensionReason),
+    symptomsContinue: raw.symptomsContinue,
+    dayToChange: raw.dayToChange,
+    firstDay: day(raw.firstDay),
+    lastDay: day(raw.lastDay),
+    diagnosis: nonEmpty(raw.diagnosis),
+    diagnosisAuthorized: raw.diagnosisAuthorized,
+    authorizationQuote: patientWrote(raw.authorizationQuote, email),
+    refundReason: raw.refundReason,
+    refundDetails: nonEmpty(raw.refundDetails),
+    maybeAnswerSummary: nonEmpty(raw.maybeAnswerSummary),
+    employerFeedback: nonEmpty(raw.employerFeedback),
+    employerNextStep: raw.employerNextStep,
+    requestedChange: nonEmpty(raw.requestedChange),
+    formType: nonEmpty(raw.formType),
+    details: nonEmpty(raw.details),
+  }
+}
+
+export function threadText(email: InboundEmail): string {
+  const earlier = (email.history ?? []).map(
+    (message) => `${message.from === 'patient' ? 'PATIENT' : 'US'}:\n${message.text}`
+  )
+  return [...earlier, `PATIENT:\nSubject: ${email.subject}\n\n${email.bodyText}`].join(
+    '\n\n---\n\n'
+  )
+}
+
+function receivedDay(email: InboundEmail): DateOnly {
+  const received = parseInstant(email.receivedAt)
+  if (!received) throw new Error(`receivedAt is not a time: ${email.receivedAt}`)
+  return todayET(received)
+}
+
+function patientWrote(value: string | null, email: InboundEmail): string | null {
+  const quote = nonEmpty(value)
+  if (quote === null) return null
+  const patient = [
+    ...(email.history ?? []).filter((m) => m.from === 'patient').map((m) => m.text),
+    email.bodyText,
+  ]
+  return patient.some((message) => squash(message).includes(squash(quote))) ? quote : null
+}
+
+function squash(value: string): string {
+  return value.replace(/\s+/g, ' ').trim().toLowerCase()
+}
+
+function day(value: string | null): DateOnly | null {
+  return value === null ? null : parseDateOnly(value.trim())
+}
+
+function nonEmpty(value: string | null): string | null {
+  const trimmed = value?.trim() ?? ''
+  return trimmed === '' ? null : trimmed
+}
