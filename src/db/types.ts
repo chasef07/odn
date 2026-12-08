@@ -353,3 +353,79 @@ export type SupportEmailMessage = {
   receivedAt: Date
   createdAt: Date
 }
+
+export const SUPPORT_CASE_CHANNEL = { EMAIL: 'EMAIL', PLAYGROUND: 'PLAYGROUND' } as const
+
+export type SupportCaseChannel = (typeof SUPPORT_CASE_CHANNEL)[keyof typeof SUPPORT_CASE_CHANNEL]
+
+export const SUPPORT_CASE_STATUS = {
+  OPEN: 'OPEN',
+  WAITING_PATIENT: 'WAITING_PATIENT',
+  WAITING_DOCTOR: 'WAITING_DOCTOR',
+  NEEDS_HUMAN: 'NEEDS_HUMAN',
+  CLOSED: 'CLOSED',
+} as const
+
+export type SupportCaseStatus = (typeof SUPPORT_CASE_STATUS)[keyof typeof SUPPORT_CASE_STATUS]
+
+export type SupportCase = {
+  id: string
+  channel: SupportCaseChannel
+  status: SupportCaseStatus
+  patientEmail: string
+  submissionId: string | null
+  createdAt: Date
+  updatedAt: Date
+}
+
+export const SUPPORT_MESSAGE_DIRECTION = { INBOUND: 'INBOUND', OUTBOUND: 'OUTBOUND' } as const
+
+export type SupportMessageDirection =
+  (typeof SUPPORT_MESSAGE_DIRECTION)[keyof typeof SUPPORT_MESSAGE_DIRECTION]
+
+export type SupportCaseMessage = {
+  id: string
+  caseId: string
+  direction: SupportMessageDirection
+  from: string
+  subject: string
+  body: string
+  sentAt: Date
+  outcome: JsonValue | null
+  createdAt: Date
+}
+
+export const CHANGE_REQUEST_KINDS = [
+  'DATES',
+  'EXTENSION',
+  'DIAGNOSIS',
+  'REFUND',
+  'MAYBE_REPLY',
+  'FORM',
+  'REVIEW',
+] as const
+
+export type ChangeRequestKind = (typeof CHANGE_REQUEST_KINDS)[number]
+
+export const CHANGE_REQUEST_STATUS = {
+  PENDING: 'PENDING',
+  NEEDS_INFO: 'NEEDS_INFO',
+  APPROVED: 'APPROVED',
+  DECLINED: 'DECLINED',
+} as const
+
+export type ChangeRequestStatus = (typeof CHANGE_REQUEST_STATUS)[keyof typeof CHANGE_REQUEST_STATUS]
+
+export type ChangeRequest = {
+  id: string
+  caseId: string
+  submissionId: string | null
+  kind: ChangeRequestKind
+  proposed: JsonValue
+  summary: string
+  reason: string
+  status: ChangeRequestStatus
+  decidedBy: string | null
+  decidedAt: Date | null
+  createdAt: Date
+}

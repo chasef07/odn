@@ -1,0 +1,124 @@
+import { recordCaseTurn, type CaseTransition, type RecordedTurn } from '@/db/support-case-lifecycle'
+import { findSupportCase, listCaseMessages } from '@/db/support-cases'
+import type { JsonObject, SupportCase, SupportCaseChannel, SupportCaseMessage } from '@/db/types'
+import { parseInstant } from '@/lib/dates'
+import type { GateConfig } from '@/lib/email-agent/classify'
+import { processEmail } from './pipeline'
+import type {
+  HistoryMessage,
+  InboundEmail,
+  Mode,
+  Outcome,
+  PatientCaseStatus,
+  WorkflowDeps,
+} from './types'
+import { senderAddress } from './workflows/note-status'
+
+export const AGENT_SENDER = 'OnlineDoctorNote Support'
+
+export type CaseMessage = Omit<InboundEmail, 'history'>
+
+export type CaseRefusal =
+  | { reason: 'missing'; caseId: string }
+  | { reason: 'closed'; caseId: string }
+  | { reason: 'sender'; caseId: string; sender: string }
+
+export type CaseTurnResult =
+  | {
+      ok: true
+      mode: Mode
+      caseId: string | null
+      history: HistoryMessage[]
+      outcome: Outcome
+      recorded: RecordedTurn | null
+    }
+  | { ok: false; refusal: CaseRefusal }
+
+const STEP_FOR: Record<PatientCaseStatus, CaseTransition> = {
+  OPEN: 'reopen',
+  WAITING_PATIENT: 'awaitPatient',
+  WAITING_DOCTOR: 'awaitDoctor',
+}
+
+export async function handleCaseMessage(
+  caseId: string | null,
+  message: CaseMessage,
+  deps: WorkflowDeps,
+  opts: { mode: Mode; gate: GateConfig; channel?: SupportCaseChannel }
+): Promise<CaseTurnResult> {
+  const sender = senderAddress(message.from)
+  let existing: SupportCase | null = null
+  if (caseId !== null) {
+    existing = await findSupportCase(caseId)
+    const refusal = refuse(caseId, existing, sender)
+    if (refusal) return { ok: false, refusal }
+  }
+  const history = existing ? toHistory(await listCaseMessages(existing.id)) : []
+  const sentAt = receivedAt(message)
+  const outcome = await processEmail({ ...message, history }, deps, opts)
+
+  if (opts.mode === 'dry-run') {
+    return { ok: true, mode: opts.mode, caseId, history, outcome, recorded: null }
+  }
+
+  const at = deps.now()
+  const recorded = await recordCaseTurn(
+    existing
+      ? { caseId: existing.id }
+      : { open: { channel: opts.channel ?? 'EMAIL', patientEmail: sender, submissionId: null } },
+    {
+      at,
+      inbound: { from: message.from, subject: message.subject, body: message.bodyText, sentAt },
+      outcome: asJson(outcome),
+      reply: outcome.reply && {
+        from: AGENT_SENDER,
+        subject: replySubject(message.subject),
+        body: outcome.reply.text,
+        sentAt: at,
+      },
+      request: outcome.queue && { ...outcome.queue, proposed: asJson(outcome.queue.proposed) },
+      step: STEP_FOR[outcome.patientCase.status],
+    }
+  )
+  return {
+    ok: true,
+    mode: opts.mode,
+    caseId: recorded.supportCase.id,
+    history,
+    outcome,
+    recorded,
+  }
+}
+
+function refuse(caseId: string, found: SupportCase | null, sender: string): CaseRefusal | null {
+  if (!found) return { reason: 'missing', caseId }
+  if (found.status === 'CLOSED') return { reason: 'closed', caseId }
+  if (found.patientEmail !== sender) return { reason: 'sender', caseId, sender }
+  return null
+}
+
+export function toHistory(messages: SupportCaseMessage[]): HistoryMessage[] {
+  return messages.map((message) =>
+    message.direction === 'INBOUND'
+      ? {
+          from: 'patient',
+          text: `Subject: ${message.subject}\n\n${message.body}`,
+          sentAt: message.sentAt.toISOString(),
+        }
+      : { from: 'us', text: message.body, sentAt: message.sentAt.toISOString() }
+  )
+}
+
+function receivedAt(message: CaseMessage): Date {
+  const parsed = parseInstant(message.receivedAt)
+  if (!parsed) throw new Error(`receivedAt is not a time: ${message.receivedAt}`)
+  return parsed
+}
+
+function replySubject(subject: string): string {
+  return /^re:/i.test(subject.trim()) ? subject.trim() : `Re: ${subject.trim()}`
+}
+
+function asJson(value: unknown): JsonObject {
+  return JSON.parse(JSON.stringify(value)) as JsonObject
+}
