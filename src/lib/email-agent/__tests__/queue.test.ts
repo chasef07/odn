@@ -20,6 +20,7 @@ import {
 } from '../pipeline'
 import { MAX_ASKS, QUEUE_TAGS, type QueueTag } from '../workflows/queue'
 import { BANNED_PROMISES } from './banned-promises'
+import { reissueFakes } from './reissue-fakes'
 
 const SENDER = 'sam.sample@example.com'
 const SUBMISSION_ID = 'c0ffee00-0000-4000-8000-000000000001'
@@ -99,6 +100,7 @@ function deps(tag: QueueTag, turn: Turn, world: World) {
     getActiveVerification: vi.fn(async () => null),
     resendNote: vi.fn(async (input: { submissionId: string; verificationId: string }) => input),
     now: vi.fn(() => at(NOW)),
+    ...reissueFakes(),
   } satisfies WorkflowDeps
 }
 

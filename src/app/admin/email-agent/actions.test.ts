@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { reissueFakes } from '@/lib/email-agent/__tests__/reissue-fakes'
 import { instantOf } from '@/lib/dates'
 import { INTENT_TAGS, type IntentTag } from '@/lib/email-agent/classify'
 import { NO_DETAILS } from '@/lib/email-agent/extract-request'
@@ -72,6 +73,7 @@ function approvedSubmissionDeps() {
     })),
     resendNote: vi.fn(async (input: { submissionId: string; verificationId: string }) => input),
     now: vi.fn(() => instantOf(new Date(0))),
+    ...reissueFakes(),
   } satisfies WorkflowDeps
 }
 

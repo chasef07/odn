@@ -66,7 +66,7 @@ export const TEMPLATES = {
     status: DRAFT,
   },
   ask_refund_reason: {
-    body: "Could you tell us why you're asking for a refund? For example: you no longer need the note, your request was denied and you'd like a change, your request was denied, you were charged twice, or something else.\n\nPlease note: if a refund is made, your note is voided and can no longer be used or verified.",
+    body: "Could you tell us why you're asking for a refund? For example: you no longer need the note, your request was denied and you'd like something changed, your request was denied and you'd like your money back, you were charged twice, or something else.\n\nPlease note: if a refund is made, your note is voided and can no longer be used or verified.",
     status: DRAFT,
   },
   employer_feedback: {
@@ -107,6 +107,26 @@ export const TEMPLATES = {
   },
   queued_review: {
     body: "Thank you. We've passed your message to our team for review. We'll email you once it has been reviewed.",
+    status: DRAFT,
+  },
+  ask_new_dob: {
+    body: 'We can correct the date of birth on your note. Could you reply with the correct date of birth, written as MM/DD/YYYY?',
+    status: DRAFT,
+  },
+  ask_guardian: {
+    body: "Thank you. The corrected date of birth shows the patient is under 18, so the note needs to list a parent or guardian. Could you reply with the parent or guardian's full name and date of birth (MM/DD/YYYY)?",
+    status: DRAFT,
+  },
+  ask_new_purpose: {
+    body: 'We can change what your note is for. Should it be for work, school, both work and school, or travel?',
+    status: DRAFT,
+  },
+  ask_corrected_name: {
+    body: "We can fix the spelling of the name on your note. Could you reply with the patient's first and last name exactly as they should appear?",
+    status: DRAFT,
+  },
+  note_reissued: {
+    body: "We've updated your doctor's note and emailed the new version to the address on your request. Please check your inbox, and your spam or junk folder just in case.\n\nThe new note has a new verification code. The old note can no longer be verified, so please share only the new one.",
     status: DRAFT,
   },
 } as const satisfies Record<string, TemplateDefinition>

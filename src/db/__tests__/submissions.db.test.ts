@@ -21,6 +21,7 @@ import {
 } from '../tables'
 import {
   acknowledgeFollowUpEmailSent,
+  commitNoteCorrection,
   commitSupportAutomationSubmissionUpdate,
   deleteAllSubmissions,
   deleteSubmissionById,
@@ -1214,6 +1215,56 @@ describe('deletes', () => {
     await expect(deleteSubmissionById(first.id)).rejects.toThrow('not found')
     expect(await deleteAllSubmissions()).toBe(Object.values(SubmissionStatus).length)
     expect(await countSubmissions()).toBe(0)
+  })
+})
+
+describe('commitNoteCorrection', () => {
+  const committedAt = new Date('2026-12-08T15:00:00.000Z')
+  const submissionUpdatedAt = new Date('2026-12-01T00:00:00.000Z')
+  const updateData = {
+    denialReason: null,
+    denialNote: null,
+    reviewedAt: committedAt,
+    updatedAt: committedAt,
+    patientFirstName: 'John',
+    patientDateOfBirth: new Date('2010-05-15T00:00:00.000Z'),
+    recipient: 'someone_else',
+    guardianFirstName: 'Sam',
+    guardianLastName: 'Example',
+    guardianDateOfBirth: new Date('1980-02-02T00:00:00.000Z'),
+  }
+
+  function commit(submissionId: string, readAt = submissionUpdatedAt) {
+    return commitNoteCorrection({ submissionId, submissionUpdatedAt: readAt, updateData })
+  }
+
+  it('writes the correction to the unchanged approved submission only', async () => {
+    const submission = await seed({
+      status: SubmissionStatus.APPROVED,
+      updatedAt: submissionUpdatedAt,
+      denialReason: 'Other',
+      denialNote: 'no answer',
+    })
+    const other = await seed({ status: SubmissionStatus.APPROVED, updatedAt: submissionUpdatedAt })
+
+    expect(await commit(submission.id)).toBe('updated')
+
+    expect(await reload(submission.id)).toEqual({ ...submission, ...updateData })
+    expect(await reload(other.id)).toEqual(other)
+  })
+
+  it('returns submission_changed when the submission is not approved or changed since it was read', async () => {
+    const changedBeforeRead = await seed({ status: SubmissionStatus.APPROVED, updatedAt: at(0) })
+    const editedAfterRead = await seed({
+      status: SubmissionStatus.APPROVED,
+      updatedAt: new Date('2026-12-02T00:00:00.000Z'),
+    })
+    const pending = await seed({ updatedAt: submissionUpdatedAt })
+
+    for (const submission of [changedBeforeRead, editedAfterRead, pending]) {
+      expect(await commit(submission.id)).toBe('submission_changed')
+      expect(await reload(submission.id)).toEqual(submission)
+    }
   })
 })
 

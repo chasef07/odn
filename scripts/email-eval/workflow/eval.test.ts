@@ -38,6 +38,7 @@ describe('workflow eval against the real processEmail', () => {
           classifyIntent: live.classifyIntent,
           extract: live.extract,
           extractRequest: live.extractRequest,
+          extractCorrection: live.extractCorrection,
         },
       })
       save(report)

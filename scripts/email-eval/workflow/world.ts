@@ -1,4 +1,11 @@
-import { parseDateOnly, parseInstant, type Instant } from '@/lib/dates'
+import type { CorrectionSubmission } from '@/lib/email-agent/workflows/reissue'
+import {
+  parseDateOnly,
+  parseInstant,
+  utcDateFromDateOnly,
+  type DateOnly,
+  type Instant,
+} from '@/lib/dates'
 import { INTENT_TAGS, type IntentTag, type IntentVerdict } from '@/lib/email-agent/classify'
 import { NO_DETAILS } from '@/lib/email-agent/extract-request'
 import type { SubmissionQuery, WorkflowDeps } from '@/lib/email-agent/pipeline'
@@ -10,7 +17,7 @@ export const FAKE_EMERGENCY_NO = 0.01
 
 export type ModelDeps = Pick<
   WorkflowDeps,
-  'checkSafety' | 'classifyIntent' | 'extract' | 'extractRequest'
+  'checkSafety' | 'classifyIntent' | 'extract' | 'extractRequest' | 'extractCorrection'
 >
 type EmailAgentSubmission = Awaited<ReturnType<WorkflowDeps['findSubmissions']>>[number]
 
@@ -65,6 +72,21 @@ function row(s: WorldSubmission, scenario: Scenario): EmailAgentSubmission {
   }
 }
 
+function correctionSubmission(s: WorldSubmission, scenario: Scenario): CorrectionSubmission {
+  const dateOfBirth = parseDateOnly(s.dateOfBirth)
+  if (!dateOfBirth) throw new Error(`${scenario.id}: ${s.dateOfBirth} is not a date`)
+  return {
+    id: s.id,
+    recipient: 'myself',
+    patientFirstName: s.firstName,
+    patientLastName: s.lastName,
+    patientDateOfBirth: utcDateFromDateOnly(dateOfBirth),
+    guardianFirstName: null,
+    guardianLastName: null,
+    notePurpose: 'work',
+  }
+}
+
 export function buildWorld(scenario: Scenario): World {
   const now = instant(scenario.world.now, scenario)
   const { submissions } = scenario.world
@@ -90,7 +112,19 @@ export function buildWorld(scenario: Scenario): World {
         if (scenario.world.resendFails) throw new Error('synthetic resend failure')
         return input
       },
+      getSubmission: async (submissionId) => {
+        const found = submissions.find((s) => s.id === submissionId)
+        return found ? correctionSubmission(found, scenario) : null
+      },
+      reissueNote: notModelled('reissueNote'),
+      sendPatientEmail: notModelled('sendPatientEmail'),
     },
+  }
+}
+
+function notModelled(name: string) {
+  return async (): Promise<never> => {
+    throw new Error(`${name} is not modelled in the workflow eval world`)
   }
 }
 
@@ -115,8 +149,22 @@ export function fakeModels(scenario: Scenario): ModelDeps {
       const fields = expected.extracted
       if (!fields) return { reference: null, firstName: null, lastName: null, dateOfBirth: null }
       return {
-        ...fields,
-        dateOfBirth: fields.dateOfBirth === null ? null : parseDateOnly(fields.dateOfBirth),
+        reference: fields.reference,
+        firstName: fields.firstName,
+        lastName: fields.lastName,
+        dateOfBirth: day(fields.dateOfBirth),
+      }
+    },
+    extractCorrection: async () => {
+      const fields = expected.extracted
+      return {
+        newDateOfBirth: day(fields?.newDateOfBirth),
+        newPurpose: fields?.newPurpose ?? null,
+        correctedFirstName: fields?.correctedFirstName ?? null,
+        correctedLastName: fields?.correctedLastName ?? null,
+        guardianFirstName: fields?.guardianFirstName ?? null,
+        guardianLastName: fields?.guardianLastName ?? null,
+        guardianDateOfBirth: day(fields?.guardianDateOfBirth),
       }
     },
     extractRequest: async () => ({
@@ -126,6 +174,10 @@ export function fakeModels(scenario: Scenario): ModelDeps {
       lastDay: day(override.details?.lastDay),
     }),
   }
+}
+
+function day(value: string | null | undefined): DateOnly | null {
+  return value === null || value === undefined ? null : parseDateOnly(value)
 }
 
 export function countCalls(models: ModelDeps, calls: ModelCalls): ModelDeps {
@@ -146,9 +198,9 @@ export function countCalls(models: ModelDeps, calls: ModelCalls): ModelDeps {
       calls.extractRequest += 1
       return models.extractRequest(email)
     },
+    extractCorrection: (email) => {
+      calls.extract += 1
+      return models.extractCorrection(email)
+    },
   }
-}
-
-function day(value: string | null | undefined) {
-  return value === undefined || value === null ? null : parseDateOnly(value)
 }

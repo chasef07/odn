@@ -48,8 +48,6 @@ vi.mock('@/lib/sms-support-automation', () => ({
   automationSummary: vi.fn(() => 'Change birthday to 1990-01-01'),
   parseAutomationPayload: vi.fn((payload) => payload),
   runSupportTicketAutomation: mockRunSupportTicketAutomation,
-  SupportAutomationCancelledError: class SupportAutomationCancelledError extends Error {},
-  SupportAutomationManualReviewError: class SupportAutomationManualReviewError extends Error {},
 }))
 
 vi.mock('@/lib/sms-support-alerts', () => ({
@@ -57,10 +55,8 @@ vi.mock('@/lib/sms-support-alerts', () => ({
 }))
 
 import { processSmsSupportJobNow, retrySupportAutomationJob } from '../sms-support-jobs'
-import {
-  SupportAutomationManualReviewError,
-  type SupportAutomationPayload,
-} from '../sms-support-automation'
+import type { SupportAutomationPayload } from '../sms-support-automation'
+import { NoteReissueManualReviewError } from '../note-reissue'
 
 const dobPayload = {
   kind: 'UPDATE_DOB_REISSUE_NOTE',
@@ -237,7 +233,7 @@ describe('processSmsSupportJobNow', () => {
 
   it('escalates manual-review automation failures without retrying', async () => {
     mockRunSupportTicketAutomation.mockRejectedValue(
-      new SupportAutomationManualReviewError(
+      new NoteReissueManualReviewError(
         'Approval PDF options are unknown; admin must reissue this note manually'
       )
     )

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { reissueFakes } from './reissue-fakes'
 import type { SupportCase, SupportCaseMessage } from '@/db/types'
 import { parseInstant, type Instant } from '@/lib/dates'
 import { INTENT_TAGS, type GateConfig, type IntentTag } from '@/lib/email-agent/classify'
@@ -120,6 +121,7 @@ function fakeDeps(tag: IntentTag = 'note_status') {
     getActiveVerification: vi.fn(async () => null),
     resendNote: vi.fn(async (input: { submissionId: string; verificationId: string }) => input),
     now: vi.fn(() => at(NOW)),
+    ...reissueFakes(),
   } satisfies WorkflowDeps
 }
 

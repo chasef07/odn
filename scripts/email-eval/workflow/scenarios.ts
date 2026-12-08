@@ -16,6 +16,13 @@ const fields = z.strictObject({
   firstName: z.string().nullable(),
   lastName: z.string().nullable(),
   dateOfBirth: isoDate.nullable(),
+  newDateOfBirth: isoDate.nullable().optional(),
+  newPurpose: z.enum(['work', 'school', 'both', 'travel', 'other']).nullable().optional(),
+  correctedFirstName: z.string().nullable().optional(),
+  correctedLastName: z.string().nullable().optional(),
+  guardianFirstName: z.string().nullable().optional(),
+  guardianLastName: z.string().nullable().optional(),
+  guardianDateOfBirth: isoDate.nullable().optional(),
 })
 
 export const scenarioSchema = z.strictObject({
