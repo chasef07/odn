@@ -53,6 +53,8 @@ export const scenarioSchema = z.strictObject({
         createdAt: isoInstant,
         maybeReason: z.string().nullable(),
         maybeEmailSentAt: isoInstant.nullable(),
+        firstDayOff: isoDate.optional(),
+        lastDayOff: isoDate.optional(),
       })
     ),
   }),

@@ -172,7 +172,7 @@ function patientWrote(value: string | null, email: InboundEmail): string | null 
   return patient.some((message) => squash(message).includes(squash(quote))) ? quote : null
 }
 
-function squash(value: string): string {
+export function squash(value: string): string {
   return value.replace(/\s+/g, ' ').trim().toLowerCase()
 }
 

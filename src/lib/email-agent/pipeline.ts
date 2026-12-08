@@ -35,6 +35,7 @@ import { isReissueTag, runReissue } from './workflows/reissue'
 
 export type {
   ActionRecord,
+  CaseRequest,
   EmailAttachment,
   HistoryMessage,
   InboundEmail,

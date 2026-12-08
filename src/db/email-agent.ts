@@ -7,7 +7,15 @@ import { NoteVerificationStatus, type NoteVerification, type Submission } from '
 
 export type EmailAgentSubmission = Pick<
   Submission,
-  'id' | 'email' | 'status' | 'maybeReason' | 'maybeApprovedDays' | 'maybeEmailSentAt' | 'createdAt'
+  | 'id'
+  | 'email'
+  | 'status'
+  | 'maybeReason'
+  | 'maybeApprovedDays'
+  | 'maybeEmailSentAt'
+  | 'firstDayOff'
+  | 'lastDayOff'
+  | 'createdAt'
 >
 
 export type ActiveNoteVerification = Pick<
@@ -24,6 +32,8 @@ const submissionColumns = select(submissions, [
   'maybeReason',
   'maybeApprovedDays',
   'maybeEmailSentAt',
+  'firstDayOff',
+  'lastDayOff',
   'createdAt',
 ])
 

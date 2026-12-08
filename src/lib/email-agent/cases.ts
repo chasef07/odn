@@ -1,10 +1,17 @@
 import { recordCaseTurn, type CaseTransition, type RecordedTurn } from '@/db/support-case-lifecycle'
-import { findSupportCase, listCaseMessages } from '@/db/support-cases'
-import type { JsonObject, SupportCase, SupportCaseChannel, SupportCaseMessage } from '@/db/types'
+import { findSupportCase, listCaseChangeRequests, listCaseMessages } from '@/db/support-cases'
+import type {
+  ChangeRequest,
+  JsonObject,
+  SupportCase,
+  SupportCaseChannel,
+  SupportCaseMessage,
+} from '@/db/types'
 import { parseInstant } from '@/lib/dates'
 import type { GateConfig } from '@/lib/email-agent/classify'
 import { processEmail } from './pipeline'
 import type {
+  CaseRequest,
   HistoryMessage,
   InboundEmail,
   Mode,
@@ -16,7 +23,7 @@ import { senderAddress } from './workflows/note-status'
 
 export const AGENT_SENDER = 'OnlineDoctorNote Support'
 
-export type CaseMessage = Omit<InboundEmail, 'history'>
+export type CaseMessage = Omit<InboundEmail, 'history' | 'requests'>
 
 export type CaseRefusal =
   | { reason: 'missing'; caseId: string }
@@ -54,8 +61,9 @@ export async function handleCaseMessage(
     if (refusal) return { ok: false, refusal }
   }
   const history = existing ? toHistory(await listCaseMessages(existing.id)) : []
+  const requests = existing ? toRequests(await listCaseChangeRequests(existing.id)) : []
   const sentAt = receivedAt(message)
-  const outcome = await processEmail({ ...message, history }, deps, opts)
+  const outcome = await processEmail({ ...message, history, requests }, deps, opts)
 
   if (opts.mode === 'dry-run') {
     return { ok: true, mode: opts.mode, caseId, history, outcome, recorded: null }
@@ -107,6 +115,10 @@ export function toHistory(messages: SupportCaseMessage[]): HistoryMessage[] {
         }
       : { from: 'us', text: message.body, sentAt: message.sentAt.toISOString() }
   )
+}
+
+function toRequests(requests: ChangeRequest[]): CaseRequest[] {
+  return requests.map(({ kind, proposed, status }) => ({ kind, proposed, status }))
 }
 
 function receivedAt(message: CaseMessage): Date {

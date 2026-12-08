@@ -10,12 +10,14 @@ import type { WorkflowDeps } from '../types'
 const db = vi.hoisted(() => ({
   findSupportCase: vi.fn(),
   listCaseMessages: vi.fn(),
+  listCaseChangeRequests: vi.fn(),
   recordCaseTurn: vi.fn(),
 }))
 
 vi.mock('@/db/support-cases', () => ({
   findSupportCase: db.findSupportCase,
   listCaseMessages: db.listCaseMessages,
+  listCaseChangeRequests: db.listCaseChangeRequests,
 }))
 
 vi.mock('@/db/support-case-lifecycle', () => ({ recordCaseTurn: db.recordCaseTurn }))
@@ -137,6 +139,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   db.findSupportCase.mockResolvedValue(CASE)
   db.listCaseMessages.mockResolvedValue(EARLIER)
+  db.listCaseChangeRequests.mockResolvedValue([])
   db.recordCaseTurn.mockResolvedValue(RECORDED)
 })
 
@@ -196,7 +199,41 @@ describe('handleCaseMessage: history', () => {
 
     await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'dry-run', gate: GATE })
 
-    expect(deps.extract).toHaveBeenCalledWith({ ...MESSAGE, history: HISTORY })
+    expect(deps.extract).toHaveBeenCalledWith({ ...MESSAGE, history: HISTORY, requests: [] })
+  })
+
+  it("gives the workflow the case's earlier requests with their status", async () => {
+    db.listCaseChangeRequests.mockResolvedValue([
+      {
+        id: 'req_1',
+        caseId: CASE.id,
+        submissionId: null,
+        kind: 'REFUND',
+        proposed: { reason: 'duplicate_charge', details: null },
+        summary: 'Refund request: duplicate_charge',
+        reason: 'patient asked for a refund',
+        status: 'APPROVED',
+        decidedBy: 'admin@example.com',
+        decidedAt: new Date(0),
+        createdAt: new Date(0),
+      },
+    ])
+    const deps = fakeDeps()
+
+    await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'dry-run', gate: GATE })
+
+    expect(db.listCaseChangeRequests).toHaveBeenCalledWith(CASE.id)
+    expect(deps.extract).toHaveBeenCalledWith(
+      expect.objectContaining({
+        requests: [
+          {
+            kind: 'REFUND',
+            proposed: { reason: 'duplicate_charge', details: null },
+            status: 'APPROVED',
+          },
+        ],
+      })
+    )
   })
 })
 
@@ -236,6 +273,7 @@ describe('handleCaseMessage: live', () => {
     })
 
     expect(db.listCaseMessages).not.toHaveBeenCalled()
+    expect(db.listCaseChangeRequests).not.toHaveBeenCalled()
     expect(db.recordCaseTurn).toHaveBeenCalledWith(
       { open: { channel: 'PLAYGROUND', patientEmail: SENDER, submissionId: null } },
       {

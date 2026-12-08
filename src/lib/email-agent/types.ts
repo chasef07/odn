@@ -15,6 +15,12 @@ import type { CorrectionSubmission } from './workflows/reissue'
 
 export type HistoryMessage = { from: 'patient' | 'us'; text: string; sentAt: string }
 
+export type CaseRequest = {
+  kind: QueueRequest['kind']
+  proposed: unknown
+  status: 'PENDING' | 'NEEDS_INFO' | 'APPROVED' | 'DECLINED'
+}
+
 export type EmailAttachment = { id: string; filename: string; contentType: string }
 
 export type InboundEmail = {
@@ -27,6 +33,7 @@ export type InboundEmail = {
   lastSystemEmail: 'maybe' | 'approval' | 'denial' | 'payment' | 'update' | null
   history?: HistoryMessage[]
   attachments?: EmailAttachment[]
+  requests?: CaseRequest[]
 }
 
 export type ActionRecord = {

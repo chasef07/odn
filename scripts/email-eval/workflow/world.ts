@@ -2,6 +2,7 @@ import type { CorrectionSubmission } from '@/lib/email-agent/workflows/reissue'
 import {
   parseDateOnly,
   parseInstant,
+  todayET,
   utcDateFromDateOnly,
   type DateOnly,
   type Instant,
@@ -68,8 +69,17 @@ function row(s: WorldSubmission, scenario: Scenario): EmailAgentSubmission {
     maybeReason: s.maybeReason,
     maybeApprovedDays: null,
     maybeEmailSentAt: s.maybeEmailSentAt === null ? null : instant(s.maybeEmailSentAt, scenario),
+    firstDayOff: noteDay(s.firstDayOff, s, scenario),
+    lastDayOff: noteDay(s.lastDayOff, s, scenario),
     createdAt: instant(s.createdAt, scenario),
   }
+}
+
+function noteDay(value: string | undefined, s: WorldSubmission, scenario: Scenario): Date {
+  const parsed =
+    value === undefined ? todayET(instant(s.createdAt, scenario)) : parseDateOnly(value)
+  if (!parsed) throw new Error(`${scenario.id}: ${value} is not a date`)
+  return utcDateFromDateOnly(parsed)
 }
 
 function correctionSubmission(s: WorldSubmission, scenario: Scenario): CorrectionSubmission {

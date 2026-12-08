@@ -1,11 +1,13 @@
 import type { EmailAgentSubmission } from '@/db/email-agent'
 import { SubmissionStatus } from '@/db/types'
-import { inclusiveDayCount, type DateOnly } from '@/lib/dates'
+import { isDeepStrictEqual } from 'node:util'
+import { dateOnlyFromUtcDate, inclusiveDayCount, type DateOnly } from '@/lib/dates'
 import type { IntentTag } from '@/lib/email-agent/classify'
 import type { NoteStatusExtraction } from '../extract'
-import type { RequestDetails } from '../extract-request'
+import { squash, type RequestDetails } from '../extract-request'
 import { renderTemplate, type TemplateId } from '../templates'
 import type {
+  CaseRequest,
   EmailAttachment,
   InboundEmail,
   QueueRequest,
@@ -100,7 +102,8 @@ function extension(request: Request): WorkflowResult {
   const notApproved = requireStatus(request, SubmissionStatus.APPROVED)
   if (notApproved) return notApproved
   const { extensionReason, symptomsContinue, firstDay, lastDay } = request.details
-  const dayToChange = request.details.dayToChange ?? impliedDay(firstDay, lastDay)
+  const current = noteDays(request.submission)
+  const dayToChange = request.details.dayToChange ?? impliedDay(firstDay, lastDay, current)
 
   if (extensionReason === null) return ask(request, 'ask_extension_reason')
   if (symptomsContinue === null) return ask(request, 'ask_symptoms_continue')
@@ -109,11 +112,16 @@ function extension(request: Request): WorkflowResult {
 
   const needsFirst = dayToChange !== 'last'
   const needsLast = dayToChange !== 'first'
-  if (needsFirst && firstDay === null)
+  if (needsFirst && (firstDay === null || firstDay === current.first)) {
     return ask(request, 'ask_extension_dates', { which: 'start' })
-  if (needsLast && lastDay === null) return ask(request, 'ask_extension_dates', { which: 'end' })
-  if (needsFirst && needsLast && !inOrder(firstDay, lastDay)) {
-    return ask(request, 'ask_extension_dates', { which: 'start and end' })
+  }
+  if (needsLast && (lastDay === null || lastDay === current.last)) {
+    return ask(request, 'ask_extension_dates', { which: 'end' })
+  }
+  if (!inOrder(needsFirst ? firstDay : current.first, needsLast ? lastDay : current.last)) {
+    const which =
+      dayToChange === 'both' ? 'start and end' : dayToChange === 'first' ? 'start' : 'end'
+    return ask(request, 'ask_extension_dates', { which })
   }
 
   return queue(request, 'queued_extension', {
@@ -138,7 +146,9 @@ function dates(request: Request, reason: string, extra: Record<string, unknown>)
   const notApproved = requireStatus(request, SubmissionStatus.APPROVED)
   if (notApproved) return notApproved
   const { firstDay, lastDay } = request.details
-  if (firstDay === null || lastDay === null || !inOrder(firstDay, lastDay)) {
+  const current = noteDays(request.submission)
+  const unchanged = firstDay === current.first && lastDay === current.last
+  if (firstDay === null || lastDay === null || unchanged || !inOrder(firstDay, lastDay)) {
     return ask(request, 'ask_correct_dates')
   }
   return queue(request, 'queued_dates', {
@@ -152,21 +162,18 @@ function dates(request: Request, reason: string, extra: Record<string, unknown>)
 function diagnosisChange(request: Request): WorkflowResult {
   const notApproved = requireStatus(request, SubmissionStatus.APPROVED)
   if (notApproved) return notApproved
-  const { diagnosis, diagnosisAuthorized, authorizationQuote } = request.details
+  const { diagnosis, diagnosisAuthorized } = request.details
 
-  if (timesSent(request.email, 'diagnosis_privacy') === 0) return ask(request, 'diagnosis_privacy')
+  const answers = patientMessagesAfter(request.email, 'diagnosis_privacy')
+  if (answers === null) return ask(request, 'diagnosis_privacy')
   if (diagnosisAuthorized === false) return reply('diagnosis_not_added')
   if (diagnosis === null) return ask(request, 'ask_diagnosis')
-  if (diagnosisAuthorized !== true || authorizationQuote === null) {
-    return ask(request, 'diagnosis_privacy')
-  }
+  const authorization = consent(answers, request.details)
+  if (!authorization) return ask(request, 'diagnosis_privacy')
 
   return queue(request, 'queued_diagnosis', {
     kind: 'DIAGNOSIS',
-    proposed: {
-      diagnosis,
-      authorization: { quote: authorizationQuote, receivedAt: request.email.receivedAt },
-    },
+    proposed: { diagnosis, authorization },
     summary: `Add the diagnosis: ${diagnosis}`,
     reason: 'patient authorized a diagnosis on the note after the privacy recommendation',
   })
@@ -264,6 +271,11 @@ function queue(
   templateId: QueuedId,
   item: Omit<QueueRequest, 'submissionId'>
 ): WorkflowResult {
+  const existing = (request.email.requests ?? []).find(
+    (earlier) =>
+      earlier.kind === item.kind && sameRequest(item.kind, earlier.proposed, item.proposed)
+  )
+  if (existing) return reply(STATUS_REPLY[existing.status])
   return {
     ...reply(templateId),
     queue: { ...item, submissionId: request.submission.id },
@@ -286,12 +298,110 @@ export function timesSent(
 
 function impliedDay(
   firstDay: DateOnly | null,
-  lastDay: DateOnly | null
+  lastDay: DateOnly | null,
+  current: NoteDays
 ): RequestDetails['dayToChange'] {
-  if (firstDay && lastDay) return 'both'
-  if (lastDay) return 'last'
-  if (firstDay) return 'first'
+  const firstChanged = firstDay !== null && firstDay !== current.first
+  const lastChanged = lastDay !== null && lastDay !== current.last
+  if (lastChanged && !firstChanged) return 'last'
+  if (firstChanged && !lastChanged) return 'first'
   return null
+}
+
+type NoteDays = { first: DateOnly; last: DateOnly }
+
+function noteDays(submission: EmailAgentSubmission): NoteDays {
+  return {
+    first: dateOnlyFromUtcDate(submission.firstDayOff),
+    last: dateOnlyFromUtcDate(submission.lastDayOff),
+  }
+}
+
+type PatientMessage = { text: string; sentAt: string }
+
+export function patientMessagesAfter(
+  email: InboundEmail,
+  templateId: TemplateId
+): PatientMessage[] | null {
+  const history = email.history ?? []
+  const sent = renderTemplate(templateId).text
+  const at = history.findLastIndex((m) => m.from === 'us' && m.text.includes(sent))
+  if (at === -1) return null
+  const later = history
+    .slice(at + 1)
+    .filter((m) => m.from === 'patient')
+    .map((m) => ({ text: m.text.replace(/^Subject: .*\n\n/, ''), sentAt: m.sentAt }))
+  return [...later, { text: email.bodyText, sentAt: email.receivedAt }]
+}
+
+const BARE_YES = new Set([
+  'ok',
+  'okay',
+  'yes',
+  'yes please',
+  'yeah',
+  'yep',
+  'sure',
+  'y',
+  'i agree',
+  'agreed',
+  'i confirm',
+  'confirmed',
+])
+
+function bareYes(text: string): boolean {
+  const own = text
+    .split('\n')
+    .filter((line) => !line.trim().startsWith('>'))
+    .join(' ')
+  return BARE_YES.has(
+    own
+      .toLowerCase()
+      .replace(/[^a-z ]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+  )
+}
+
+function consent(
+  answers: PatientMessage[],
+  details: RequestDetails
+): { quote: string; sentAt: string } | null {
+  const [direct] = answers
+  if (bareYes(direct.text)) return { quote: direct.text.trim(), sentAt: direct.sentAt }
+  const quote = details.authorizationQuote
+  if (details.diagnosisAuthorized !== true || quote === null || bareYes(quote)) return null
+  const said = answers.find((m) => squash(m.text).includes(squash(quote)))
+  return said ? { quote, sentAt: said.sentAt } : null
+}
+
+const DECISIVE: Partial<Record<QueueRequest['kind'], string[]>> = {
+  EXTENSION: ['dayToChange', 'firstDay', 'lastDay'],
+  DATES: ['firstDay', 'lastDay'],
+  DIAGNOSIS: ['diagnosis'],
+  REFUND: ['reason'],
+  FORM: ['attachmentId'],
+}
+
+function sameRequest(kind: QueueRequest['kind'], earlier: unknown, proposed: unknown): boolean {
+  const keys = DECISIVE[kind]
+  const comparable = (value: unknown) => {
+    const plain: unknown = JSON.parse(JSON.stringify(value ?? null))
+    if (!keys || typeof plain !== 'object' || plain === null) return plain
+    const record = plain as Record<string, unknown>
+    return keys.map((key) => {
+      const field = record[key]
+      return typeof field === 'string' ? squash(field) : (field ?? null)
+    })
+  }
+  return isDeepStrictEqual(comparable(earlier), comparable(proposed))
+}
+
+const STATUS_REPLY: Record<CaseRequest['status'], TemplateId> = {
+  PENDING: 'request_pending',
+  NEEDS_INFO: 'request_pending',
+  APPROVED: 'request_approved',
+  DECLINED: 'request_declined',
 }
 
 function inOrder(first: DateOnly | null, last: DateOnly | null): boolean {

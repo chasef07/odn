@@ -129,6 +129,18 @@ export const TEMPLATES = {
     body: "We've updated your doctor's note and emailed the new version to the address on your request. Please check your inbox, and your spam or junk folder just in case.\n\nThe new note has a new verification code. The old note can no longer be verified, so please share only the new one.",
     status: DRAFT,
   },
+  request_pending: {
+    body: "We already have this request, and it's still with our team for review. We'll email you as soon as it has been reviewed.",
+    status: DRAFT,
+  },
+  request_approved: {
+    body: "We already have this request, and our team has reviewed and approved it. We'll email you with the next steps.",
+    status: DRAFT,
+  },
+  request_declined: {
+    body: "We already have this request, and our team has reviewed it. Unfortunately they weren't able to approve it. If you no longer need the note, please let us know.",
+    status: DRAFT,
+  },
 } as const satisfies Record<string, TemplateDefinition>
 
 export type TemplateId = keyof typeof TEMPLATES

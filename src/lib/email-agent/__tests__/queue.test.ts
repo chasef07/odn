@@ -11,6 +11,7 @@ import type { NoteStatusExtraction } from '../extract'
 import { NO_DETAILS, type RequestDetails } from '../extract-request'
 import {
   processEmail,
+  type CaseRequest,
   type EmailAttachment,
   type HistoryMessage,
   type InboundEmail,
@@ -19,6 +20,7 @@ import {
   type WorkflowDeps,
 } from '../pipeline'
 import { MAX_ASKS, QUEUE_TAGS, type QueueTag } from '../workflows/queue'
+import { renderTemplate } from '../templates'
 import { BANNED_PROMISES } from './banned-promises'
 import { reissueFakes } from './reissue-fakes'
 
@@ -75,6 +77,8 @@ function submission(overrides: Partial<EmailAgentSubmission> = {}): EmailAgentSu
     maybeReason: null,
     maybeApprovedDays: null,
     maybeEmailSentAt: null,
+    firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
+    lastDayOff: new Date('2026-12-03T00:00:00.000Z'),
     createdAt: instantOf(at('2026-12-01T15:00:00.000Z')),
     ...overrides,
   }
@@ -87,7 +91,10 @@ type Turn = {
   attachments?: EmailAttachment[]
 }
 
-type World = { rows?: Partial<Record<SubmissionQuery['by'], EmailAgentSubmission[]>> }
+type World = {
+  rows?: Partial<Record<SubmissionQuery['by'], EmailAgentSubmission[]>>
+  requests?: CaseRequest[]
+}
 
 function deps(tag: QueueTag, turn: Turn, world: World) {
   const rows = world.rows ?? { email: [submission()], reference: [submission()] }
@@ -118,6 +125,7 @@ async function converse(tag: QueueTag, turns: Turn[], world: World = {}): Promis
       lastSystemEmail: 'approval',
       history: [...history],
       attachments: turn.attachments,
+      requests: world.requests,
     }
     const outcome = await processEmail(email, deps(tag, turn, world), {
       mode: 'dry-run',
@@ -296,7 +304,7 @@ describe('diagnosis_change', () => {
       submissionId: SUBMISSION_ID,
       proposed: {
         diagnosis: 'strep throat',
-        authorization: { quote: 'Yes, I authorize you to include it', receivedAt: NOW },
+        authorization: { quote: 'Yes, I authorize you to include it', sentAt: NOW },
       },
       summary: 'Add the diagnosis: strep throat',
       reason: 'patient authorized a diagnosis on the note after the privacy recommendation',
@@ -528,6 +536,218 @@ describe('under_18', () => {
       summary: 'under_18: patient is under 18',
       reason: 'patient is under 18',
     })
+  })
+})
+
+describe('diagnosis consent', () => {
+  const early = {
+    diagnosis: 'strep throat',
+    diagnosisAuthorized: true,
+    authorizationQuote: 'I authorize it',
+  }
+
+  it('counts a bare "ok" that directly answers the HIPAA message', async () => {
+    const outcomes = await converse('diagnosis_change', [
+      { body: 'Add strep, I authorize it.', details: early },
+      { body: 'ok', details: { diagnosis: 'strep throat' } },
+    ])
+    asks(outcomes[0], 'diagnosis_privacy')
+    expect(queued(outcomes[1], 'queued_diagnosis')?.proposed).toEqual({
+      diagnosis: 'strep throat',
+      authorization: { quote: 'ok', sentAt: NOW },
+    })
+  })
+
+  it('never counts an authorization written before the HIPAA message', async () => {
+    const outcomes = await converse('diagnosis_change', [
+      { body: 'Add strep, I authorize it.', details: early },
+      { body: 'Thanks for the info.', details: early },
+    ])
+    asks(outcomes[0], 'diagnosis_privacy')
+    asks(outcomes[1], 'diagnosis_privacy')
+  })
+
+  it('counts a bare "ok" only as the next patient message after the HIPAA message', async () => {
+    const hipaa = renderTemplate('diagnosis_privacy').text
+    const email: InboundEmail = {
+      gmailMessageId: 'm',
+      threadId: 't',
+      from: SENDER,
+      subject: 'Re: diagnosis',
+      bodyText: 'ok',
+      receivedAt: NOW,
+      lastSystemEmail: null,
+      history: [
+        { from: 'patient', text: 'Subject: diagnosis\n\nAdd strep', sentAt: NOW },
+        { from: 'us', text: hipaa, sentAt: NOW },
+        { from: 'patient', text: 'Subject: Re: diagnosis\n\nWhat does that mean?', sentAt: NOW },
+      ],
+    }
+    const outcome = await processEmail(
+      email,
+      deps('diagnosis_change', { body: 'ok', details: { ...early, authorizationQuote: 'ok' } }, {}),
+      { mode: 'dry-run', gate: GATE }
+    )
+    expect(outcome.queue).toBeNull()
+    expect(outcome.reply?.templateId).toBe('diagnosis_privacy')
+  })
+})
+
+describe('requests already on the case', () => {
+  const refundGiven = { refundReason: 'duplicate_charge' as const, refundDetails: 'charged twice' }
+
+  it.each([
+    ['APPROVED', 'request_approved'],
+    ['PENDING', 'request_pending'],
+    ['NEEDS_INFO', 'request_pending'],
+    ['DECLINED', 'request_declined'],
+  ] as const)(
+    'a %s request with the same values gets its status, not a new one',
+    async (status, templateId) => {
+      const [outcome] = await converse(
+        'refund',
+        [
+          {
+            body: 'Any update?',
+            details: { ...refundGiven, refundDetails: 'Two charges on my card.' },
+          },
+        ],
+        {
+          requests: [
+            {
+              kind: 'REFUND',
+              proposed: { reason: 'duplicate_charge', details: 'charged twice' },
+              status,
+            },
+          ],
+        }
+      )
+      expect(outcome.queue).toBeNull()
+      expect(outcome.toJason).toBeNull()
+      expect(outcome.reply?.templateId).toBe(templateId)
+    }
+  )
+
+  it('queues a new request when the values differ', async () => {
+    const [outcome] = await converse(
+      'refund',
+      [{ body: 'Also I no longer need it.', details: { refundReason: 'no_longer_needed' } }],
+      {
+        requests: [
+          {
+            kind: 'REFUND',
+            proposed: { reason: 'duplicate_charge', details: null },
+            status: 'APPROVED',
+          },
+        ],
+      }
+    )
+    expect(queued(outcome, 'queued_refund')?.proposed).toEqual({
+      reason: 'no_longer_needed',
+      details: null,
+    })
+  })
+
+  it('queues new dates even when an earlier DATES request was approved', async () => {
+    const [same, other] = await Promise.all(
+      [day('2026-12-06'), day('2026-12-09')].map(async (lastDay) => {
+        const [outcome] = await converse(
+          'dates_wrong',
+          [{ body: 'Dates', details: { firstDay: day('2026-12-05'), lastDay } }],
+          {
+            requests: [
+              {
+                kind: 'DATES',
+                proposed: { firstDay: '2026-12-05', lastDay: '2026-12-06' },
+                status: 'APPROVED',
+              },
+            ],
+          }
+        )
+        return outcome
+      })
+    )
+    expect(same.reply?.templateId).toBe('request_approved')
+    expect(queued(other, 'queued_dates')?.proposed).toEqual({
+      firstDay: '2026-12-05',
+      lastDay: '2026-12-09',
+    })
+  })
+})
+
+describe("the note's current dates", () => {
+  it('asks for new dates when the patient gives the dates already on the note', async () => {
+    const [outcome] = await converse('dates_wrong', [
+      {
+        body: 'Dec 1 to Dec 3',
+        details: { firstDay: day('2026-12-01'), lastDay: day('2026-12-03') },
+      },
+    ])
+    asks(outcome, 'ask_correct_dates')
+  })
+
+  it('asks for the new end date when an extension gives the current last day', async () => {
+    const [outcome] = await converse('extension', [
+      {
+        body: 'Extend to Dec 3',
+        details: {
+          extensionReason: 'flu',
+          symptomsContinue: true,
+          dayToChange: 'last',
+          lastDay: day('2026-12-03'),
+        },
+      },
+    ])
+    asks(outcome, 'ask_extension_dates')
+    expect(outcome.reply?.slots).toEqual({ which: 'end' })
+  })
+
+  it('asks which day changes when both new dates differ and no day is named', async () => {
+    const [outcome] = await converse('extension', [
+      {
+        body: 'Dec 2 to Dec 5',
+        details: {
+          extensionReason: 'flu',
+          symptomsContinue: true,
+          firstDay: day('2026-12-02'),
+          lastDay: day('2026-12-05'),
+        },
+      },
+    ])
+    asks(outcome, 'ask_extension_day')
+  })
+
+  it('reads an unchanged first day plus a later last day as a last-day change', async () => {
+    const [outcome] = await converse('extension', [
+      {
+        body: 'Dec 1 to Dec 5',
+        details: {
+          extensionReason: 'flu',
+          symptomsContinue: true,
+          firstDay: day('2026-12-01'),
+          lastDay: day('2026-12-05'),
+        },
+      },
+    ])
+    expect(queued(outcome, 'queued_extension')?.proposed).toMatchObject({
+      dayToChange: 'last',
+      lastDay: '2026-12-05',
+    })
+  })
+
+  it('asks again for an extension end date before the note starts', async () => {
+    const [outcome] = await converse('extension', [
+      {
+        body: 'Until Nov 28',
+        details: {
+          extensionReason: 'flu',
+          symptomsContinue: true,
+          dayToChange: 'last',
+          lastDay: day('2026-11-28'),
+        },
+      },
+    ])
+    expect(outcome.reply?.slots).toEqual({ which: 'end' })
   })
 })
 
