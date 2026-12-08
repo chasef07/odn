@@ -19,6 +19,8 @@ import { resendNote } from './actions/resend-note'
 import { extractCorrection } from './extract-correction'
 import { extractNoteStatus } from './extract'
 import { extractRequestDetails } from './extract-request'
+import { extractReplyDetails } from './extract-reply'
+import { selectFaqEntries } from './faq'
 import { renderTemplate, type TemplateId } from './templates'
 import type {
   InboundEmail,
@@ -31,6 +33,7 @@ import type {
 } from './types'
 import { runNoteStatus } from './workflows/note-status'
 import { QUEUE_ASKS, runQueueRequest } from './workflows/queue'
+import { runReplyOnly } from './workflows/reply-only'
 import { isReissueTag, runReissue } from './workflows/reissue'
 
 export type {
@@ -57,6 +60,8 @@ export function liveDeps(): WorkflowDeps {
     classifyIntent: (input) => classifyIntent(input),
     extract: extractNoteStatus,
     extractRequest: extractRequestDetails,
+    extractReplyDetails,
+    selectFaqEntries,
     findSubmissions: findSubmissionsFor,
     getActiveVerification: findActiveNoteVerification,
     resendNote,
@@ -102,6 +107,8 @@ export const ASKS_PATIENT: readonly TemplateId[] = [
   'ask_which_submission',
   'maybe_repeat',
   ...QUEUE_ASKS,
+  'not_able_to_include',
+  'duplicate_check',
   'ask_new_dob',
   'ask_guardian',
   'ask_new_purpose',
@@ -162,6 +169,16 @@ async function decide(
   const classified = { safety, intent, gate: gated, extracted: null, actions: [], reply: null }
 
   if (!gated.pass) return { ...classified, toJason: { reason: gated.reason } }
+
+  switch (gated.tag) {
+    case 'issue_or_eval_date':
+    case 'date_over_7_days':
+    case 'accommodations':
+    case 'denied_followup':
+    case 'duplicate_submission':
+    case 'general_question':
+      return { safety, intent, gate: gated, ...(await runReplyOnly(gated.tag, email, deps)) }
+  }
   if (isReissueTag(gated.tag)) {
     const extracted = await deps.extract(email)
     const correction = await deps.extractCorrection(email)

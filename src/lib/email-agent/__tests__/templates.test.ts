@@ -5,8 +5,16 @@ import { DRAFT, TEMPLATES, renderTemplate, type TemplateId } from '../templates'
 const MENTIONS_REFUND: TemplateId[] = ['ask_refund_reason', 'queued_refund']
 
 function render(id: TemplateId): string {
-  return renderTemplate(id, { offlineLine: '', question: 'Q?', submissions: '#X', which: 'end' })
-    .text
+  return renderTemplate(id, {
+    offlineLine: '',
+    question: 'Q?',
+    submissions: '#X',
+    which: 'end',
+    submittedOn: 'D',
+    firstDay: 'D',
+    reason: 'R',
+    answer: 'A',
+  }).text
 }
 
 describe('templates', () => {

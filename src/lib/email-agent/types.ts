@@ -10,6 +10,8 @@ import type { ReissueNoteDeps, ReissueNoteInput, ReissueNoteResult } from './act
 import type { CorrectionExtraction } from './extract-correction'
 import type { NoteStatusExtraction } from './extract'
 import type { RequestDetails } from './extract-request'
+import type { ReplyDetails } from './extract-reply'
+import type { FaqId } from './faq'
 import type { Reply } from './templates'
 import type { CorrectionSubmission } from './workflows/reissue'
 
@@ -79,6 +81,8 @@ export type WorkflowDeps = {
   classifyIntent: (input: ClassifyInput) => Promise<IntentVerdict>
   extract: (email: InboundEmail) => Promise<NoteStatusExtraction>
   extractRequest: (email: InboundEmail) => Promise<RequestDetails>
+  extractReplyDetails: (email: InboundEmail) => Promise<ReplyDetails>
+  selectFaqEntries: (email: InboundEmail) => Promise<FaqId[]>
   findSubmissions: (query: SubmissionQuery) => Promise<EmailAgentSubmission[]>
   getActiveVerification: (submissionId: string) => Promise<ActiveNoteVerification | null>
   resendNote: (input: ResendNoteInput) => Promise<ResendNoteResult>

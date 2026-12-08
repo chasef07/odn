@@ -79,6 +79,7 @@ function submission(overrides: Partial<EmailAgentSubmission> = {}): EmailAgentSu
     maybeEmailSentAt: null,
     firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
     lastDayOff: new Date('2026-12-03T00:00:00.000Z'),
+    denialReason: null,
     createdAt: instantOf(at('2026-12-01T15:00:00.000Z')),
     ...overrides,
   }
@@ -107,6 +108,8 @@ function deps(tag: QueueTag, turn: Turn, world: World) {
     getActiveVerification: vi.fn(async () => null),
     resendNote: vi.fn(async (input: { submissionId: string; verificationId: string }) => input),
     now: vi.fn(() => at(NOW)),
+    extractReplyDetails: vi.fn(async () => ({ firstDay: null, followUp: null })),
+    selectFaqEntries: vi.fn(async () => []),
     ...reissueFakes(),
   } satisfies WorkflowDeps
 }

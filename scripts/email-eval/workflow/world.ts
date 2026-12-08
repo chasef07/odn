@@ -71,6 +71,7 @@ function row(s: WorldSubmission, scenario: Scenario): EmailAgentSubmission {
     maybeEmailSentAt: s.maybeEmailSentAt === null ? null : instant(s.maybeEmailSentAt, scenario),
     firstDayOff: noteDay(s.firstDayOff, s, scenario),
     lastDayOff: noteDay(s.lastDayOff, s, scenario),
+    denialReason: null,
     createdAt: instant(s.createdAt, scenario),
   }
 }
@@ -105,6 +106,12 @@ export function buildWorld(scenario: Scenario): World {
     resendCalls,
     deps: {
       now: () => now,
+      extractReplyDetails: async () => {
+        throw new Error(`${scenario.id}: the workflow eval models note_status only`)
+      },
+      selectFaqEntries: async () => {
+        throw new Error(`${scenario.id}: the workflow eval models note_status only`)
+      },
       findSubmissions: async (query) =>
         submissions.filter((s) => matches(s, query)).map((s) => row(s, scenario)),
       getActiveVerification: async (submissionId) => {

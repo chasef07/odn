@@ -109,6 +109,30 @@ export const TEMPLATES = {
     body: "Thank you. We've passed your message to our team for review. We'll email you once it has been reviewed.",
     status: DRAFT,
   },
+  cannot_modify: {
+    body: "The issue date and the evaluation date on your note record when the doctor reviewed your request and issued the note, so we're not able to modify them. The days your note covers are listed on the note itself.",
+    status: DRAFT,
+  },
+  cannot_excuse: {
+    body: "Our doctors can only excuse absences within the 7 days before a request is submitted. Your request was submitted on {submittedOn}, so we're not able to excuse {firstDay}.",
+    status: DRAFT,
+  },
+  not_able_to_include: {
+    body: "We're not able to include accommodations, restrictions or limits on duties, such as light duty, no lifting or working from home, on our notes.\n\nWould you still like to keep your note as it is? Just reply to this email to let us know.",
+    status: DRAFT,
+  },
+  denied_restate: {
+    body: "Thank you for following up. We're sorry, but the doctor was not able to issue a note for this request. {reason}\n\nWe understand this isn't the answer you were hoping for, and we appreciate your understanding.",
+    status: DRAFT,
+  },
+  duplicate_check: {
+    body: 'We received more than one request from you:\n\n{submissions}\n\nWere both of these intentional? Just reply to this email to let us know.',
+    status: DRAFT,
+  },
+  faq_answer: {
+    body: '{answer}',
+    status: DRAFT,
+  },
   ask_new_dob: {
     body: 'We can correct the date of birth on your note. Could you reply with the correct date of birth, written as MM/DD/YYYY?',
     status: DRAFT,
