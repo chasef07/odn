@@ -17,6 +17,7 @@ import {
   type WorkflowDeps,
 } from '../pipeline'
 import { REPLY_ONLY_TAGS, type ReplyOnlyTag } from '../workflows/reply-only'
+import { reissueFakes } from './reissue-fakes'
 
 const SENDER = 'pat.example@example.com'
 const SUBMISSION_ID = '914645e0-0000-4000-8000-000000000001'
@@ -99,6 +100,7 @@ function fakeDeps(
     getActiveVerification: vi.fn(async () => null),
     resendNote: vi.fn(async (input: { submissionId: string; verificationId: string }) => input),
     now: vi.fn(() => createdAt(EMAIL.receivedAt)),
+    ...reissueFakes(),
   } satisfies WorkflowDeps
 }
 

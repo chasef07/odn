@@ -28,16 +28,53 @@ export function submissionReference(submissionId: string): string {
   return formatReferenceId(submissionId, true).slice(0, REFERENCE_LENGTH)
 }
 
+export type Verification =
+  { verified: true; submission: EmailAgentSubmission } | { verified: false; result: WorkflowResult }
+
+export async function verifySender(
+  email: InboundEmail,
+  extracted: NoteStatusExtraction,
+  deps: WorkflowDeps
+): Promise<Verification> {
+  const sender = senderAddress(email.from)
+  const lookup = await findSubmission(sender, extracted, deps)
+
+  if (lookup.kind === 'none') {
+    return {
+      verified: false,
+      result: {
+        actions: [],
+        reply: renderTemplate('ask_reference'),
+        toJason: lookup.identityMatchedElsewhere ? { reason: 'unverified sender' } : null,
+      },
+    }
+  }
+  if (lookup.kind === 'several') {
+    return {
+      verified: false,
+      result: replyOnly('ask_which_submission', {
+        submissions: listSubmissions(lookup.submissions),
+      }),
+    }
+  }
+
+  const { submission } = lookup
+  if (submission.email.trim().toLowerCase() !== sender) {
+    return { verified: false, result: toJason('unverified sender') }
+  }
+  return { verified: true, submission }
+}
+
 export async function runNoteStatus(
   email: InboundEmail,
   extracted: NoteStatusExtraction,
   deps: WorkflowDeps,
   mode: Mode
 ): Promise<WorkflowResult> {
-  const verified = await verifiedSubmission(email, extracted, deps)
-  if (!verified.ok) return verified.result
-  const { submission } = verified
+  const verification = await verifySender(email, extracted, deps)
+  if (!verification.verified) return verification.result
 
+  const { submission } = verification
   switch (submission.status) {
     case SubmissionStatus.APPROVED:
       return resend(submission, deps, mode)
@@ -49,43 +86,6 @@ export async function runNoteStatus(
     case SubmissionStatus.MANUAL:
       return toJason(`submission ${submission.status}`)
   }
-}
-
-export type Verified =
-  { ok: true; submission: EmailAgentSubmission } | { ok: false; result: WorkflowResult }
-
-export async function verifiedSubmission(
-  email: InboundEmail,
-  extracted: NoteStatusExtraction,
-  deps: WorkflowDeps
-): Promise<Verified> {
-  const sender = senderAddress(email.from)
-  const lookup = await findSubmission(sender, extracted, deps)
-
-  if (lookup.kind === 'none') {
-    return {
-      ok: false,
-      result: {
-        actions: [],
-        reply: renderTemplate('ask_reference'),
-        toJason: lookup.identityMatchedElsewhere ? { reason: 'unverified sender' } : null,
-      },
-    }
-  }
-  if (lookup.kind === 'several') {
-    return {
-      ok: false,
-      result: replyOnly('ask_which_submission', {
-        submissions: listSubmissions(lookup.submissions),
-      }),
-    }
-  }
-
-  const { submission } = lookup
-  if (submission.email.trim().toLowerCase() !== sender) {
-    return { ok: false, result: toJason('unverified sender') }
-  }
-  return { ok: true, submission }
 }
 
 async function findSubmission(
@@ -183,10 +183,10 @@ export function listSubmissions(submissions: EmailAgentSubmission[]): string {
     .join('\n')
 }
 
-function replyOnly(...args: Parameters<typeof renderTemplate>): WorkflowResult {
+export function replyOnly(...args: Parameters<typeof renderTemplate>): WorkflowResult {
   return { actions: [], reply: renderTemplate(...args), toJason: null }
 }
 
-function toJason(reason: string): WorkflowResult {
+export function toJason(reason: string): WorkflowResult {
   return { actions: [], reply: null, toJason: { reason } }
 }

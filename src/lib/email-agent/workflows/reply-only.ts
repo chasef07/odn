@@ -2,10 +2,9 @@ import type { EmailAgentSubmission } from '@/db/email-agent'
 import { SubmissionStatus, type DenialReason } from '@/db/types'
 import { formatDateOnly, inclusiveDayCount, instantOf, todayET } from '@/lib/dates'
 import { faqAnswerText } from '../faq'
-import { renderTemplate } from '../templates'
 import type { InboundEmail, WorkflowDeps, WorkflowResult } from '../types'
 import type { ReplyDetails } from '../extract-reply'
-import { listSubmissions, senderAddress, verifiedSubmission } from './note-status'
+import { listSubmissions, replyOnly, senderAddress, toJason, verifySender } from './note-status'
 
 export const REPLY_ONLY_TAGS = [
   'issue_or_eval_date',
@@ -65,9 +64,9 @@ async function withSubmission(
 ): Promise<ReplyOnlyResult> {
   const identity = await deps.extract(email)
   const extracted = { ...identity, ...details }
-  const verified = await verifiedSubmission(email, identity, deps)
-  if (!verified.ok) return { extracted, ...verified.result }
-  return { extracted, ...run(verified.submission) }
+  const verification = await verifySender(email, identity, deps)
+  if (!verification.verified) return { extracted, ...verification.result }
+  return { extracted, ...run(verification.submission) }
 }
 
 function excuseWindow(details: ReplyDetails, submission: EmailAgentSubmission): WorkflowResult {
@@ -107,12 +106,4 @@ async function answerFromFaq(email: InboundEmail, deps: WorkflowDeps): Promise<R
   const faqIds = await deps.selectFaqEntries(email)
   if (faqIds.length === 0) return { extracted: { faqIds }, ...toJason('faq no match') }
   return { extracted: { faqIds }, ...replyOnly('faq_answer', { answer: faqAnswerText(faqIds) }) }
-}
-
-function replyOnly(...args: Parameters<typeof renderTemplate>): WorkflowResult {
-  return { actions: [], reply: renderTemplate(...args), toJason: null }
-}
-
-function toJason(reason: string): WorkflowResult {
-  return { actions: [], reply: null, toJason: { reason } }
 }

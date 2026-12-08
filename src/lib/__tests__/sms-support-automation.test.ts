@@ -83,10 +83,8 @@ vi.mock('@/lib/sms-support-sms', () => ({
   sendSupportSms: mockSendSupportSms,
 }))
 
-import {
-  runSupportTicketAutomation,
-  SupportAutomationCancelledError,
-} from '../sms-support-automation'
+import { runSupportTicketAutomation } from '../sms-support-automation'
+import { NoteReissueCancelledError } from '../note-reissue'
 
 function approvedSubmission(overrides: Record<string, unknown> = {}) {
   return {
@@ -303,7 +301,7 @@ describe('runSupportTicketAutomation', () => {
     })
 
     await expect(runSupportTicketAutomation('job_123')).rejects.toBeInstanceOf(
-      SupportAutomationCancelledError
+      NoteReissueCancelledError
     )
 
     expect(mockTransition).toHaveBeenCalledTimes(1)
@@ -323,7 +321,7 @@ describe('runSupportTicketAutomation', () => {
       .mockResolvedValueOnce({ status: 'FAILED' })
 
     await expect(runSupportTicketAutomation('job_123')).rejects.toBeInstanceOf(
-      SupportAutomationCancelledError
+      NoteReissueCancelledError
     )
 
     expect(mockCreateNoteVerification).toHaveBeenCalled()
@@ -340,7 +338,7 @@ describe('runSupportTicketAutomation', () => {
     mockCommitSupportAutomationSubmissionUpdate.mockResolvedValue('cancelled')
 
     await expect(runSupportTicketAutomation('job_123')).rejects.toBeInstanceOf(
-      SupportAutomationCancelledError
+      NoteReissueCancelledError
     )
 
     expect(mockRevokeNoteVerificationById).toHaveBeenCalledWith(

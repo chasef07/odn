@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
+import { reissueFakes } from './reissue-fakes'
 import type { EmailAgentSubmission } from '@/db/email-agent'
 import { instantOf, parseDateOnly, parseInstant, type DateOnly, type Instant } from '@/lib/dates'
 import {
@@ -124,6 +125,7 @@ function fakeDeps(
       return input
     }),
     now: vi.fn(() => at(options.now ?? IN_HOURS)),
+    ...reissueFakes(),
   } satisfies WorkflowDeps
   return deps
 }
