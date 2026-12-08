@@ -33,6 +33,26 @@ export const TEMPLATES = {
     body: "We found more than one request under this email address:\n\n{submissions}\n\nCould you reply with the reference number of the one you're asking about?",
     status: DRAFT,
   },
+  ask_new_dob: {
+    body: 'We can correct the date of birth on your note. Could you reply with the correct date of birth, written as MM/DD/YYYY?',
+    status: DRAFT,
+  },
+  ask_guardian: {
+    body: "Thank you. The corrected date of birth shows the patient is under 18, so the note needs to list a parent or guardian. Could you reply with the parent or guardian's full name and date of birth (MM/DD/YYYY)?",
+    status: DRAFT,
+  },
+  ask_new_purpose: {
+    body: 'We can change what your note is for. Should it be for work, school, both work and school, or travel?',
+    status: DRAFT,
+  },
+  ask_corrected_name: {
+    body: "We can fix the spelling of the name on your note. Could you reply with the patient's first and last name exactly as they should appear?",
+    status: DRAFT,
+  },
+  note_reissued: {
+    body: "We've updated your doctor's note and emailed the new version to the address on your request. Please check your inbox, and your spam or junk folder just in case.\n\nThe new note has a new verification code. The old note can no longer be verified, so please share only the new one.",
+    status: DRAFT,
+  },
 } as const satisfies Record<string, TemplateDefinition>
 
 export type TemplateId = keyof typeof TEMPLATES

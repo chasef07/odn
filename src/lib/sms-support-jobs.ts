@@ -1,10 +1,9 @@
 import {
   automationSummary,
   runSupportTicketAutomation,
-  SupportAutomationCancelledError,
-  SupportAutomationManualReviewError,
   type SupportAutomationPayload,
 } from '@/lib/sms-support-automation'
+import { NoteReissueCancelledError, NoteReissueManualReviewError } from '@/lib/note-reissue'
 import { SMS_SUPPORT_JOB_STATUS } from '@/lib/sms-support-types'
 import { alertSupportTicketNeedsCsr } from '@/lib/sms-support-alerts'
 import {
@@ -73,7 +72,7 @@ async function escalateTicket(ticketId: string, failureReason: string): Promise<
 async function handleSupportJobFailure(job: QueuedSupportJob, error: unknown): Promise<void> {
   const message = error instanceof Error ? error.message : 'Unknown support job error'
 
-  if (error instanceof SupportAutomationCancelledError) {
+  if (error instanceof NoteReissueCancelledError) {
     await failJob(job.id, message)
     return
   }
@@ -83,7 +82,7 @@ async function handleSupportJobFailure(job: QueuedSupportJob, error: unknown): P
     ticketId: job.ticketId,
     message,
     summary:
-      error instanceof SupportAutomationManualReviewError
+      error instanceof NoteReissueManualReviewError
         ? `Automation requires admin review: ${message}`
         : `Automation failed and needs admin review: ${message}`,
   })
