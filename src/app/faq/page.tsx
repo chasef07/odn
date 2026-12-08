@@ -7,6 +7,7 @@ import {
 } from '@/components/ui/accordion'
 import Header from '@/components/Header'
 import Footer from '@/components/Footer'
+import { FAQ_ENTRIES } from '@/lib/faq'
 import { englishAlternates, translate, translateReactTree, type Locale } from '@/lib/i18n'
 
 export const metadata: Metadata = {
@@ -16,44 +17,11 @@ export const metadata: Metadata = {
   alternates: englishAlternates('/faq'),
 }
 
-const faqs = [
-  {
-    question: 'Is this service legitimate?',
-    answer:
-      'Yes, absolutely. Our service connects you with real, board-certified physicians licensed in your state. Each note is reviewed and signed by a licensed doctor who evaluates your case. This is a legitimate telehealth service that follows all applicable healthcare regulations.',
-  },
-  {
-    question: 'Will my employer or school accept the note?',
-    answer:
-      "Our notes are signed by board-certified doctors and contain all standard medical documentation elements. We have a 100% money-back guarantee—if your note isn't accepted for any reason, we'll issue a full refund. We also provide a verification service for employers and schools.",
-  },
-  {
-    question: 'How quickly will I receive my note?',
-    answer:
-      'During business hours (8am-12am EST), most notes are delivered within 30 minutes to 2 hours. During off-hours, it may take slightly longer, but we always aim to be as quick as possible.',
-  },
-  {
-    question: 'Can I get a note for past absences?',
-    answer:
-      'Yes, we can provide notes for absences that occurred within the past 7 days. Simply enter your absence dates when completing the form.',
-  },
-  {
-    question: 'What can the note be used for?',
-    answer:
-      "Our notes can be used for work or school absences of up to 7 days. This covers mild illnesses, minor injuries, mental health days, doctor's appointments, and caregiver duties. We cannot provide notes for FMLA, legal matters, disability claims, or return-to-work clearance.",
-  },
-  {
-    question: 'Do you accept insurance?',
-    answer:
-      "We don't accept insurance, but at $24.95, our service is typically less than most insurance copays—and you don't have to leave your home or take time off work to visit a doctor's office.",
-  },
-]
-
 export function FAQPageContent(locale: Locale = 'en') {
   const faqSchema = {
     '@context': 'https://schema.org',
     '@type': 'FAQPage',
-    mainEntity: faqs.map((faq) => ({
+    mainEntity: FAQ_ENTRIES.map((faq) => ({
       '@type': 'Question',
       name: translate(locale, faq.question),
       acceptedAnswer: {
@@ -82,10 +50,10 @@ export function FAQPageContent(locale: Locale = 'en') {
           </div>
 
           <Accordion type="single" collapsible className="space-y-4">
-            {faqs.map((item, index) => (
+            {FAQ_ENTRIES.map((item) => (
               <AccordionItem
-                key={index}
-                value={`item-${index}`}
+                key={item.id}
+                value={item.id}
                 className="rounded-lg border border-gray-200 bg-white px-4 sm:px-6"
               >
                 <AccordionTrigger className="py-4 text-left text-base font-medium text-gray-900 hover:no-underline">
