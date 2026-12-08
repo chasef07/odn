@@ -9,6 +9,8 @@ import type {
 import type { NoteStatusExtraction } from './extract'
 import type { Reply } from './templates'
 
+export type HistoryMessage = { from: 'patient' | 'us'; text: string; sentAt: string }
+
 export type InboundEmail = {
   gmailMessageId: string
   threadId: string
@@ -17,6 +19,7 @@ export type InboundEmail = {
   bodyText: string
   receivedAt: string
   lastSystemEmail: 'maybe' | 'approval' | 'denial' | 'payment' | 'update' | null
+  history?: HistoryMessage[]
 }
 
 export type ActionRecord = {
@@ -27,6 +30,16 @@ export type ActionRecord = {
   error?: string
 }
 
+export type QueueRequest = {
+  kind: 'DATES' | 'EXTENSION' | 'DIAGNOSIS' | 'REFUND' | 'MAYBE_REPLY' | 'FORM' | 'REVIEW'
+  submissionId: string | null
+  proposed: Record<string, unknown>
+  summary: string
+  reason: string
+}
+
+export type PatientCaseStatus = 'OPEN' | 'WAITING_PATIENT' | 'WAITING_DOCTOR'
+
 export type Outcome = {
   safety: SafetyVerdict
   intent: IntentVerdict | null
@@ -35,6 +48,8 @@ export type Outcome = {
   actions: ActionRecord[]
   reply: Reply | null
   toJason: { reason: string } | null
+  queue: QueueRequest | null
+  patientCase: { status: PatientCaseStatus }
 }
 
 export type SubmissionQuery =
@@ -57,4 +72,5 @@ export type WorkflowDeps = {
 
 export type Mode = 'dry-run' | 'live'
 
-export type WorkflowResult = Pick<Outcome, 'actions' | 'reply' | 'toJason'>
+export type WorkflowResult = Pick<Outcome, 'actions' | 'reply' | 'toJason'> &
+  Partial<Pick<Outcome, 'queue'>>

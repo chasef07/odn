@@ -5,6 +5,7 @@ import {
   smsSupportLifecycleColumns,
   type Account,
   type AgentThread,
+  type ChangeRequest,
   type FunnelStepRecord,
   type GmailSync,
   type NoteVerification,
@@ -21,6 +22,8 @@ import {
   type Submission,
   type SubmissionBirth,
   type SubmissionDetails,
+  type SupportCase,
+  type SupportCaseMessage,
   type SupportEmailMessage,
   type TelnyxWebhookEvent,
   type TemporarySubmission,
@@ -320,6 +323,41 @@ export const supportEmailMessages = defineTable<SupportEmailMessage>('support_em
   createdAt: col('created_at', 'timestamp'),
 })
 
+export const supportCases = defineTable<SupportCase>('support_cases', {
+  id: uuid('id'),
+  channel: col('channel', 'text'),
+  status: col('status', 'text'),
+  submissionId: nullable('submission_id', 'text'),
+  createdAt: col('created_at', 'timestamp'),
+  updatedAt: col('updated_at', 'timestamp'),
+})
+
+export const supportCaseMessages = defineTable<SupportCaseMessage>('support_case_messages', {
+  id: uuid('id'),
+  caseId: col('case_id', 'text'),
+  direction: col('direction', 'text'),
+  from: col('from', 'text'),
+  subject: col('subject', 'text'),
+  body: col('body', 'text'),
+  sentAt: col('sent_at', 'timestamp'),
+  outcome: nullableJson('outcome'),
+  createdAt: col('created_at', 'timestamp'),
+})
+
+export const changeRequests = defineTable<ChangeRequest>('change_requests', {
+  id: uuid('id'),
+  caseId: col('case_id', 'text'),
+  submissionId: nullable('submission_id', 'text'),
+  kind: col('kind', 'text'),
+  proposed: jsonCol('proposed'),
+  summary: col('summary', 'text'),
+  reason: col('reason', 'text'),
+  status: col('status', 'text'),
+  decidedBy: nullable('decided_by', 'text'),
+  decidedAt: nullable('decided_at', 'timestamp'),
+  createdAt: col('created_at', 'timestamp'),
+})
+
 export const tables = {
   users,
   accounts,
@@ -341,4 +379,7 @@ export const tables = {
   patientFlags,
   gmailSync,
   supportEmailMessages,
+  supportCases,
+  supportCaseMessages,
+  changeRequests,
 }

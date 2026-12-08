@@ -476,3 +476,55 @@ describe('processEmail: other statuses', () => {
     expect(deps.extract).toHaveBeenCalledWith(EMAIL)
   })
 })
+
+describe('processEmail: queue and patient case', () => {
+  it('turns a hand-off with no queue item into a REVIEW request and waits on the doctor', async () => {
+    const outcome = await processEmail(EMAIL, fakeDeps({ intent: verdict('refund') }), dryRun)
+
+    expect(outcome.queue).toEqual({
+      kind: 'REVIEW',
+      submissionId: null,
+      proposed: {},
+      summary: EMAIL.subject,
+      reason: 'no workflow',
+    })
+    expect(outcome.patientCase).toEqual({ status: 'WAITING_DOCTOR' })
+  })
+
+  it('queues an emergency for review', async () => {
+    const outcome = await processEmail(EMAIL, fakeDeps({ emergency: 0.9 }), dryRun)
+
+    expect(outcome.queue).toMatchObject({ kind: 'REVIEW', reason: 'emergency' })
+    expect(outcome.patientCase).toEqual({ status: 'WAITING_DOCTOR' })
+  })
+
+  it('summarises a blank subject as no subject', async () => {
+    const outcome = await processEmail(
+      { ...EMAIL, subject: '  ' },
+      fakeDeps({ intent: verdict('refund') }),
+      dryRun
+    )
+
+    expect(outcome.queue?.summary).toBe('(no subject)')
+  })
+
+  it('waits on the patient after a clarifying question', async () => {
+    const outcome = await processEmail(EMAIL, fakeDeps(), dryRun)
+
+    expect(outcome.reply?.templateId).toBe('ask_reference')
+    expect(outcome.queue).toBeNull()
+    expect(outcome.patientCase).toEqual({ status: 'WAITING_PATIENT' })
+  })
+
+  it('leaves the case open after the note is resent', async () => {
+    const outcome = await processEmail(
+      EMAIL,
+      fakeDeps({ extracted: { reference: '914645E0' }, rows: { reference: [submission()] } }),
+      dryRun
+    )
+
+    expect(outcome.reply?.templateId).toBe('note_resent')
+    expect(outcome.queue).toBeNull()
+    expect(outcome.patientCase).toEqual({ status: 'OPEN' })
+  })
+})
