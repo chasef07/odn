@@ -176,6 +176,8 @@ describe('playground conversations with fake models', () => {
       'OUTBOUND',
     ])
     expect(await listCaseChangeRequests(run.caseId!)).toEqual([])
+    const submissionId = (first.outcome.actions[0].result as { submissionId: string }).submissionId
+    expect((await findSubmissionById(submissionId))?.approvalEmailSentAt).toBeNull()
   })
 
   it('reissues the under-18 note with the guardian and records the new note, never calling Resend', async () => {
@@ -193,6 +195,7 @@ describe('playground conversations with fake models', () => {
     const reissued = await findSubmissionById(submissionId)
     expect(reissued?.recipient).toBe('someone_else')
     expect(reissued?.guardianFirstName).toBe('Fakemom')
+    expect(reissued?.approvalEmailSentAt).toBeNull()
     const recorded = (await listCaseMessages(run.caseId!)).filter((m) => m.from === RECORDED_SENDER)
     expect(recorded).toHaveLength(1)
   })

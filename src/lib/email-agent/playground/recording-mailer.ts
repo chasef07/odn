@@ -28,7 +28,7 @@ export function recordingMailer(): RecordingMailer {
         sentAt: now(),
       }
       sent.push(recorded)
-      return recorded
+      return { delivered: false }
     },
   }
 }

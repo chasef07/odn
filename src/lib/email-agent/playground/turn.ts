@@ -10,6 +10,7 @@ import type { InboundEmail, Mode, Outcome, WorkflowDeps } from '../types'
 import { REISSUE_TAGS } from '../workflows/reissue'
 import { QUEUE_TAGS } from '../workflows/queue'
 import { REPLY_ONLY_TAGS } from '../workflows/reply-only'
+import { isPlaygroundSender } from './fixtures'
 import { recordingMailer, type RecordedEmail } from './recording-mailer'
 
 export const WORKFLOW_TAGS: readonly IntentTag[] = [
@@ -24,6 +25,9 @@ export const PLAYGROUND_GATE: GateConfig = {
   margin: 0.2,
   enabled: [...WORKFLOW_TAGS],
 }
+
+export const LIVE_SENDER_REFUSED =
+  'Live mode writes only as a seeded test patient. Pick one from the patient list, or switch to dry-run to try another address.'
 
 export const RECORDED_SENDER = 'OnlineDoctorNote (recorded by the playground, not sent)'
 
@@ -62,6 +66,9 @@ export async function runPlaygroundTurn(
   message: PlaygroundMessage,
   opts: { mode: Mode; models?: Partial<ModelDeps> }
 ): Promise<PlaygroundTurn> {
+  if (opts.mode === 'live' && !isPlaygroundSender(message.from)) {
+    return { ok: false, error: LIVE_SENDER_REFUSED }
+  }
   const mailer = recordingMailer()
   const calls: ModelCall[] = []
   const deps = timed(

@@ -58,6 +58,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   mocks.findSubmissionById.mockResolvedValue(submission())
   mocks.findActiveNoteVerification.mockResolvedValue(ACTIVE)
+  mocks.sendApprovalEmail.mockResolvedValue({ delivered: true })
 })
 
 describe('resendNote', () => {
@@ -122,6 +123,13 @@ describe('resendNote', () => {
     mocks.findActiveNoteVerification.mockResolvedValue(verification)
     await expect(resendNote(INPUT, MAILER)).rejects.toThrow(message)
     expect(mocks.sendApprovalEmail).not.toHaveBeenCalled()
+    expect(mocks.recordApprovalEmailSent).not.toHaveBeenCalled()
+  })
+
+  it('does not record a send when the mailer only recorded the email', async () => {
+    mocks.sendApprovalEmail.mockResolvedValue({ delivered: false })
+    await expect(resendNote(INPUT, MAILER)).resolves.toEqual(INPUT)
+    expect(mocks.sendApprovalEmail).toHaveBeenCalled()
     expect(mocks.recordApprovalEmailSent).not.toHaveBeenCalled()
   })
 

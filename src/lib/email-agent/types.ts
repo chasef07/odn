@@ -6,7 +6,7 @@ import type {
   IntentVerdict,
   SafetyVerdict,
 } from '@/lib/email-agent/classify'
-import type { ApprovalEmailInput } from '@/lib/email'
+import type { PatientMailer } from '@/lib/email'
 import type { ReissueNoteDeps, ReissueNoteInput, ReissueNoteResult } from './actions/reissue-note'
 import type { CorrectionExtraction } from './extract-correction'
 import type { NoteStatusExtraction } from './extract'
@@ -74,7 +74,7 @@ export type SubmissionQuery =
   | { by: 'email'; email: string }
   | { by: 'identity'; firstName: string; lastName: string; dateOfBirth: DateOnly }
 
-export type SendPatientEmail = (email: ApprovalEmailInput) => Promise<unknown>
+export type SendPatientEmail = PatientMailer
 
 export type ResendNoteInput = { submissionId: string; verificationId: string }
 export type ResendNoteResult = { submissionId: string; verificationId: string }

@@ -1,4 +1,4 @@
-import { sendApprovalEmail } from '@/lib/email'
+import { deliverApprovalEmail } from '@/lib/email'
 import type { JsonValue } from '@/db/types'
 import { findSupportJobStatus, findSupportJobWithTicket } from '@/db/sms-support'
 import { transition } from '@/db/sms-support-lifecycle'
@@ -83,7 +83,7 @@ async function regenerateApprovedSubmission({
   await reissueApprovedNote(submissionId, correctionFromUpdates(updates), {
     assertStillWanted: () => assertSupportJobStillRunning(jobId),
     commit: (commit) => commitSupportAutomationSubmissionUpdate({ ticketId, jobId, ...commit }),
-    sendNote: sendApprovalEmail,
+    sendNote: deliverApprovalEmail,
   })
 
   const smsResult = await sendSupportSms({

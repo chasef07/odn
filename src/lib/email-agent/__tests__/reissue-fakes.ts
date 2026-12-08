@@ -26,6 +26,6 @@ export function reissueFakes() {
       submissionId: input.submissionId,
       verificationId: 'ver_new',
     })),
-    sendPatientEmail: vi.fn<ReissueDeps['sendPatientEmail']>(async () => undefined),
+    sendPatientEmail: vi.fn<ReissueDeps['sendPatientEmail']>(async () => ({ delivered: true })),
   } satisfies ReissueDeps
 }

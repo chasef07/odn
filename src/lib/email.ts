@@ -133,6 +133,13 @@ export async function renderApprovalEmailText(input: ApprovalEmailInput): Promis
   return render(approvalEmailBody(input), { plainText: true })
 }
 
+export type PatientMailer = (input: ApprovalEmailInput) => Promise<{ delivered: boolean }>
+
+export const deliverApprovalEmail: PatientMailer = async (input) => {
+  await sendApprovalEmail(input)
+  return { delivered: true }
+}
+
 export async function sendApprovalEmail(input: ApprovalEmailInput) {
   return sendEmail('approval email', async () => ({
     from: env.RESEND_FROM_EMAIL,

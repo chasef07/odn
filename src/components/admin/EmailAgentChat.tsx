@@ -44,6 +44,7 @@ export function EmailAgentChat({ liveAllowed }: { liveAllowed: boolean }) {
 
   function pickPatient(key: PlaygroundPatientKey | 'other') {
     setPatient(key)
+    if (key === 'other') setMode('dry-run')
     if (key !== 'other') setLastSystemEmail(PLAYGROUND_PATIENTS[key].lastSystemEmail)
   }
 
@@ -133,7 +134,9 @@ export function EmailAgentChat({ liveAllowed }: { liveAllowed: boolean }) {
             onChange={(event) => setMode(event.target.value as Mode)}
           >
             <option value="dry-run">dry-run (nothing written, no history)</option>
-            {liveAllowed && <option value="live">live (staging database, mail recorded)</option>}
+            {liveAllowed && patient !== 'other' && (
+              <option value="live">live (staging database, mail recorded)</option>
+            )}
           </select>
         </div>
         <div className="flex flex-wrap items-center gap-2 sm:col-span-3">

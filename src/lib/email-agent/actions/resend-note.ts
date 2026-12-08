@@ -58,7 +58,7 @@ export async function resendNote(
   }
   const { submission } = note
 
-  await sendPatientEmail({
+  const sent = await sendPatientEmail({
     to: submission.email,
     patientName: `${submission.patientFirstName} ${submission.patientLastName}`,
     notePurpose: submission.notePurpose,
@@ -68,7 +68,7 @@ export async function resendNote(
     pdfBuffer: note.pdfBuffer,
     pdfFilename: note.pdfFilename,
   })
-  await recordApprovalEmailSent(submissionId, now())
+  if (sent.delivered) await recordApprovalEmailSent(submissionId, now())
 
   return { submissionId, verificationId }
 }

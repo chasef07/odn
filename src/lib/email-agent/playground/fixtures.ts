@@ -72,6 +72,14 @@ export const PLAYGROUND_PATIENTS = {
   },
 } as const satisfies Record<string, PatientFixture>
 
+export function isPlaygroundSender(from: string): boolean {
+  const address = (/<([^<>]+)>\s*$/.exec(from)?.[1] ?? from).trim().toLowerCase()
+  return (
+    address === STRANGER_EMAIL ||
+    Object.values(PLAYGROUND_PATIENTS).some((patient) => patient.email === address)
+  )
+}
+
 export type PlaygroundPatientKey = keyof typeof PLAYGROUND_PATIENTS
 export const PLAYGROUND_PATIENT_KEYS = Object.keys(PLAYGROUND_PATIENTS) as PlaygroundPatientKey[]
 
