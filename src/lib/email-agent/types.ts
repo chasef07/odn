@@ -10,6 +10,8 @@ import type { ApprovalEmailInput } from '@/lib/email'
 import type { ReissueNoteDeps, ReissueNoteInput, ReissueNoteResult } from './actions/reissue-note'
 import type { CorrectionExtraction } from './extract-correction'
 import type { NoteStatusExtraction } from './extract'
+import type { ReplyDetails } from './extract-reply'
+import type { FaqId } from './faq'
 import type { Reply } from './templates'
 import type { CorrectionSubmission } from './workflows/reissue'
 
@@ -70,6 +72,8 @@ export type WorkflowDeps = {
   checkSafety: (input: ClassifyInput) => Promise<SafetyVerdict>
   classifyIntent: (input: ClassifyInput) => Promise<IntentVerdict>
   extract: (email: InboundEmail) => Promise<NoteStatusExtraction>
+  extractReplyDetails: (email: InboundEmail) => Promise<ReplyDetails>
+  selectFaqEntries: (email: InboundEmail) => Promise<FaqId[]>
   findSubmissions: (query: SubmissionQuery) => Promise<EmailAgentSubmission[]>
   getActiveVerification: (submissionId: string) => Promise<ActiveNoteVerification | null>
   resendNote: (input: ResendNoteInput) => Promise<ResendNoteResult>

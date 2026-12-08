@@ -174,7 +174,7 @@ function repeatMaybeQuestion(submission: EmailAgentSubmission): WorkflowResult {
   return replyOnly('maybe_repeat', { question })
 }
 
-function listSubmissions(submissions: EmailAgentSubmission[]): string {
+export function listSubmissions(submissions: EmailAgentSubmission[]): string {
   return submissions
     .map(
       (row) =>

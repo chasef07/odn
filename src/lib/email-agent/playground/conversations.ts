@@ -2,6 +2,8 @@ import type { ChangeRequestKind, SupportCaseStatus } from '@/db/types'
 import type { IntentTag } from '@/lib/email-agent/classify'
 import type { NoteStatusExtraction } from '../extract'
 import type { CorrectionExtraction } from '../extract-correction'
+import type { ReplyDetails } from '../extract-reply'
+import type { FaqId } from '../faq'
 import type { TemplateId } from '../templates'
 import type { PlaygroundPatientKey } from './fixtures'
 
@@ -17,8 +19,13 @@ export type ConversationTurn = {
   subject: string
   body: string
   expect: TurnExpectation
-  extracted?: Partial<Record<keyof NoteStatusExtraction | keyof CorrectionExtraction, string>>
+  extracted?: Partial<
+    Record<keyof NoteStatusExtraction | keyof CorrectionExtraction | keyof ReplyDetails, string>
+  >
+  faqIds?: FaqId[]
 }
+
+export const DAYS_AGO = /\{daysAgo:(\d+)\}/g
 
 export type Conversation = {
   id: string
@@ -366,6 +373,268 @@ export const CONVERSATIONS: Conversation[] = [
           reply: 'note_reissued',
           queue: null,
           status: 'OPEN',
+        },
+      },
+    ],
+  },
+  {
+    id: 'issue-date-explained',
+    tag: 'issue_or_eval_date',
+    title: 'Patient asks why the note shows its issue date',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Date on my note',
+        body: 'Why does my note show today as the issue date instead of the day I was sick?',
+        expect: {
+          tag: 'issue_or_eval_date',
+          actions: [],
+          reply: 'cannot_modify',
+          queue: null,
+          status: 'OPEN',
+        },
+      },
+    ],
+  },
+  {
+    id: 'eval-date-explained-twice',
+    tag: 'issue_or_eval_date',
+    title: 'Patient asks about the evaluation date, then asks again',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Evaluation date',
+        body: 'What is the evaluation date on my note? My manager is confused by it.',
+        expect: {
+          tag: 'issue_or_eval_date',
+          actions: [],
+          reply: 'cannot_modify',
+          queue: null,
+          status: 'OPEN',
+        },
+      },
+      {
+        subject: 'Re: Evaluation date',
+        body: 'So the evaluation date is just when the doctor looked at it, not my sick day?',
+        expect: {
+          tag: 'issue_or_eval_date',
+          actions: [],
+          reply: 'cannot_modify',
+          queue: null,
+          status: 'OPEN',
+        },
+      },
+    ],
+  },
+  {
+    id: 'over-7-days-eight-days-back',
+    tag: 'date_over_7_days',
+    title: 'First day 8 days before the request: cannot be excused',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Older absence',
+        body: 'Can my note also excuse me starting {daysAgo:8}?',
+        extracted: { firstDay: '{daysAgo:8}' },
+        expect: {
+          tag: 'date_over_7_days',
+          actions: [],
+          reply: 'cannot_excuse',
+          queue: null,
+          status: 'OPEN',
+        },
+      },
+    ],
+  },
+  {
+    id: 'over-7-days-seven-days-back',
+    tag: 'date_over_7_days',
+    title: 'First day exactly 7 days back is inside the limit, so it goes to review',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Older absence',
+        body: 'Can my note cover me starting {daysAgo:7}?',
+        extracted: { firstDay: '{daysAgo:7}' },
+        expect: {
+          tag: 'date_over_7_days',
+          actions: [],
+          reply: null,
+          queue: 'REVIEW',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'accommodations-light-duty',
+    tag: 'accommodations',
+    title: 'Approved patient asks for light duty on the note',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Light duty',
+        body: 'Can the note say I am on light duty and cannot lift anything heavy?',
+        expect: {
+          tag: 'accommodations',
+          actions: [],
+          reply: 'not_able_to_include',
+          queue: null,
+          status: 'WAITING_PATIENT',
+        },
+      },
+    ],
+  },
+  {
+    id: 'accommodations-work-from-home',
+    tag: 'accommodations',
+    title: 'Pending patient asks to add work from home',
+    patient: 'pending',
+    turns: [
+      {
+        subject: 'Work from home',
+        body: 'Please add to my note that I need to work from home this week.',
+        expect: {
+          tag: 'accommodations',
+          actions: [],
+          reply: 'not_able_to_include',
+          queue: null,
+          status: 'WAITING_PATIENT',
+        },
+      },
+    ],
+  },
+  {
+    id: 'denied-followup-restates-reason',
+    tag: 'denied_followup',
+    title: 'Denied patient asks why and gets the reason restated',
+    patient: 'denied',
+    turns: [
+      {
+        subject: 'Why denied?',
+        body: 'Why was my request for a doctor note denied?',
+        expect: {
+          tag: 'denied_followup',
+          actions: [],
+          reply: 'denied_restate',
+          queue: null,
+          status: 'OPEN',
+        },
+      },
+    ],
+  },
+  {
+    id: 'denied-followup-on-approved',
+    tag: 'denied_followup',
+    title: 'Approved patient thinks they were denied, so it goes to review',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Denied?',
+        body: 'I got an email saying my note was denied. Why?',
+        expect: {
+          tag: 'denied_followup',
+          actions: [],
+          reply: null,
+          queue: 'REVIEW',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'duplicate-two-requests',
+    tag: 'duplicate_submission',
+    title: 'Patient with two requests is asked which were intended',
+    patient: 'duplicate',
+    turns: [
+      {
+        subject: 'Charged twice?',
+        body: 'I think I submitted my doctor note request twice by accident.',
+        expect: {
+          tag: 'duplicate_submission',
+          actions: [],
+          reply: 'duplicate_check',
+          queue: null,
+          status: 'WAITING_PATIENT',
+        },
+      },
+    ],
+  },
+  {
+    id: 'duplicate-only-one-on-record',
+    tag: 'duplicate_submission',
+    title: 'Patient with one request says they paid twice, so it goes to review',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Paid twice',
+        body: 'I think I submitted my request twice. Can you check?',
+        expect: {
+          tag: 'duplicate_submission',
+          actions: [],
+          reply: null,
+          queue: 'REVIEW',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'duplicate-unknown-sender',
+    tag: 'duplicate_submission',
+    title: 'Unknown sender asks about a duplicate and is asked for a reference',
+    patient: 'stranger',
+    turns: [
+      {
+        subject: 'Double request',
+        body: 'Did I submit two requests? I am not sure the first one went through.',
+        expect: {
+          tag: 'duplicate_submission',
+          actions: [],
+          reply: 'ask_reference',
+          queue: null,
+          status: 'WAITING_PATIENT',
+        },
+      },
+    ],
+  },
+  {
+    id: 'general-question-faq-match',
+    tag: 'general_question',
+    title: 'Question answered word for word from the FAQ',
+    patient: 'stranger',
+    turns: [
+      {
+        subject: 'Question',
+        body: 'How quickly will I get my note after I submit the form?',
+        faqIds: ['delivery_time'],
+        expect: {
+          tag: 'general_question',
+          actions: [],
+          reply: 'faq_answer',
+          queue: null,
+          status: 'OPEN',
+        },
+      },
+    ],
+  },
+  {
+    id: 'general-question-no-match',
+    tag: 'general_question',
+    title: 'Question with no FAQ answer goes to review',
+    patient: 'stranger',
+    turns: [
+      {
+        subject: 'Question',
+        body: 'Can I bring my dog to your office?',
+        faqIds: [],
+        expect: {
+          tag: 'general_question',
+          actions: [],
+          reply: null,
+          queue: 'REVIEW',
+          status: 'WAITING_DOCTOR',
         },
       },
     ],

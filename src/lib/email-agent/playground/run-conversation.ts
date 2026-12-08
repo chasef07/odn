@@ -1,5 +1,11 @@
+import { addDays, formatDateOnly, now, todayET, type DateOnly } from '@/lib/dates'
 import type { Mode } from '../types'
-import type { Conversation, ConversationTurn, TurnExpectation } from './conversations'
+import {
+  DAYS_AGO,
+  type Conversation,
+  type ConversationTurn,
+  type TurnExpectation,
+} from './conversations'
 import { PLAYGROUND_PATIENTS, STRANGER_EMAIL } from './fixtures'
 import { seedPlaygroundPatients } from './patients'
 import {
@@ -40,7 +46,9 @@ export async function runConversation(
   const patient = patientFor(conversation)
   const turns: TurnCheck[] = []
   let caseId: string | null = null
-  for (const turn of conversation.turns) {
+  const today = todayET(now())
+  for (const scripted of conversation.turns) {
+    const turn = renderTurn(scripted, today)
     const message = { ...patient, subject: turn.subject, bodyText: turn.body }
     const result = await runPlaygroundTurn(caseId, message, {
       mode: opts.mode ?? 'live',
@@ -60,6 +68,16 @@ export async function runConversation(
   const pass =
     turns.length === conversation.turns.length && turns.every((t) => t.mismatches.length === 0)
   return { id: conversation.id, pass, caseId, turns }
+}
+
+export function renderTurn(turn: ConversationTurn, today: DateOnly): ConversationTurn {
+  const day = (n: string) => addDays(today, -Number(n))
+  const text = (value: string) => value.replace(DAYS_AGO, (_, n: string) => formatDateOnly(day(n)))
+  const iso = (value: string) => value.replace(DAYS_AGO, (_, n: string) => day(n))
+  const extracted =
+    turn.extracted &&
+    Object.fromEntries(Object.entries(turn.extracted).map(([key, value]) => [key, iso(value)]))
+  return { ...turn, subject: text(turn.subject), body: text(turn.body), extracted }
 }
 
 function actualOf(result: Extract<PlaygroundTurn, { ok: true }>): TurnExpectation {

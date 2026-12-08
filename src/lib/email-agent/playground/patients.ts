@@ -41,7 +41,13 @@ function day(value: string): DateOnly {
 export async function seedPlaygroundPatients(adminId: string): Promise<SeededPatient[]> {
   const seeded: SeededPatient[] = []
   for (const key of PLAYGROUND_PATIENT_KEYS) {
-    const submission = await seedOne(key, { adminId, at: now() })
+    const fixture = PLAYGROUND_PATIENTS[key]
+    const copies = 'copies' in fixture ? fixture.copies : 1
+    const review = { adminId, at: now() }
+    for (let copy = 2; copy <= copies; copy++) {
+      await seedOne(key, `${PLAYGROUND_PAYMENT_PREFIX}${key}_${copy}`, review)
+    }
+    const submission = await seedOne(key, `${PLAYGROUND_PAYMENT_PREFIX}${key}`, review)
     seeded.push({
       key,
       submissionId: submission.id,
@@ -54,10 +60,10 @@ export async function seedPlaygroundPatients(adminId: string): Promise<SeededPat
 
 async function seedOne(
   key: PlaygroundPatientKey,
+  paymentIntent: string,
   review: { adminId: string; at: Instant }
 ): Promise<Submission> {
   const fixture = PLAYGROUND_PATIENTS[key]
-  const paymentIntent = `${PLAYGROUND_PAYMENT_PREFIX}${key}`
   const previous = await findSubmissionIdForPaymentIntent(paymentIntent)
   if (previous) await deleteSubmissionById(previous.id)
 

@@ -11,6 +11,7 @@ type PatientFixture = {
   dateOfBirth: string
   status: SubmissionStatus
   lastSystemEmail: 'maybe' | 'approval' | 'denial' | 'payment'
+  copies?: number
 }
 
 export const PLAYGROUND_PATIENTS = {
@@ -58,6 +59,16 @@ export const PLAYGROUND_PATIENTS = {
     dateOfBirth: '2000-04-20',
     status: 'APPROVED',
     lastSystemEmail: 'approval',
+  },
+  duplicate: {
+    label: 'Two PENDING_REVIEW requests from one address',
+    email: 'duplicate.playground@example.com',
+    firstName: 'Fake',
+    lastName: 'Duplicate',
+    dateOfBirth: '1992-11-08',
+    status: 'PENDING_REVIEW',
+    lastSystemEmail: 'payment',
+    copies: 2,
   },
 } as const satisfies Record<string, PatientFixture>
 

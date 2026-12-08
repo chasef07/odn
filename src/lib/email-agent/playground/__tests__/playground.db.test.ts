@@ -8,6 +8,7 @@ import {
 import { listCaseChangeRequests, listCaseMessages } from '@/db/support-cases'
 import { parseDateOnly } from '@/lib/dates'
 import type { ReissuePurpose } from '@/lib/email-agent/actions/reissue-note'
+import type { ReplyDetails } from '@/lib/email-agent/extract-reply'
 import { INTENT_TAGS, type IntentTag } from '@/lib/email-agent/classify'
 import { CONVERSATIONS, type ConversationTurn } from '../conversations'
 import {
@@ -29,7 +30,8 @@ vi.mock('resend', () => ({
     emails = { send: resend.send }
   },
 }))
-vi.mock('@/lib/pdf/generate-pdf', () => ({
+vi.mock('@/lib/pdf/generate-pdf', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/pdf/generate-pdf')>()),
   generateDoctorNotePDF: vi.fn(async () => Buffer.from('%PDF-fake')),
   generatePDFFilename: vi.fn((id: string) => `doctors-note-${id.slice(0, 8)}.pdf`),
 }))
@@ -59,6 +61,11 @@ function fakeModels(turn: ConversationTurn): ModelDeps {
       lastName: extracted.lastName ?? null,
       dateOfBirth: day(extracted.dateOfBirth),
     }),
+    extractReplyDetails: async () => ({
+      firstDay: day(extracted.firstDay),
+      followUp: (extracted.followUp ?? null) as ReplyDetails['followUp'],
+    }),
+    selectFaqEntries: async () => turn.faqIds ?? [],
     extractCorrection: async () => ({
       newDateOfBirth: day(extracted.newDateOfBirth),
       newPurpose: (extracted.newPurpose ?? null) as ReissuePurpose | 'other' | null,
@@ -87,7 +94,7 @@ describe('seedPlaygroundPatients', () => {
     const first = await seedPlaygroundPatients(adminId)
     const second = await seedPlaygroundPatients(adminId)
 
-    expect(await countSubmissions()).toBe(PLAYGROUND_PATIENT_KEYS.length)
+    expect(await countSubmissions()).toBe(PLAYGROUND_PATIENT_KEYS.length + 1)
     expect(second.map((p) => p.key)).toEqual(PLAYGROUND_PATIENT_KEYS)
     for (const patient of second) {
       const fixture = PLAYGROUND_PATIENTS[patient.key]

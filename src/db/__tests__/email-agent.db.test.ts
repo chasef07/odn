@@ -31,6 +31,7 @@ async function seedSubmission(
       | 'patientFirstName'
       | 'patientLastName'
       | 'patientDateOfBirth'
+      | 'denialReason'
       | 'createdAt'
     >
   > = {}
@@ -103,9 +104,18 @@ describe('findEmailAgentSubmissionsByReference', () => {
         maybeReason: null,
         maybeApprovedDays: null,
         maybeEmailSentAt: null,
+        denialReason: null,
         createdAt: createdOn(1),
       },
     ])
+  })
+
+  it('returns the denial reason on file', async () => {
+    await seedSubmission('914645e0-aaaa', { status: 'DENIED', denialReason: '7+ days' })
+
+    const [row] = await findEmailAgentSubmissionsByReference(SENDER, '914645E0')
+
+    expect(row).toMatchObject({ status: 'DENIED', denialReason: '7+ days' })
   })
 
   it('matches the reference only at the start of the id', async () => {

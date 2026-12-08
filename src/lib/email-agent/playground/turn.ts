@@ -8,9 +8,14 @@ import { handleCaseMessage, type CaseRefusal } from '../cases'
 import { liveDeps } from '../pipeline'
 import type { InboundEmail, Mode, Outcome, WorkflowDeps } from '../types'
 import { REISSUE_TAGS } from '../workflows/reissue'
+import { REPLY_ONLY_TAGS } from '../workflows/reply-only'
 import { recordingMailer, type RecordedEmail } from './recording-mailer'
 
-export const WORKFLOW_TAGS: readonly IntentTag[] = ['note_status', ...REISSUE_TAGS]
+export const WORKFLOW_TAGS: readonly IntentTag[] = [
+  'note_status',
+  ...REISSUE_TAGS,
+  ...REPLY_ONLY_TAGS,
+]
 
 export const PLAYGROUND_GATE: GateConfig = {
   thresholds: Object.fromEntries(INTENT_TAGS.map((tag) => [tag, 0.7])) as Record<IntentTag, number>,
@@ -22,7 +27,12 @@ export const RECORDED_SENDER = 'OnlineDoctorNote (recorded by the playground, no
 
 export type ModelDeps = Pick<
   WorkflowDeps,
-  'checkSafety' | 'classifyIntent' | 'extract' | 'extractCorrection'
+  | 'checkSafety'
+  | 'classifyIntent'
+  | 'extract'
+  | 'extractCorrection'
+  | 'extractReplyDetails'
+  | 'selectFaqEntries'
 >
 export type ModelCall = { name: keyof ModelDeps; ms: number }
 
@@ -121,5 +131,7 @@ function timed(deps: WorkflowDeps, calls: ModelCall[]): WorkflowDeps {
     classifyIntent: time('classifyIntent', deps.classifyIntent),
     extract: time('extract', deps.extract),
     extractCorrection: time('extractCorrection', deps.extractCorrection),
+    extractReplyDetails: time('extractReplyDetails', deps.extractReplyDetails),
+    selectFaqEntries: time('selectFaqEntries', deps.selectFaqEntries),
   }
 }

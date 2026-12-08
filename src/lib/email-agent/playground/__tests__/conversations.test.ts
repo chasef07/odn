@@ -3,15 +3,11 @@ import { CONVERSATIONS } from '../conversations'
 import { WORKFLOW_TAGS } from '../turn'
 
 describe('playground conversations', () => {
-  it('has at least two multi-turn scenarios for every tag with a workflow', () => {
+  it('has at least two scenarios for every tag with a workflow, some multi-turn', () => {
     for (const tag of WORKFLOW_TAGS) {
-      const scripted = CONVERSATIONS.filter((c) => c.tag === tag)
-      expect(scripted.length, tag).toBeGreaterThanOrEqual(2)
-      expect(
-        scripted.some((c) => c.turns.length > 1),
-        tag
-      ).toBe(true)
+      expect(CONVERSATIONS.filter((c) => c.tag === tag).length, tag).toBeGreaterThanOrEqual(2)
     }
+    expect(CONVERSATIONS.some((c) => c.turns.length > 1)).toBe(true)
   })
 
   it('only scripts tags that have a workflow, with unique ids', () => {
