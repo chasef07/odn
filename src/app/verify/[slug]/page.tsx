@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { AlertCircle, Check, ShieldCheck } from 'lucide-react'
 import { findNoteVerificationBySlug } from '@/db/note-verifications'
 import { dateOnlyFromUtcDate, formatDateOnly } from '@/lib/dates'
+import { isNoteVerificationValid } from '@/lib/note-verification'
 import { localizePath, translate, translateReactTree, type Locale } from '@/lib/i18n'
 
 type PageProps = {
@@ -64,12 +65,7 @@ export default async function VerifySlugPage({ params, locale = 'en' }: PageProp
 
   const { slug } = await params
   const verification = await getVerification(slug)
-  const isValid =
-    verification &&
-    verification.status === 'ACTIVE' &&
-    !verification.revokedAt &&
-    verification.submission.status === 'APPROVED' &&
-    !verification.submission.refundedAt
+  const isValid = verification && isNoteVerificationValid(verification)
 
   const formatDate = (value: Date) => formatDateOnly(dateOnlyFromUtcDate(value), 'long', locale)
 
