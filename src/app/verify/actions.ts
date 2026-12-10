@@ -3,7 +3,7 @@
 import { headers } from 'next/headers'
 import { redirect } from 'next/navigation'
 import { findNoteVerificationByMedicalRecordNumber } from '@/db/note-verifications'
-import { normalizeMedicalRecordNumber } from '@/lib/note-verification'
+import { isNoteVerificationValid, normalizeMedicalRecordNumber } from '@/lib/note-verification'
 import { checkVerificationLookupLimit, getRateLimitKey } from '@/lib/verification-rate-limit'
 import { localizePath } from '@/lib/i18n'
 
@@ -41,13 +41,7 @@ export async function lookupMedicalRecord(
 
   const verification = await findNoteVerificationByMedicalRecordNumber(medicalRecordNumber)
 
-  if (
-    !verification ||
-    verification.status !== 'ACTIVE' ||
-    verification.revokedAt ||
-    verification.submission.status !== 'APPROVED' ||
-    verification.submission.refundedAt
-  ) {
+  if (!verification || !isNoteVerificationValid(verification)) {
     return { error: GENERIC_ERROR }
   }
 

@@ -59,48 +59,30 @@ export async function createNoteVerificationWithUniqueIdentifiers(
   throw new Error('Failed to create a unique note verification record')
 }
 
+const verificationDetailKeys = [
+  'medicalRecordNumber',
+  'status',
+  'revokedAt',
+  'issueDate',
+  'patientInitials',
+  'firstDayOff',
+  'lastDayOff',
+  'returnGuidance',
+  'physicianName',
+  'physicianCredentials',
+  'physicianNpi',
+  'licenseState',
+  'licenseNumber',
+] as const
+
+type NoteVerificationDetails = Pick<NoteVerification, (typeof verificationDetailKeys)[number]> &
+  VerificationSubmissionState
+
 export async function findNoteVerificationBySlug(
   verificationSlug: string
-): Promise<
-  | (Pick<
-      NoteVerification,
-      | 'medicalRecordNumber'
-      | 'status'
-      | 'revokedAt'
-      | 'issueDate'
-      | 'patientInitials'
-      | 'firstDayOff'
-      | 'lastDayOff'
-      | 'returnGuidance'
-      | 'physicianName'
-      | 'physicianCredentials'
-      | 'physicianNpi'
-      | 'licenseState'
-      | 'licenseNumber'
-    > &
-      VerificationSubmissionState)
-  | null
-> {
+): Promise<NoteVerificationDetails | null> {
   const row = await db.one(
-    sql`SELECT ${select(
-      noteVerifications,
-      [
-        'medicalRecordNumber',
-        'status',
-        'revokedAt',
-        'issueDate',
-        'patientInitials',
-        'firstDayOff',
-        'lastDayOff',
-        'returnGuidance',
-        'physicianName',
-        'physicianCredentials',
-        'physicianNpi',
-        'licenseState',
-        'licenseNumber',
-      ],
-      { alias: 'v' }
-    )}, ${submissionState}
+    sql`SELECT ${select(noteVerifications, verificationDetailKeys, { alias: 'v' })}, ${submissionState}
     FROM note_verifications v
     JOIN submissions s ON s.id = v.submission_id
     WHERE v.verification_slug = ${verificationSlug}`
@@ -110,13 +92,9 @@ export async function findNoteVerificationBySlug(
 
 export async function findNoteVerificationByMedicalRecordNumber(
   medicalRecordNumber: string
-): Promise<
-  | (Pick<NoteVerification, 'verificationSlug' | 'status' | 'revokedAt'> &
-      VerificationSubmissionState)
-  | null
-> {
+): Promise<(NoteVerificationDetails & Pick<NoteVerification, 'verificationSlug'>) | null> {
   const row = await db.one(
-    sql`SELECT ${select(noteVerifications, ['verificationSlug', 'status', 'revokedAt'], { alias: 'v' })}, ${submissionState}
+    sql`SELECT ${select(noteVerifications, [...verificationDetailKeys, 'verificationSlug'], { alias: 'v' })}, ${submissionState}
     FROM note_verifications v
     JOIN submissions s ON s.id = v.submission_id
     WHERE v.medical_record_number = ${medicalRecordNumber}`

@@ -5,6 +5,7 @@ import {
   getConfiguredPhysician,
   getPatientInitials,
   getReturnGuidance,
+  isNoteVerificationValid,
   normalizeMedicalRecordNumber,
   parseIssueDateInput,
 } from '@/lib/note-verification'
@@ -85,5 +86,35 @@ describe('verification lookup rate limit', () => {
 
     expect(checkVerificationLookupLimit(key, now)).toBe(false)
     expect(checkVerificationLookupLimit(key, now + 10 * 60 * 1000 + 1)).toBe(true)
+  })
+})
+
+describe('isNoteVerificationValid', () => {
+  const valid = {
+    status: 'ACTIVE' as const,
+    revokedAt: null,
+    submission: { status: 'APPROVED' as const, refundedAt: null },
+  }
+
+  it('accepts an active, unrevoked verification of an approved, unrefunded submission', () => {
+    expect(isNoteVerificationValid(valid)).toBe(true)
+  })
+
+  it.each([
+    ['a revoked status', { ...valid, status: 'REVOKED' as const }],
+    ['a revocation time', { ...valid, revokedAt: new Date('2026-04-07T15:30:00.000Z') }],
+    [
+      'a submission that is not approved',
+      { ...valid, submission: { ...valid.submission, status: 'DENIED' as const } },
+    ],
+    [
+      'a refunded submission',
+      {
+        ...valid,
+        submission: { ...valid.submission, refundedAt: new Date('2026-04-08T00:00:00.000Z') },
+      },
+    ],
+  ])('rejects %s', (_label, verification) => {
+    expect(isNoteVerificationValid(verification)).toBe(false)
   })
 })

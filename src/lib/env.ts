@@ -51,6 +51,7 @@ const schema = {
   STRIPE_FRIENDS_FAMILY_PRICE_ID: priceId.optional(),
   STRIPE_DOCTOR_10_PRICE_ID: priceId.optional(),
   CRON_SECRET: nonEmpty,
+  VOICE_AGENT_SECRET: nonEmpty.optional(),
   BETTER_AUTH_SECRET: nonEmpty,
   BETTER_AUTH_URL: z.url(),
   GOOGLE_CLIENT_ID: nonEmpty,
