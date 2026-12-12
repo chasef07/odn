@@ -102,7 +102,7 @@ export function renderTurn(turn: ConversationTurn, today: DateOnly): Conversatio
 function actualOf(result: Extract<PlaygroundTurn, { ok: true }>): TurnExpectation {
   const { outcome } = result
   return {
-    tag: outcome.intent?.tag ?? null,
+    tag: outcome.workflow?.tag ?? null,
     actions: outcome.actions.map((action) => action.name),
     reply: outcome.reply?.templateId ?? null,
     queue: result.recorded

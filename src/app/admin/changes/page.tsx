@@ -1,8 +1,9 @@
 import Link from 'next/link'
 import { AdminPageShell } from '@/components/admin/AdminPageShell'
 import { ChangeRequestButtons } from '@/components/admin/ChangeRequestButtons'
+import { listKnowledgeGaps } from '@/db/knowledge-gaps'
 import { listChangeRequests } from '@/db/support-cases'
-import type { ChangeRequest } from '@/db/types'
+import type { ChangeRequest, KnowledgeGap } from '@/db/types'
 import { requireAdminSession } from '@/lib/admin-session'
 import { formatInstantET, instantOf } from '@/lib/dates'
 
@@ -10,9 +11,10 @@ export const dynamic = 'force-dynamic'
 
 export default async function ChangesForReviewPage() {
   const admin = await requireAdminSession()
-  const [pending, needsInfo] = await Promise.all([
+  const [pending, needsInfo, gaps] = await Promise.all([
     listChangeRequests('PENDING'),
     listChangeRequests('NEEDS_INFO'),
+    listKnowledgeGaps(),
   ])
 
   return (
@@ -24,6 +26,7 @@ export default async function ChangesForReviewPage() {
       </p>
       <RequestList title="Pending" requests={pending} canAskForInfo />
       <RequestList title="Waiting for more info" requests={needsInfo} canAskForInfo={false} />
+      <KnowledgeGapList gaps={gaps} />
     </AdminPageShell>
   )
 }
@@ -72,6 +75,35 @@ function RequestList({
                 </Link>
               </div>
               <ChangeRequestButtons requestId={request.id} canAskForInfo={canAskForInfo} />
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
+function KnowledgeGapList({ gaps }: { gaps: KnowledgeGap[] }) {
+  return (
+    <section className="mb-8">
+      <h2 className="mb-1 text-lg font-semibold">Knowledge gaps ({gaps.length})</h2>
+      <p className="text-muted-foreground mb-3 text-sm">
+        Questions the knowledge base could not answer, so the agent handed them off. Add an answer
+        to the knowledge base to let the agent answer them next time.
+      </p>
+      {gaps.length === 0 ? (
+        <p className="text-muted-foreground text-sm">Nothing here.</p>
+      ) : (
+        <ul className="flex flex-col gap-3">
+          {gaps.map((gap) => (
+            <li key={gap.id} className="rounded-lg border bg-white p-4 shadow-sm">
+              <p className="text-muted-foreground mb-1 text-sm">
+                {formatInstantET(instantOf(gap.createdAt))}
+              </p>
+              <p className="mb-2 whitespace-pre-wrap">{gap.question}</p>
+              <Link href={`/admin/cases/${gap.caseId}`} className="text-sm underline">
+                Case transcript
+              </Link>
             </li>
           ))}
         </ul>

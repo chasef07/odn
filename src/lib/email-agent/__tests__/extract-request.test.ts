@@ -60,6 +60,14 @@ describe('validateRequestDetails', () => {
   it('turns blank text into null', () => {
     expect(validateRequestDetails({ ...raw, diagnosis: '  ' }, EMAIL).diagnosis).toBeNull()
   })
+
+  it.each(['none', 'No', 'NULL', ' n/a '])('turns the placeholder %j into null', (placeholder) => {
+    expect(validateRequestDetails({ ...raw, diagnosis: placeholder }, EMAIL).diagnosis).toBeNull()
+  })
+
+  it('keeps text that only starts like a placeholder', () => {
+    expect(validateRequestDetails({ ...raw, diagnosis: 'Nausea' }, EMAIL).diagnosis).toBe('Nausea')
+  })
 })
 
 describe('threadText', () => {

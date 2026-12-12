@@ -2,7 +2,7 @@ import type { RecordedTurn } from '@/db/support-case-lifecycle'
 import { addCaseMessage } from '@/db/support-cases'
 import { SUPPORT_MESSAGE_DIRECTION, type SupportCaseStatus } from '@/db/types'
 import { now } from '@/lib/dates'
-import { INTENT_TAGS, type GateConfig, type IntentTag } from '@/lib/email-agent/classify'
+import { DATE_TAGS, INTENT_TAGS, type GateConfig, type IntentTag } from '@/lib/email-agent/classify'
 import { logger } from '@/lib/logger'
 import { handleCaseMessage, type CaseRefusal } from '../cases'
 import { liveDeps } from '../pipeline'
@@ -24,6 +24,7 @@ export const PLAYGROUND_GATE: GateConfig = {
   thresholds: Object.fromEntries(INTENT_TAGS.map((tag) => [tag, 0.7])) as Record<IntentTag, number>,
   margin: 0.2,
   enabled: [...WORKFLOW_TAGS],
+  families: [DATE_TAGS],
 }
 
 export const LIVE_SENDER_REFUSED =
@@ -38,8 +39,10 @@ export type ModelDeps = Pick<
   | 'extract'
   | 'extractCorrection'
   | 'extractReplyDetails'
-  | 'selectFaqEntries'
   | 'extractRequest'
+  | 'judgeKnowledge'
+  | 'answerFromKnowledge'
+  | 'clarify'
 >
 export type ModelCall = { name: keyof ModelDeps; ms: number }
 
@@ -125,11 +128,11 @@ function describeRefusal(refusal: CaseRefusal): string {
 }
 
 function timed(deps: WorkflowDeps, calls: ModelCall[]): WorkflowDeps {
-  function time<A, R>(name: ModelCall['name'], call: (arg: A) => Promise<R>) {
-    return async (arg: A) => {
+  function time<A extends unknown[], R>(name: ModelCall['name'], call: (...args: A) => Promise<R>) {
+    return async (...args: A) => {
       const started = performance.now()
       try {
-        return await call(arg)
+        return await call(...args)
       } finally {
         calls.push({ name, ms: Math.round(performance.now() - started) })
       }
@@ -142,7 +145,9 @@ function timed(deps: WorkflowDeps, calls: ModelCall[]): WorkflowDeps {
     extract: time('extract', deps.extract),
     extractCorrection: time('extractCorrection', deps.extractCorrection),
     extractReplyDetails: time('extractReplyDetails', deps.extractReplyDetails),
-    selectFaqEntries: time('selectFaqEntries', deps.selectFaqEntries),
     extractRequest: time('extractRequest', deps.extractRequest),
+    judgeKnowledge: time('judgeKnowledge', deps.judgeKnowledge),
+    answerFromKnowledge: time('answerFromKnowledge', deps.answerFromKnowledge),
+    clarify: time('clarify', deps.clarify),
   }
 }

@@ -24,6 +24,7 @@ export type RequestDetails = {
   dayToChange: (typeof DAYS_TO_CHANGE)[number] | null
   firstDay: DateOnly | null
   lastDay: DateOnly | null
+  aboutIssueDate: boolean | null
   diagnosis: string | null
   diagnosisAuthorized: boolean | null
   authorizationQuote: string | null
@@ -43,6 +44,7 @@ export const NO_DETAILS: RequestDetails = {
   dayToChange: null,
   firstDay: null,
   lastDay: null,
+  aboutIssueDate: null,
   diagnosis: null,
   diagnosisAuthorized: null,
   authorizationQuote: null,
@@ -73,6 +75,12 @@ const requestSchema = z.object({
     ),
   firstDay: text('The first day the patient wants the note to excuse, as YYYY-MM-DD.'),
   lastDay: text('The last day the patient wants the note to excuse, as YYYY-MM-DD.'),
+  aboutIssueDate: z
+    .boolean()
+    .nullable()
+    .describe(
+      'true if the patient asks about, or asks to change, the date the note was issued or the evaluation date printed on it. false if they mean the days the note excuses or covers, for example when they say the dates on the note are wrong. null if they mention no date on the note.'
+    ),
   diagnosis: text('The diagnosis or condition the patient wants on the note.'),
   diagnosisAuthorized: z
     .boolean()
@@ -84,13 +92,13 @@ const requestSchema = z.object({
     'The exact words, copied from a patient message, in which the patient says they still want the diagnosis included.'
   ),
   refundReason: z
-    .enum([...REFUND_REASONS, 'none'])
+    .enum(['none', ...REFUND_REASONS])
     .describe(
-      'Why the patient asks for a refund or their money back: no_longer_needed (they do not need the note any more), denied_wants_changes (we denied the request and they want something changed), denied_wants_money_back (we denied the request and they want their money back), duplicate_charge (charged twice), other (another stated reason), or none (no refund asked, or no reason given).'
+      'none unless the patient\'s own words say why they want a refund; "I want a refund" with no reason is none. Otherwise why the patient asks for a refund or their money back: no_longer_needed (they do not need the note any more), denied_wants_changes (we denied the request and they want something changed), denied_wants_money_back (we denied the request and they want their money back), duplicate_charge (charged twice), other (another stated reason), or none (no refund asked, or no reason given).'
     ),
   refundDetails: text('Any detail the patient gives about the refund request, in one sentence.'),
   maybeAnswerSummary: text(
-    'When the patient gives the symptoms, dates or other details the doctor asked them for, a short factual summary of what they said.'
+    'When the patient answers the question the doctor asked them in our earlier message, or gives the symptoms, dates or other details the doctor asked for, a short factual summary of their answer. null when the message gives no answer, for example when it only says they got our email.'
   ),
   employerFeedback: text(
     'What the employer, school or other party said about why they did not accept the note.'
@@ -133,6 +141,7 @@ export function validateRequestDetails(raw: RawDetails, email: InboundEmail): Re
     dayToChange: oneOf(DAYS_TO_CHANGE, raw.dayToChange),
     firstDay: day(raw.firstDay),
     lastDay: day(raw.lastDay),
+    aboutIssueDate: raw.aboutIssueDate,
     diagnosis: nonEmpty(raw.diagnosis),
     diagnosisAuthorized: raw.diagnosisAuthorized,
     authorizationQuote: patientWrote(raw.authorizationQuote, email),
@@ -180,9 +189,11 @@ function day(value: string | null): DateOnly | null {
   return value === null ? null : parseDateOnly(value.trim())
 }
 
+const NO_VALUE = new Set(['', 'none', 'no', 'null', 'n/a'])
+
 function nonEmpty(value: string | null): string | null {
   const trimmed = value?.trim() ?? ''
-  return trimmed === '' ? null : trimmed
+  return NO_VALUE.has(trimmed.toLowerCase()) ? null : trimmed
 }
 
 function oneOf<T extends string>(allowed: readonly T[], value: string): T | null {

@@ -13,6 +13,7 @@ import {
   processEmail,
   type CaseRequest,
   type EmailAttachment,
+  type CaseState,
   type HistoryMessage,
   type InboundEmail,
   type Outcome,
@@ -21,8 +22,8 @@ import {
 } from '../pipeline'
 import { MAX_ASKS, QUEUE_TAGS, type QueueTag } from '../workflows/queue'
 import { renderTemplate } from '../templates'
-import { BANNED_PROMISES } from './banned-promises'
-import { reissueFakes } from './reissue-fakes'
+import { BANNED_PROMISES } from '../banned-promises'
+import { knowledgeFakes, reissueFakes } from './reissue-fakes'
 
 const SENDER = 'sam.sample@example.com'
 const SUBMISSION_ID = 'c0ffee00-0000-4000-8000-000000000001'
@@ -80,6 +81,8 @@ function submission(overrides: Partial<EmailAgentSubmission> = {}): EmailAgentSu
     firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
     lastDayOff: new Date('2026-12-03T00:00:00.000Z'),
     denialReason: null,
+    state: 'CA',
+    notePurpose: 'work',
     createdAt: instantOf(at('2026-12-01T15:00:00.000Z')),
     ...overrides,
   }
@@ -108,8 +111,8 @@ function deps(tag: QueueTag, turn: Turn, world: World) {
     getActiveVerification: vi.fn(async () => null),
     resendNote: vi.fn(async (input: { submissionId: string; verificationId: string }) => input),
     now: vi.fn(() => at(NOW)),
-    extractReplyDetails: vi.fn(async () => ({ firstDay: null, followUp: null })),
-    selectFaqEntries: vi.fn(async () => []),
+    extractReplyDetails: vi.fn(async () => ({ followUp: null })),
+    ...knowledgeFakes(),
     ...reissueFakes(),
   } satisfies WorkflowDeps
 }
@@ -117,6 +120,7 @@ function deps(tag: QueueTag, turn: Turn, world: World) {
 async function converse(tag: QueueTag, turns: Turn[], world: World = {}): Promise<Outcome[]> {
   const history: HistoryMessage[] = []
   const outcomes: Outcome[] = []
+  let caseState: CaseState | undefined
   for (const [index, turn] of turns.entries()) {
     const email: InboundEmail = {
       gmailMessageId: `msg_${index}`,
@@ -129,6 +133,7 @@ async function converse(tag: QueueTag, turns: Turn[], world: World = {}): Promis
       history: [...history],
       attachments: turn.attachments,
       requests: world.requests,
+      ...(caseState && { caseState }),
     }
     const outcome = await processEmail(email, deps(tag, turn, world), {
       mode: 'dry-run',
@@ -143,6 +148,11 @@ async function converse(tag: QueueTag, turns: Turn[], world: World = {}): Promis
       sentAt: NOW,
     })
     if (outcome.reply) history.push({ from: 'us', text: outcome.reply.text, sentAt: NOW })
+    caseState = {
+      status: outcome.patientCase.status,
+      tag: outcome.workflow?.tag ?? null,
+      lastReply: outcome.reply?.templateId ?? null,
+    }
   }
   return outcomes
 }
@@ -416,6 +426,19 @@ describe('maybe_reply', () => {
     })
   })
 
+  it("queues the patient's own words when they reply to the repeated question with no summary", async () => {
+    const outcomes = await converse(
+      'maybe_reply',
+      [{ body: 'Hi, got your email.' }, { body: 'One note, for work.' }],
+      { rows: { email: [maybe] } }
+    )
+    asks(outcomes[0], 'maybe_repeat')
+    expect(queued(outcomes[1], 'queued_maybe_reply')).toMatchObject({
+      kind: 'MAYBE_REPLY',
+      summary: 'Patient replied: One note, for work.',
+    })
+  })
+
   it('hands an answer on a request that is not in MAYBE to Jason', async () => {
     const [outcome] = await converse('maybe_reply', [
       { body: 'Here is my answer.', details: { maybeAnswerSummary: 'Cough.' } },
@@ -476,6 +499,20 @@ describe('employer_declined', () => {
     expect(queued(outcomes[1], 'queued_review')).toMatchObject({
       kind: 'REVIEW',
       proposed: { employerFeedback: null, requestedChange: 'note on letterhead' },
+    })
+  })
+
+  it('reads a requested change after the feedback question as another change', async () => {
+    const outcomes = await converse('employer_declined', [
+      { body: 'School rejected it.' },
+      {
+        body: 'They want it to say I cannot do gym class.',
+        details: { requestedChange: 'say the patient cannot do gym class' },
+      },
+    ])
+    expect(queued(outcomes[1], 'queued_review')).toMatchObject({
+      kind: 'REVIEW',
+      proposed: { requestedChange: 'say the patient cannot do gym class' },
     })
   })
 
@@ -630,6 +667,31 @@ describe('requests already on the case', () => {
       expect(outcome.reply?.templateId).toBe(templateId)
     }
   )
+
+  it('answers a follow-up that gives no details with the status of the latest request of its kind', async () => {
+    const [outcome] = await converse('extension', [{ body: 'Any update on extending my note?' }], {
+      requests: [
+        { kind: 'EXTENSION', proposed: {}, status: 'PENDING' },
+        { kind: 'EXTENSION', proposed: {}, status: 'APPROVED' },
+      ],
+    })
+    expect(outcome.reply?.templateId).toBe('request_approved')
+    expect(outcome.queue).toBeNull()
+  })
+
+  it('answers a follow-up whose details would only lead to a question with the latest status', async () => {
+    const [outcome] = await converse(
+      'extension',
+      [
+        {
+          body: 'Any update on extending my note?',
+          details: { extensionReason: 'flu', symptomsContinue: true },
+        },
+      ],
+      { requests: [{ kind: 'EXTENSION', proposed: {}, status: 'DECLINED' }] }
+    )
+    expect(outcome.reply?.templateId).toBe('request_declined')
+  })
 
   it('queues a new request when the values differ', async () => {
     const [outcome] = await converse(

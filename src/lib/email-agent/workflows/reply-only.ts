@@ -1,8 +1,8 @@
 import type { EmailAgentSubmission } from '@/db/email-agent'
 import { SubmissionStatus, type DenialReason } from '@/db/types'
-import { formatDateOnly, inclusiveDayCount, instantOf, todayET } from '@/lib/dates'
-import { faqAnswerText } from '../faq'
-import type { InboundEmail, WorkflowDeps, WorkflowResult } from '../types'
+import { inclusiveDayCount, instantOf, todayET, type DateOnly } from '@/lib/dates'
+import { ANSWERED_THRESHOLD, chartSummary, refuseAnswer } from '../knowledge'
+import type { InboundEmail, KnowledgeGap, WorkflowDeps, WorkflowResult } from '../types'
 import type { ReplyDetails } from '../extract-reply'
 import { listSubmissions, replyOnly, senderAddress, toJason, verifySender } from './note-status'
 
@@ -31,7 +31,7 @@ export const DENIAL_EXPLANATIONS: Partial<Record<DenialReason, string>> = {
 type ReplyOnlyResult = WorkflowResult & { extracted: Record<string, unknown> }
 
 export async function runReplyOnly(
-  tag: ReplyOnlyTag,
+  tag: Exclude<ReplyOnlyTag, 'date_over_7_days'>,
   email: InboundEmail,
   deps: WorkflowDeps
 ): Promise<ReplyOnlyResult> {
@@ -46,9 +46,7 @@ export async function runReplyOnly(
     case 'accommodations':
       return { extracted: { ...details }, ...replyOnly('not_able_to_include') }
     case 'general_question':
-      return answerFromFaq(email, deps)
-    case 'date_over_7_days':
-      return withSubmission(email, deps, details, (submission) => excuseWindow(details, submission))
+      return answerFromKnowledgeBase(email, deps)
     case 'denied_followup':
       return withSubmission(email, deps, details, restateDenial)
     case 'duplicate_submission':
@@ -69,15 +67,8 @@ async function withSubmission(
   return { extracted, ...run(verification.submission) }
 }
 
-function excuseWindow(details: ReplyDetails, submission: EmailAgentSubmission): WorkflowResult {
-  if (details.firstDay === null) return toJason('first day not given')
-  const submittedOn = todayET(instantOf(submission.createdAt))
-  const daysBefore = inclusiveDayCount(details.firstDay, submittedOn) - 1
-  if (daysBefore <= PAST_DAYS_LIMIT) return toJason(`first day within ${PAST_DAYS_LIMIT} days`)
-  return replyOnly('cannot_excuse', {
-    submittedOn: formatDateOnly(submittedOn),
-    firstDay: formatDateOnly(details.firstDay),
-  })
+export function daysBeforeSubmission(day: DateOnly, submission: EmailAgentSubmission): number {
+  return inclusiveDayCount(day, todayET(instantOf(submission.createdAt))) - 1
 }
 
 function restateDenial(submission: EmailAgentSubmission): WorkflowResult {
@@ -102,8 +93,46 @@ async function checkDuplicate(
   return { extracted, ...replyOnly('duplicate_check', { submissions: listSubmissions(byEmail) }) }
 }
 
-async function answerFromFaq(email: InboundEmail, deps: WorkflowDeps): Promise<ReplyOnlyResult> {
-  const faqIds = await deps.selectFaqEntries(email)
-  if (faqIds.length === 0) return { extracted: { faqIds }, ...toJason('faq no match') }
-  return { extracted: { faqIds }, ...replyOnly('faq_answer', { answer: faqAnswerText(faqIds) }) }
+const MAX_GAP_LENGTH = 2000
+
+function gapOf(email: InboundEmail): KnowledgeGap {
+  return { question: email.bodyText.trim().slice(0, MAX_GAP_LENGTH) }
+}
+
+async function answerFromKnowledgeBase(
+  email: InboundEmail,
+  deps: WorkflowDeps
+): Promise<ReplyOnlyResult> {
+  const answered = await deps.judgeKnowledge(email)
+  if (answered < ANSWERED_THRESHOLD) {
+    return {
+      extracted: { answered },
+      ...toJason('knowledge gap'),
+      knowledgeGap: gapOf(email),
+    }
+  }
+  const written = await writeFromKnowledge(email, deps)
+  return { ...written, extracted: { answered, ...written.extracted } }
+}
+
+export async function writeFromKnowledge(
+  email: InboundEmail,
+  deps: WorkflowDeps
+): Promise<ReplyOnlyResult> {
+  const chart = await chartFor(email, deps)
+  const answer = await deps.answerFromKnowledge(email, chart)
+  const extracted = { answerable: answer.answerable }
+  if (!answer.answerable) {
+    return { extracted, ...toJason('knowledge base cannot answer'), knowledgeGap: gapOf(email) }
+  }
+  const refused = refuseAnswer(answer.reply, chart)
+  if (refused) return { extracted, ...toJason(`generated reply refused: ${refused}`) }
+  return { extracted, ...replyOnly('kb_answer', { answer: answer.reply.trim() }) }
+}
+
+async function chartFor(email: InboundEmail, deps: WorkflowDeps): Promise<string | null> {
+  const sender = senderAddress(email.from)
+  const byEmail = await deps.findSubmissions({ by: 'email', email: sender })
+  if (byEmail.length !== 1 || byEmail[0].email.trim().toLowerCase() !== sender) return null
+  return chartSummary(byEmail[0])
 }

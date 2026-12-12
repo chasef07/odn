@@ -96,6 +96,18 @@ export const INTENT_QUESTION: ChoiceQuestion<IntentTag> = {
   criteria: INTENT_CRITERIA,
 }
 
+export const KNOWLEDGE_QUESTION: NoulQuestion = {
+  type: 'noul',
+  instructions: `${THREAD_CONTEXT} state.knowledgeBase lists the only approved answers we may give. Is the question in the patient's newest message fully answered by one or more of the state.knowledgeBase entries, with no other information needed? Answer yes when a reply made only from the entries would answer the question or correct its premise, for example an entry saying there is no office answers a question about visiting the office. Answer no when an entry is only on a related topic.`,
+}
+
+export const DATE_TAGS = [
+  'issue_or_eval_date',
+  'date_over_7_days',
+  'dates_wrong',
+  'extension',
+] as const satisfies readonly IntentTag[]
+
 export function decisionState(input: ClassifyInput) {
   return { lastSystemEmail: input.lastSystemEmail, messages: input.messages }
 }

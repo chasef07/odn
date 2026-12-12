@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { reissueFakes } from './reissue-fakes'
+import { knowledgeFakes, reissueFakes } from './reissue-fakes'
 import type { SupportCase, SupportCaseMessage } from '@/db/types'
 import { parseInstant, type Instant } from '@/lib/dates'
 import { INTENT_TAGS, type GateConfig, type IntentTag } from '@/lib/email-agent/classify'
@@ -12,6 +12,7 @@ const db = vi.hoisted(() => ({
   listCaseMessages: vi.fn(),
   listCaseChangeRequests: vi.fn(),
   recordCaseTurn: vi.fn(),
+  recordKnowledgeGap: vi.fn(),
 }))
 
 vi.mock('@/db/support-cases', () => ({
@@ -21,6 +22,7 @@ vi.mock('@/db/support-cases', () => ({
 }))
 
 vi.mock('@/db/support-case-lifecycle', () => ({ recordCaseTurn: db.recordCaseTurn }))
+vi.mock('@/db/knowledge-gaps', () => ({ recordKnowledgeGap: db.recordKnowledgeGap }))
 
 const SENDER = 'pat.example@example.com'
 const NOW = '2026-12-07T15:05:00.000Z'
@@ -119,8 +121,8 @@ function fakeDeps(tag: IntentTag = 'note_status') {
       lastName: null,
       dateOfBirth: null,
     })),
-    extractReplyDetails: vi.fn(async () => ({ firstDay: null, followUp: null })),
-    selectFaqEntries: vi.fn(async () => []),
+    extractReplyDetails: vi.fn(async () => ({ followUp: null })),
+    ...knowledgeFakes(),
     findSubmissions: vi.fn(async () => []),
     getActiveVerification: vi.fn(async () => null),
     resendNote: vi.fn(async (input: { submissionId: string; verificationId: string }) => input),
@@ -201,7 +203,51 @@ describe('handleCaseMessage: history', () => {
 
     await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'dry-run', gate: GATE })
 
-    expect(deps.extract).toHaveBeenCalledWith({ ...MESSAGE, history: HISTORY, requests: [] })
+    expect(deps.extract).toHaveBeenCalledWith({
+      ...MESSAGE,
+      history: HISTORY,
+      requests: [],
+      caseState: { status: 'WAITING_PATIENT', tag: null, lastReply: null },
+    })
+  })
+
+  it('reads the workflow and reply of the latest stored outcome into the case state', async () => {
+    db.listCaseMessages.mockResolvedValue([
+      stored({ id: 'm1', outcome: { workflow: { tag: 'refund' }, reply: null } }),
+      stored({
+        id: 'm2',
+        direction: 'OUTBOUND',
+        outcome: {
+          workflow: { tag: 'note_status', by: 'model' },
+          reply: { templateId: 'ask_reference' },
+        },
+      }),
+      stored({ id: 'm3', direction: 'OUTBOUND', outcome: null }),
+    ])
+    const deps = fakeDeps()
+
+    await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'dry-run', gate: GATE })
+
+    expect(deps.extract).toHaveBeenCalledWith(
+      expect.objectContaining({
+        caseState: { status: 'WAITING_PATIENT', tag: 'note_status', lastReply: 'ask_reference' },
+      })
+    )
+  })
+
+  it('ignores a stored tag or template id that no longer exists', async () => {
+    db.listCaseMessages.mockResolvedValue([
+      stored({ outcome: { workflow: { tag: 'retired_tag' }, reply: { templateId: 'gone' } } }),
+    ])
+    const deps = fakeDeps()
+
+    await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'dry-run', gate: GATE })
+
+    expect(deps.extract).toHaveBeenCalledWith(
+      expect.objectContaining({
+        caseState: { status: 'WAITING_PATIENT', tag: null, lastReply: null },
+      })
+    )
   })
 
   it("gives the workflow the case's earlier requests with their status", async () => {
@@ -293,6 +339,26 @@ describe('handleCaseMessage: live', () => {
       }
     )
     expect(turn).toMatchObject({ ok: true, caseId: CASE.id })
+  })
+
+  it('records a knowledge gap on the case only in live mode', async () => {
+    const deps = { ...fakeDeps('general_question'), judgeKnowledge: vi.fn(async () => 0.1) }
+    const gate = { ...GATE, enabled: ['general_question' as const] }
+
+    await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'dry-run', gate })
+    expect(db.recordKnowledgeGap).not.toHaveBeenCalled()
+
+    await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'live', gate })
+    expect(db.recordKnowledgeGap).toHaveBeenCalledExactlyOnceWith({
+      caseId: CASE.id,
+      question: MESSAGE.bodyText,
+      at: at(NOW),
+    })
+  })
+
+  it('records no knowledge gap for a turn without one', async () => {
+    await handleCaseMessage(CASE.id, MESSAGE, fakeDeps(), { mode: 'live', gate: GATE })
+    expect(db.recordKnowledgeGap).not.toHaveBeenCalled()
   })
 
   it('writes nothing when a model call fails, so a retry starts clean', async () => {

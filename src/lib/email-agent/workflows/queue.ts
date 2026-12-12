@@ -76,9 +76,22 @@ export async function runQueueRequest(
 ): Promise<WorkflowResult> {
   const verification = await verifySender(email, identity, deps)
   if (!verification.verified) return verification.result
-  const request = { tag, email, submission: verification.submission, details }
+  return runQueueRequestFor(tag, email, verification.submission, details)
+}
 
-  switch (tag) {
+export function runQueueRequestFor(
+  tag: QueueTag,
+  email: InboundEmail,
+  submission: EmailAgentSubmission,
+  details: RequestDetails
+): WorkflowResult {
+  const request = { tag, email, submission, details }
+  const result = runTag(request)
+  return statusFollowUp(request, result) ?? result
+}
+
+function runTag(request: Request): WorkflowResult {
+  switch (request.tag) {
     case 'extension':
       return extension(request)
     case 'dates_wrong':
@@ -193,7 +206,7 @@ function refund(request: Request): WorkflowResult {
 function maybeReply(request: Request): WorkflowResult {
   const notMaybe = requireStatus(request, SubmissionStatus.MAYBE)
   if (notMaybe) return notMaybe
-  const summary = request.details.maybeAnswerSummary
+  const summary = request.details.maybeAnswerSummary ?? answerToOurQuestion(request.email)
   if (summary === null) return repeatMaybeQuestion(request.submission)
   return queue(request, 'queued_maybe_reply', {
     kind: 'MAYBE_REPLY',
@@ -203,12 +216,21 @@ function maybeReply(request: Request): WorkflowResult {
   })
 }
 
+const MAX_ANSWER_QUOTE = 2000
+
+function answerToOurQuestion(email: InboundEmail): string | null {
+  if (email.caseState?.lastReply !== 'maybe_repeat') return null
+  const text = email.bodyText.trim()
+  return text === '' ? null : `Patient replied: ${text.slice(0, MAX_ANSWER_QUOTE)}`
+}
+
 function employerDeclined(request: Request): WorkflowResult {
   const notApproved = requireStatus(request, SubmissionStatus.APPROVED)
   if (notApproved) return notApproved
   const { employerFeedback, firstDay, lastDay, requestedChange } = request.details
   const employerNextStep =
-    request.details.employerNextStep ?? (firstDay && lastDay ? 'change_dates' : null)
+    request.details.employerNextStep ??
+    (firstDay && lastDay ? 'change_dates' : requestedChange ? 'other_change' : null)
 
   if (timesSent(request.email, 'employer_feedback') === 0) return ask(request, 'employer_feedback')
   switch (employerNextStep) {
@@ -310,7 +332,7 @@ function impliedDay(
 
 type NoteDays = { first: DateOnly; last: DateOnly }
 
-function noteDays(submission: EmailAgentSubmission): NoteDays {
+export function noteDays(submission: EmailAgentSubmission): NoteDays {
   return {
     first: dateOnlyFromUtcDate(submission.firstDayOff),
     last: dateOnlyFromUtcDate(submission.lastDayOff),
@@ -395,6 +417,27 @@ function sameRequest(kind: QueueRequest['kind'], earlier: unknown, proposed: unk
     })
   }
   return isDeepStrictEqual(comparable(earlier), comparable(proposed))
+}
+
+const REQUEST_KIND: Partial<Record<QueueTag, QueueRequest['kind']>> = {
+  extension: 'EXTENSION',
+  dates_wrong: 'DATES',
+  diagnosis_change: 'DIAGNOSIS',
+  refund: 'REFUND',
+  maybe_reply: 'MAYBE_REPLY',
+  form: 'FORM',
+}
+
+function isAsk(templateId: TemplateId | undefined): boolean {
+  return (QUEUE_ASKS as readonly string[]).includes(templateId ?? '')
+}
+
+function statusFollowUp(request: Request, result: WorkflowResult): WorkflowResult | null {
+  if (result.queue || !isAsk(result.reply?.templateId)) return null
+  if (isAsk(request.email.caseState?.lastReply ?? undefined)) return null
+  const kind = REQUEST_KIND[request.tag]
+  const earlier = (request.email.requests ?? []).filter((r) => r.kind === kind).at(-1)
+  return earlier ? reply(STATUS_REPLY[earlier.status]) : null
 }
 
 const STATUS_REPLY: Record<CaseRequest['status'], TemplateId> = {

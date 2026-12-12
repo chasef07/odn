@@ -29,3 +29,18 @@ export function reissueFakes() {
     sendPatientEmail: vi.fn<ReissueDeps['sendPatientEmail']>(async () => ({ delivered: true })),
   } satisfies ReissueDeps
 }
+
+type KnowledgeDeps = Pick<WorkflowDeps, 'judgeKnowledge' | 'answerFromKnowledge' | 'clarify'>
+
+export function knowledgeFakes() {
+  return {
+    judgeKnowledge: vi.fn<KnowledgeDeps['judgeKnowledge']>(async () => 0.9),
+    answerFromKnowledge: vi.fn<KnowledgeDeps['answerFromKnowledge']>(async () => ({
+      answerable: true,
+      reply: 'There is no office to visit; everything is done virtually.',
+    })),
+    clarify: vi.fn<KnowledgeDeps['clarify']>(
+      async () => 'Could you tell us what you need help with?'
+    ),
+  } satisfies KnowledgeDeps
+}

@@ -17,6 +17,8 @@ export type EmailAgentSubmission = Pick<
   | 'lastDayOff'
   | 'denialReason'
   | 'createdAt'
+  | 'state'
+  | 'notePurpose'
 >
 
 export type ActiveNoteVerification = Pick<
@@ -37,6 +39,8 @@ const submissionColumns = select(submissions, [
   'lastDayOff',
   'denialReason',
   'createdAt',
+  'state',
+  'notePurpose',
 ])
 
 function sameEmail(email: string): Sql {

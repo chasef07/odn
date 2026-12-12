@@ -137,7 +137,7 @@ async function resend(
   if (mode === 'dry-run') {
     return {
       actions: [{ name: 'resendNote', input, executed: false }],
-      reply: renderTemplate('note_resent'),
+      reply: renderTemplate('note_resent', { email: submission.email }),
       toJason: null,
     }
   }
@@ -146,7 +146,7 @@ async function resend(
     const result = await deps.resendNote(input)
     return {
       actions: [{ name: 'resendNote', input, executed: true, result }],
-      reply: renderTemplate('note_resent'),
+      reply: renderTemplate('note_resent', { email: submission.email }),
       toJason: null,
     }
   } catch (error) {

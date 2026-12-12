@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { reissueFakes } from './reissue-fakes'
+import { knowledgeFakes, reissueFakes } from './reissue-fakes'
 import type { EmailAgentSubmission } from '@/db/email-agent'
 import { instantOf, parseDateOnly, parseInstant, type DateOnly, type Instant } from '@/lib/dates'
 import {
@@ -80,6 +80,8 @@ function submission(overrides: Partial<EmailAgentSubmission> = {}): EmailAgentSu
     firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
     lastDayOff: new Date('2026-12-03T00:00:00.000Z'),
     denialReason: null,
+    state: 'CA',
+    notePurpose: 'work',
     createdAt: instantOf(at('2026-12-01T15:00:00.000Z')),
     ...overrides,
   }
@@ -106,8 +108,8 @@ function fakeDeps(
     classifyIntent: vi.fn(async () => options.intent ?? verdict('note_status')),
     extract: vi.fn(async () => ({ ...NOTHING_EXTRACTED, ...options.extracted })),
     extractRequest: vi.fn(async () => NO_DETAILS),
-    extractReplyDetails: vi.fn(async () => ({ firstDay: null, followUp: null })),
-    selectFaqEntries: vi.fn(async () => []),
+    extractReplyDetails: vi.fn(async () => ({ followUp: null })),
+    ...knowledgeFakes(),
     findSubmissions: vi.fn(async (query: SubmissionQuery) => options.rows?.[query.by] ?? []),
     getActiveVerification: vi.fn(async () =>
       options.verification === undefined
@@ -173,13 +175,61 @@ describe('processEmail: safety, classify, gate', () => {
     expect(deps.classifyIntent).toHaveBeenCalledWith(input)
   })
 
-  it("sends a failed gate to Jason with the gate's reason", async () => {
+  it('asks one clarifying question when the gate is unsure, and waits on the patient', async () => {
     const deps = fakeDeps({ intent: verdict('note_status', 0.5) })
     const outcome = await processEmail(EMAIL, deps, dryRun)
-    expect(outcome.gate).toEqual({ pass: false, reason: expect.stringContaining('threshold') })
-    expect(outcome.toJason?.reason).toContain('below its threshold')
-    expect(outcome.reply).toBeNull()
+    expect(outcome.gate).toEqual({
+      pass: false,
+      unsure: true,
+      reason: expect.stringContaining('threshold'),
+    })
+    expect(outcome.workflow).toBeNull()
+    expect(outcome.reply?.templateId).toBe('clarify')
+    expect(outcome.reply?.text).toContain('Could you tell us what you need help with?')
+    expect(outcome.toJason).toBeNull()
+    expect(outcome.queue).toBeNull()
+    expect(outcome.patientCase.status).toBe('WAITING_PATIENT')
     expect(deps.extract).not.toHaveBeenCalled()
+  })
+
+  it('sends it to Jason when it is still unclear after our clarifying question', async () => {
+    const deps = fakeDeps({ intent: verdict('note_status', 0.5) })
+    const outcome = await processEmail(
+      { ...EMAIL, caseState: { status: 'WAITING_PATIENT', tag: null, lastReply: 'clarify' } },
+      deps,
+      dryRun
+    )
+    expect(outcome.reply).toBeNull()
+    expect(outcome.toJason?.reason).toMatch(/^still unclear after a clarifying question: /)
+    expect(outcome.queue?.kind).toBe('REVIEW')
+    expect(deps.clarify).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['a promise', 'Your note will be approved, is that what you need?', 'banned promise'],
+    ['two questions', 'Is it about your note? Or a refund?', 'not exactly one question'],
+    ['no question', 'Please tell us more.', 'not exactly one question'],
+    [
+      'a number we never saw',
+      'Is this about your note from 3 days ago?',
+      'number 3 is not in the sources',
+    ],
+    ['a refund', 'Do you want a refund?', 'forbidden phrase'],
+    ['an overlong question', `${'Could you tell us more '.repeat(20)}?`, 'question too long'],
+  ])('hands off instead of sending a clarifying question with %s', async (_, question, why) => {
+    const deps = fakeDeps({ intent: verdict('note_status', 0.5) })
+    deps.clarify.mockResolvedValue(question)
+    const outcome = await processEmail(EMAIL, deps, dryRun)
+    expect(outcome.reply).toBeNull()
+    expect(outcome.toJason?.reason).toContain(`clarifying question refused: ${why}`)
+  })
+
+  it('sends a switched-off tag to Jason without a clarifying question', async () => {
+    const deps = fakeDeps({ intent: verdict('refund') })
+    const outcome = await processEmail(EMAIL, deps, dryRun)
+    expect(outcome.toJason).toEqual({ reason: 'refund is switched off' })
+    expect(deps.clarify).not.toHaveBeenCalled()
+    expect(deps.judgeKnowledge).not.toHaveBeenCalled()
   })
 
   it('sends a passing tag without a workflow to Jason', async () => {
@@ -188,6 +238,195 @@ describe('processEmail: safety, classify, gate', () => {
     expect(outcome.gate).toEqual({ pass: true, tag: 'technical_issue' })
     expect(outcome.toJason).toEqual({ reason: 'no workflow' })
     expect(deps.extract).not.toHaveBeenCalled()
+  })
+})
+
+describe('processEmail: other is checked against the knowledge base', () => {
+  const withKb = {
+    ...dryRun,
+    gate: { ...GATE, enabled: [...GATE.enabled, 'general_question' as const] },
+  }
+
+  it('answers an other email from the knowledge base without the judge or the follow-up check', async () => {
+    const deps = fakeDeps({ intent: verdict('other', 0.65) })
+    const outcome = await processEmail(EMAIL, deps, withKb)
+    expect(outcome.workflow).toEqual({ tag: 'general_question', by: 'knowledge' })
+    expect(outcome.reply?.templateId).toBe('kb_answer')
+    expect(deps.judgeKnowledge).not.toHaveBeenCalled()
+    expect(deps.extractReplyDetails).not.toHaveBeenCalled()
+    expect(deps.clarify).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['cannot answer', { answerable: false, reply: '' }],
+    ['writes a refused reply', { answerable: true, reply: 'We can offer you a refund.' }],
+  ])('asks to clarify, without a gap, when the writer %s', async (_, answer) => {
+    const deps = fakeDeps({ intent: verdict('other', 0.95) })
+    deps.answerFromKnowledge.mockResolvedValue(answer)
+    const outcome = await processEmail(EMAIL, deps, withKb)
+    expect(outcome.reply?.templateId).toBe('clarify')
+    expect(outcome.knowledgeGap).toBeNull()
+  })
+
+  it('answers an unsure general question the base covers', async () => {
+    const deps = fakeDeps({ intent: verdict('general_question', 0.5) })
+    const outcome = await processEmail(EMAIL, deps, withKb)
+    expect(outcome.workflow).toEqual({ tag: 'general_question', by: 'knowledge' })
+  })
+
+  it('does not consult the knowledge base when general questions are switched off', async () => {
+    const deps = fakeDeps({ intent: verdict('other', 0.95) })
+    await processEmail(EMAIL, deps, dryRun)
+    expect(deps.answerFromKnowledge).not.toHaveBeenCalled()
+  })
+})
+
+describe('processEmail: routing from the case state', () => {
+  const pendingDates = [{ kind: 'DATES' as const, proposed: {}, status: 'PENDING' as const }]
+  const waitingDoctor = {
+    status: 'WAITING_DOCTOR' as const,
+    tag: 'dates_wrong' as const,
+    lastReply: 'queued_dates' as const,
+  }
+
+  it.each([
+    ['an unsure gate', verdict('note_status', 0.5)],
+    ['note_status', verdict('note_status')],
+    ['other', verdict('other')],
+    ["the case's own tag", verdict('dates_wrong')],
+  ])('answers %s while a request is pending with request pending', async (_, intent) => {
+    const deps = fakeDeps({ intent })
+    const outcome = await processEmail(
+      { ...EMAIL, requests: pendingDates, caseState: waitingDoctor },
+      deps,
+      dryRun
+    )
+    expect(outcome.workflow).toEqual({ tag: 'dates_wrong', by: 'case' })
+    expect(outcome.reply?.templateId).toBe('request_pending')
+    expect(outcome.queue).toBeNull()
+    expect(deps.extract).not.toHaveBeenCalled()
+  })
+
+  it('answers a new general question while a handed-off question is pending', async () => {
+    const deps = fakeDeps({ intent: verdict('general_question') })
+    const outcome = await processEmail(
+      {
+        ...EMAIL,
+        requests: [{ kind: 'REVIEW', proposed: {}, status: 'PENDING' }],
+        caseState: { status: 'WAITING_DOCTOR', tag: 'general_question', lastReply: null },
+      },
+      deps,
+      { ...dryRun, gate: { ...GATE, enabled: [...GATE.enabled, 'general_question' as const] } }
+    )
+    expect(outcome.reply?.templateId).not.toBe('request_pending')
+    expect(outcome.workflow).toEqual({ tag: 'general_question', by: 'model' })
+  })
+
+  it('runs a confident new request while another is pending', async () => {
+    const deps = fakeDeps({ intent: verdict('technical_issue') })
+    const outcome = await processEmail(
+      { ...EMAIL, requests: pendingDates, caseState: waitingDoctor },
+      deps,
+      dryRun
+    )
+    expect(outcome.reply?.templateId).not.toBe('request_pending')
+    expect(outcome.toJason).toEqual({ reason: 'no workflow' })
+  })
+
+  it.each(['APPROVED', 'NEEDS_INFO', 'DECLINED'] as const)(
+    'does not hold a follow-up on a %s request',
+    async (status) => {
+      const outcome = await processEmail(
+        { ...EMAIL, requests: [{ kind: 'DATES', proposed: {}, status }], caseState: waitingDoctor },
+        fakeDeps(),
+        dryRun
+      )
+      expect(outcome.workflow).toEqual({ tag: 'note_status', by: 'model' })
+    }
+  )
+
+  it("treats a reply to our question as the answer to that question's workflow", async () => {
+    const deps = fakeDeps({
+      intent: verdict('issue_or_eval_date'),
+      rows: { email: [submission()] },
+    })
+    const outcome = await processEmail(
+      {
+        ...EMAIL,
+        caseState: {
+          status: 'WAITING_PATIENT',
+          tag: 'dates_wrong',
+          lastReply: 'ask_correct_dates',
+        },
+      },
+      deps,
+      dryRun
+    )
+    expect(outcome.workflow).toEqual({ tag: 'dates_wrong', by: 'case' })
+    expect(outcome.reply?.templateId).toBe('ask_correct_dates')
+  })
+
+  it('routes an answer to the repeated MAYBE question to maybe_reply', async () => {
+    const outcome = await processEmail(
+      {
+        ...EMAIL,
+        caseState: { status: 'WAITING_PATIENT', tag: 'note_status', lastReply: 'maybe_repeat' },
+      },
+      fakeDeps(),
+      dryRun
+    )
+    expect(outcome.workflow).toEqual({ tag: 'maybe_reply', by: 'case' })
+  })
+
+  it.each(['not_able_to_include', 'duplicate_check', 'clarify'] as const)(
+    'lets the model route a reply to %s',
+    async (lastReply) => {
+      const outcome = await processEmail(
+        { ...EMAIL, caseState: { status: 'WAITING_PATIENT', tag: 'accommodations', lastReply } },
+        fakeDeps(),
+        dryRun
+      )
+      expect(outcome.workflow).toEqual({ tag: 'note_status', by: 'model' })
+    }
+  )
+
+  it('lets the model route when the case is not waiting on the patient', async () => {
+    const outcome = await processEmail(
+      {
+        ...EMAIL,
+        caseState: { status: 'OPEN', tag: 'dates_wrong', lastReply: 'ask_correct_dates' },
+      },
+      fakeDeps(),
+      dryRun
+    )
+    expect(outcome.workflow).toEqual({ tag: 'note_status', by: 'model' })
+  })
+
+  it('sends an unsure reply to our MAYBE email to maybe_reply', async () => {
+    const outcome = await processEmail(
+      { ...EMAIL, lastSystemEmail: 'maybe' },
+      fakeDeps({ intent: verdict('note_status', 0.5) }),
+      dryRun
+    )
+    expect(outcome.workflow).toEqual({ tag: 'maybe_reply', by: 'case' })
+  })
+
+  it('keeps a confident tag on a reply to our MAYBE email', async () => {
+    const outcome = await processEmail({ ...EMAIL, lastSystemEmail: 'maybe' }, fakeDeps(), dryRun)
+    expect(outcome.workflow).toEqual({ tag: 'note_status', by: 'model' })
+  })
+
+  it('does not apply the MAYBE rule once the case has a workflow', async () => {
+    const outcome = await processEmail(
+      {
+        ...EMAIL,
+        lastSystemEmail: 'maybe',
+        caseState: { status: 'OPEN', tag: 'note_status', lastReply: 'maybe_repeat' },
+      },
+      fakeDeps({ intent: verdict('note_status', 0.5) }),
+      dryRun
+    )
+    expect(outcome.reply?.templateId).toBe('clarify')
   })
 })
 

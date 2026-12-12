@@ -73,6 +73,8 @@ function row(s: WorldSubmission, scenario: Scenario): EmailAgentSubmission {
     lastDayOff: noteDay(s.lastDayOff, s, scenario),
     denialReason: null,
     createdAt: instant(s.createdAt, scenario),
+    state: 'CA',
+    notePurpose: 'work',
   }
 }
 
@@ -109,9 +111,13 @@ export function buildWorld(scenario: Scenario): World {
       extractReplyDetails: async () => {
         throw new Error(`${scenario.id}: the workflow eval models note_status only`)
       },
-      selectFaqEntries: async () => {
+      judgeKnowledge: async () => {
         throw new Error(`${scenario.id}: the workflow eval models note_status only`)
       },
+      answerFromKnowledge: async () => {
+        throw new Error(`${scenario.id}: the workflow eval models note_status only`)
+      },
+      clarify: async () => 'Could you tell us what you need help with?',
       findSubmissions: async (query) =>
         submissions.filter((s) => matches(s, query)).map((s) => row(s, scenario)),
       getActiveVerification: async (submissionId) => {

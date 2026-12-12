@@ -1,8 +1,10 @@
 import type { ActiveNoteVerification, EmailAgentSubmission } from '@/db/email-agent'
+import type { SupportCaseStatus } from '@/db/types'
 import type { DateOnly, Instant } from '@/lib/dates'
 import type {
   ClassifyInput,
   GateResult,
+  IntentTag,
   IntentVerdict,
   SafetyVerdict,
 } from '@/lib/email-agent/classify'
@@ -12,8 +14,8 @@ import type { CorrectionExtraction } from './extract-correction'
 import type { NoteStatusExtraction } from './extract'
 import type { RequestDetails } from './extract-request'
 import type { ReplyDetails } from './extract-reply'
-import type { FaqId } from './faq'
-import type { Reply } from './templates'
+import type { KnowledgeAnswer } from './knowledge'
+import type { Reply, TemplateId } from './templates'
 import type { CorrectionSubmission } from './workflows/reissue'
 
 export type HistoryMessage = { from: 'patient' | 'us'; text: string; sentAt: string }
@@ -22,6 +24,12 @@ export type CaseRequest = {
   kind: QueueRequest['kind']
   proposed: unknown
   status: 'PENDING' | 'NEEDS_INFO' | 'APPROVED' | 'DECLINED'
+}
+
+export type CaseState = {
+  status: SupportCaseStatus
+  tag: IntentTag | null
+  lastReply: TemplateId | null
 }
 
 export type EmailAttachment = { id: string; filename: string; contentType: string }
@@ -37,6 +45,7 @@ export type InboundEmail = {
   history?: HistoryMessage[]
   attachments?: EmailAttachment[]
   requests?: CaseRequest[]
+  caseState?: CaseState
 }
 
 export type ActionRecord = {
@@ -57,15 +66,21 @@ export type QueueRequest = {
 
 export type PatientCaseStatus = 'OPEN' | 'WAITING_PATIENT' | 'WAITING_DOCTOR'
 
+export type Workflow = { tag: IntentTag; by: 'model' | 'case' | 'dates' | 'knowledge' }
+
+export type KnowledgeGap = { question: string }
+
 export type Outcome = {
   safety: SafetyVerdict
   intent: IntentVerdict | null
   gate: GateResult | null
+  workflow: Workflow | null
   extracted: Record<string, unknown> | null
   actions: ActionRecord[]
   reply: Reply | null
   toJason: { reason: string } | null
   queue: QueueRequest | null
+  knowledgeGap: KnowledgeGap | null
   patientCase: { status: PatientCaseStatus }
 }
 
@@ -85,7 +100,9 @@ export type WorkflowDeps = {
   extract: (email: InboundEmail) => Promise<NoteStatusExtraction>
   extractRequest: (email: InboundEmail) => Promise<RequestDetails>
   extractReplyDetails: (email: InboundEmail) => Promise<ReplyDetails>
-  selectFaqEntries: (email: InboundEmail) => Promise<FaqId[]>
+  judgeKnowledge: (email: InboundEmail) => Promise<number>
+  answerFromKnowledge: (email: InboundEmail, chart: string | null) => Promise<KnowledgeAnswer>
+  clarify: (email: InboundEmail) => Promise<string>
   findSubmissions: (query: SubmissionQuery) => Promise<EmailAgentSubmission[]>
   getActiveVerification: (submissionId: string) => Promise<ActiveNoteVerification | null>
   resendNote: (input: ResendNoteInput) => Promise<ResendNoteResult>
@@ -99,4 +116,4 @@ export type WorkflowDeps = {
 export type Mode = 'dry-run' | 'live'
 
 export type WorkflowResult = Pick<Outcome, 'actions' | 'reply' | 'toJason'> &
-  Partial<Pick<Outcome, 'queue'>>
+  Partial<Pick<Outcome, 'queue' | 'knowledgeGap'>>

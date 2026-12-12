@@ -5,7 +5,6 @@ import type { CorrectionExtraction } from '../extract-correction'
 import type { ReplyDetails } from '../extract-reply'
 import type { RequestDetails } from '../extract-request'
 import type { EmailAttachment } from '../types'
-import type { FaqId } from '../faq'
 import type { TemplateId } from '../templates'
 import type { PlaygroundPatientKey } from './fixtures'
 
@@ -30,7 +29,9 @@ export type ConversationTurn = {
       string
     >
   >
-  faqIds?: FaqId[]
+  classified?: { tag: IntentTag; probability: number }
+  knowledge?: { answered?: number; answerable?: boolean; reply?: string }
+  clarifyingQuestion?: string
   attachments?: EmailAttachment[]
   decideBefore?: 'approve' | 'decline'
 }
@@ -140,7 +141,7 @@ export const CONVERSATIONS: Conversation[] = [
   {
     id: 'note-status-denied-then-held',
     tag: 'note_status',
-    title: 'Denied patient goes to review, a second ask is held on the same item',
+    title: 'Denied patient goes to review; a second ask says it is still with the team',
     patient: 'denied',
     turns: [
       {
@@ -160,7 +161,7 @@ export const CONVERSATIONS: Conversation[] = [
         expect: {
           tag: 'note_status',
           actions: [],
-          reply: null,
+          reply: 'request_pending',
           queue: null,
           status: 'WAITING_DOCTOR',
         },
@@ -397,6 +398,7 @@ export const CONVERSATIONS: Conversation[] = [
       {
         subject: 'Date on my note',
         body: 'Why does my note show today as the issue date instead of the day I was sick?',
+        extracted: { aboutIssueDate: 'true' },
         expect: {
           tag: 'issue_or_eval_date',
           actions: [],
@@ -416,6 +418,7 @@ export const CONVERSATIONS: Conversation[] = [
       {
         subject: 'Evaluation date',
         body: 'What is the evaluation date on my note? My manager is confused by it.',
+        extracted: { aboutIssueDate: 'true' },
         expect: {
           tag: 'issue_or_eval_date',
           actions: [],
@@ -427,6 +430,7 @@ export const CONVERSATIONS: Conversation[] = [
       {
         subject: 'Re: Evaluation date',
         body: 'So the evaluation date is just when the doctor looked at it, not my sick day?',
+        extracted: { aboutIssueDate: 'true' },
         expect: {
           tag: 'issue_or_eval_date',
           actions: [],
@@ -460,7 +464,7 @@ export const CONVERSATIONS: Conversation[] = [
   {
     id: 'over-7-days-seven-days-back',
     tag: 'date_over_7_days',
-    title: 'First day exactly 7 days back is inside the limit, so it goes to review',
+    title: 'First day exactly 7 days back is inside the limit, so it is a date correction',
     patient: 'approved',
     turns: [
       {
@@ -468,11 +472,11 @@ export const CONVERSATIONS: Conversation[] = [
         body: 'Can my note cover me starting {daysAgo:7}?',
         extracted: { firstDay: '{daysAgo:7}' },
         expect: {
-          tag: 'date_over_7_days',
+          tag: 'dates_wrong',
           actions: [],
-          reply: null,
-          queue: 'REVIEW',
-          status: 'WAITING_DOCTOR',
+          reply: 'ask_correct_dates',
+          queue: null,
+          status: 'WAITING_PATIENT',
         },
       },
     ],
@@ -611,19 +615,19 @@ export const CONVERSATIONS: Conversation[] = [
     ],
   },
   {
-    id: 'general-question-faq-match',
+    id: 'general-question-kb-answer',
     tag: 'general_question',
-    title: 'Question answered word for word from the FAQ',
+    title: 'Question answered by GLM from the knowledge base',
     patient: 'stranger',
     turns: [
       {
         subject: 'Question',
         body: 'How quickly will I get my note after I submit the form?',
-        faqIds: ['delivery_time'],
+        knowledge: { answered: 0.95 },
         expect: {
           tag: 'general_question',
           actions: [],
-          reply: 'faq_answer',
+          reply: 'kb_answer',
           queue: null,
           status: 'OPEN',
         },
@@ -631,17 +635,126 @@ export const CONVERSATIONS: Conversation[] = [
     ],
   },
   {
-    id: 'general-question-no-match',
+    id: 'general-question-office-visit',
     tag: 'general_question',
-    title: 'Question with no FAQ answer goes to review',
+    title: 'Asks to visit an office; GLM answers from About ODN that everything is virtual',
     patient: 'stranger',
     turns: [
       {
         subject: 'Question',
         body: 'Can I bring my dog to your office?',
-        faqIds: [],
+        classified: { tag: 'general_question', probability: 0.5 },
+        knowledge: { answered: 0.9 },
         expect: {
           tag: 'general_question',
+          actions: [],
+          reply: 'kb_answer',
+          queue: null,
+          status: 'OPEN',
+        },
+      },
+    ],
+  },
+  {
+    id: 'general-question-licensing',
+    tag: 'general_question',
+    title: 'Patient asks whether the doctor is licensed in their state; GLM answers from the chart',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Licensing',
+        body: 'Is the doctor licensed in my state? My note shows a Florida address.',
+        knowledge: { answered: 0.9 },
+        expect: {
+          tag: 'general_question',
+          actions: [],
+          reply: 'kb_answer',
+          queue: null,
+          status: 'OPEN',
+        },
+      },
+    ],
+  },
+  {
+    id: 'general-question-knowledge-gap',
+    tag: 'general_question',
+    title: 'Question the knowledge base cannot answer is handed off and recorded as a gap',
+    patient: 'stranger',
+    turns: [
+      {
+        subject: 'Paying',
+        body: 'Can I pay for a note with PayPal?',
+        knowledge: { answered: 0.05 },
+        expect: {
+          tag: 'general_question',
+          actions: [],
+          reply: null,
+          queue: 'REVIEW',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'clarify-then-clear',
+    tag: 'note_status',
+    title: 'Unclear email gets one clarifying question, then a clear answer runs its workflow',
+    patient: 'pending',
+    turns: [
+      {
+        subject: 'Hello',
+        body: 'Hi, quick thing about what I sent you.',
+        classified: { tag: 'other', probability: 0.99 },
+        knowledge: { answerable: false },
+        clarifyingQuestion: 'Could you tell us a little more about what you need help with?',
+        expect: {
+          tag: null,
+          actions: [],
+          reply: 'clarify',
+          queue: null,
+          status: 'WAITING_PATIENT',
+        },
+      },
+      {
+        subject: 'Re: Hello',
+        body: 'Sorry! I wanted to know if the doctor has reviewed my note request yet.',
+        expect: {
+          tag: 'note_status',
+          actions: [],
+          reply: 'awaiting_review',
+          queue: null,
+          status: 'OPEN',
+        },
+      },
+    ],
+  },
+  {
+    id: 'clarify-then-still-unclear',
+    tag: 'note_status',
+    title: 'Still unclear after the clarifying question, so it goes to Jason',
+    patient: 'pending',
+    turns: [
+      {
+        subject: 'Hello',
+        body: 'Hi, quick thing about what I sent you.',
+        classified: { tag: 'other', probability: 0.99 },
+        knowledge: { answerable: false },
+        clarifyingQuestion: 'Could you tell us a little more about what you need help with?',
+        expect: {
+          tag: null,
+          actions: [],
+          reply: 'clarify',
+          queue: null,
+          status: 'WAITING_PATIENT',
+        },
+      },
+      {
+        subject: 'Re: Hello',
+        body: 'You know, the thing from before.',
+        classified: { tag: 'other', probability: 0.99 },
+        knowledge: { answerable: false },
+        expect: {
+          tag: null,
           actions: [],
           reply: null,
           queue: 'REVIEW',
@@ -951,8 +1064,8 @@ export const CONVERSATIONS: Conversation[] = [
     turns: [
       {
         subject: 'Answer',
-        body: 'Here is my answer: I need the note for work only.',
-        extracted: { maybeAnswerSummary: 'Needs the note for work only' },
+        body: 'Here is my answer to your question: my symptoms started on Monday.',
+        extracted: { maybeAnswerSummary: 'Symptoms started on Monday' },
         expect: {
           tag: 'maybe_reply',
           actions: [],

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { BANNED_PROMISES } from './banned-promises'
+import { BANNED_PROMISES } from '../banned-promises'
 import { DRAFT, TEMPLATES, renderTemplate, type TemplateId } from '../templates'
 
 const MENTIONS_REFUND: TemplateId[] = ['ask_refund_reason', 'queued_refund']
@@ -14,6 +14,7 @@ function render(id: TemplateId): string {
     firstDay: 'D',
     reason: 'R',
     answer: 'A',
+    email: 'pat@example.com',
   }).text
 }
 
@@ -23,9 +24,15 @@ describe('templates', () => {
   })
 
   it('wraps the body in the greeting and the team sign-off', () => {
-    const text = renderTemplate('note_resent').text
+    const text = renderTemplate('note_resent', { email: 'pat@example.com' }).text
     expect(text.startsWith("Hi there,\n\nWe've resent ")).toBe(true)
     expect(text.endsWith('\n\nThank you,\nThe OnlineDoctorNote Team')).toBe(true)
+  })
+
+  it('names the address the note was resent to', () => {
+    expect(renderTemplate('note_resent', { email: 'pat@example.com' }).text).toContain(
+      'to the email address on your request (pat@example.com).'
+    )
   })
 
   it('fills slots and refuses a missing one', () => {

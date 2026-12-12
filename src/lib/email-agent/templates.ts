@@ -14,7 +14,7 @@ export const TEMPLATES = {
     status: DRAFT,
   },
   note_resent: {
-    body: "We've resent your doctor's note to the email address on your request. Please check your inbox, and your spam or junk folder just in case.\n\nThis is the same note we issued before, so any copy you already shared is still valid.",
+    body: "We've resent your doctor's note to the email address on your request ({email}). Please check your inbox, and your spam or junk folder just in case.\n\nThis is the same note we issued before, so any copy you already shared is still valid.",
     status: DRAFT,
   },
   awaiting_review: {
@@ -129,8 +129,12 @@ export const TEMPLATES = {
     body: 'We received more than one request from you:\n\n{submissions}\n\nWere both of these intentional? Just reply to this email to let us know.',
     status: DRAFT,
   },
-  faq_answer: {
+  kb_answer: {
     body: '{answer}',
+    status: DRAFT,
+  },
+  clarify: {
+    body: '{question}',
     status: DRAFT,
   },
   ask_new_dob: {

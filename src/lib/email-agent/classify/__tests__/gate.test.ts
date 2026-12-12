@@ -44,6 +44,7 @@ describe('gate', () => {
   it("refuses a top tag below that tag's own threshold", () => {
     expect(gate(verdict(0.65, 0.05), CONFIG)).toEqual({
       pass: false,
+      unsure: true,
       reason: 'note_status at 0.65 is below its threshold 0.75',
     })
   })
@@ -51,6 +52,7 @@ describe('gate', () => {
   it('refuses a top tag that leads the runner-up by less than the margin', () => {
     expect(gate(verdict(0.8, 0.15), { ...CONFIG, margin: 0.7 })).toEqual({
       pass: false,
+      unsure: true,
       reason: 'note_status at 0.80 leads refund at 0.15 by less than 0.7',
     })
   })
@@ -58,7 +60,54 @@ describe('gate', () => {
   it('refuses a clear winner that is switched off', () => {
     expect(gate(verdict(0.9, 0.05), { ...CONFIG, enabled: ['general_question'] })).toEqual({
       pass: false,
+      unsure: false,
       reason: 'note_status is switched off',
+    })
+  })
+})
+
+describe('gate with tag families', () => {
+  function dates(top: number, related: number, other: number): IntentVerdict {
+    const probabilities = Object.fromEntries(INTENT_TAGS.map((tag) => [tag, 0])) as Record<
+      IntentTag,
+      number
+    >
+    probabilities.dates_wrong = top
+    probabilities.extension = related
+    probabilities.refund = other
+    probabilities.other = 1 - top - related - other
+    return { tag: 'dates_wrong', probabilities, model: 'telnyx/decision-flash' }
+  }
+  const FAMILY: GateConfig = {
+    ...CONFIG,
+    margin: 0.2,
+    enabled: ['dates_wrong', 'extension'],
+    families: [['dates_wrong', 'extension']],
+  }
+
+  it('sums the family for the threshold and keeps the top tag', () => {
+    expect(gate(dates(0.48, 0.3, 0.1), FAMILY)).toEqual({ pass: true, tag: 'dates_wrong' })
+  })
+
+  it('measures the margin against the best tag outside the family', () => {
+    expect(gate(dates(0.4, 0.3, 0.3), { ...FAMILY, margin: 0.5 })).toEqual({
+      pass: false,
+      unsure: true,
+      reason: 'dates_wrong (with its related tags) at 0.70 leads refund at 0.30 by less than 0.5',
+    })
+  })
+
+  it('still refuses a family below the threshold', () => {
+    expect(gate(dates(0.3, 0.2, 0.1), FAMILY)).toEqual({
+      pass: false,
+      unsure: true,
+      reason: 'dates_wrong (with its related tags) at 0.50 is below its threshold 0.6',
+    })
+  })
+
+  it('scores a tag outside every family on its own', () => {
+    expect(gate(verdict(0.65, 0.05), FAMILY)).toMatchObject({
+      reason: 'note_status at 0.65 is below its threshold 0.75',
     })
   })
 })

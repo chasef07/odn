@@ -44,7 +44,7 @@ describe('committed scenarios', () => {
     has((s) => s.expected.replyTemplateId === 'ask_reference')
     has((s) => s.expected.replyTemplateId === 'ask_which_submission')
     has((s) => s.expected.toJason === 'emergency')
-    has((s) => s.expected.toJason === 'gate')
+    has((s) => s.expected.replyTemplateId === 'clarify')
     has((s) => s.expected.toJason === 'no workflow')
   })
 })
