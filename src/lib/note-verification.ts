@@ -1,6 +1,11 @@
 import crypto from 'crypto'
 import { createNoteVerificationWithUniqueIdentifiers } from '@/db/note-verifications'
-import type { NoteVerification, Submission } from '@/db/types'
+import {
+  NoteVerificationStatus,
+  SubmissionStatus,
+  type NoteVerification,
+  type Submission,
+} from '@/db/types'
 import { env } from '@/lib/env'
 import { getStateLicense } from '@/lib/state-licenses'
 import { DATE_LIMITS } from '@/lib/validation-constants'
@@ -78,6 +83,19 @@ export function normalizeMedicalRecordNumber(input: string): string {
   const prefixedMatch = compact.match(/^PH\d{4}([A-Z0-9]{8})$/)
   if (prefixedMatch) return prefixedMatch[1]
   return input.trim().toUpperCase()
+}
+
+export function isNoteVerificationValid(
+  verification: Pick<NoteVerification, 'status' | 'revokedAt'> & {
+    submission: Pick<Submission, 'status' | 'refundedAt'>
+  }
+): boolean {
+  return (
+    verification.status === NoteVerificationStatus.ACTIVE &&
+    !verification.revokedAt &&
+    verification.submission.status === SubmissionStatus.APPROVED &&
+    !verification.submission.refundedAt
+  )
 }
 
 export function getConfiguredPhysician() {

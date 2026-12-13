@@ -199,12 +199,14 @@ describe('note verification lookups', () => {
     await seedTwoParents()
 
     expect(await findNoteVerificationByMedicalRecordNumber('MRN1')).toEqual({
+      ...picked('1'),
       verificationSlug: 'v_slug_1',
       status: 'REVOKED',
       revokedAt,
       submission: { status: 'DENIED', refundedAt },
     })
     expect(await findNoteVerificationByMedicalRecordNumber('MRN2')).toEqual({
+      ...picked('2'),
       verificationSlug: 'v_slug_2',
       status: 'ACTIVE',
       revokedAt: null,
