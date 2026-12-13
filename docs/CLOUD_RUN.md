@@ -56,14 +56,14 @@ none, so undo it with `--to-latest`.
 
 ## Staging
 
-| What       | Value                                                                                                                                                                                                                                                           |
-| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| URL        | https://odn-staging-1006405058436.us-east4.run.app                                                                                                                                                                                                              |
-| Service    | `odn-staging`, public via `--no-invoker-iam-check` (the org policy rejects `allUsers`)                                                                                                                                                                          |
-| Runtime SA | `odn-staging@` — `roles/cloudsql.client`, `secretAccessor` on its `odn-staging-*` secrets                                                                                                                                                                       |
-| Database   | `onlinedoctornote_staging`, owned by login `odn_staging` (no `CREATEDB`/`CREATEROLE`, `CONNECT` revoked from `PUBLIC`)                                                                                                                                          |
-| Secrets    | `odn-staging-{database-url,db-password,stripe-secret-key,stripe-publishable-key,stripe-webhook-secret,better-auth-secret,cron-secret,resend-api-key,resend-webhook-secret,telnyx-api-key,telnyx-public-key,google-client-id,google-client-secret,admin-emails}` |
-| Crons      | Cloud Scheduler `odn-staging-cleanup-temp-submissions`, `odn-staging-send-note-follow-ups`                                                                                                                                                                      |
+| What       | Value                                                                                                                                                                                                                                                                              |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| URL        | https://odn-staging-1006405058436.us-east4.run.app                                                                                                                                                                                                                                 |
+| Service    | `odn-staging`, public via `--no-invoker-iam-check` (the org policy rejects `allUsers`)                                                                                                                                                                                             |
+| Runtime SA | `odn-staging@` — `roles/cloudsql.client`, `secretAccessor` on its `odn-staging-*` secrets                                                                                                                                                                                          |
+| Database   | `onlinedoctornote_staging`, owned by login `odn_staging` (no `CREATEDB`/`CREATEROLE`, `CONNECT` revoked from `PUBLIC`)                                                                                                                                                             |
+| Secrets    | `odn-staging-{database-url,db-password,stripe-secret-key,stripe-publishable-key,stripe-webhook-secret,better-auth-secret,cron-secret,voice-agent-secret,resend-api-key,resend-webhook-secret,telnyx-api-key,telnyx-public-key,google-client-id,google-client-secret,admin-emails}` |
+| Crons      | Cloud Scheduler `odn-staging-cleanup-temp-submissions`, `odn-staging-send-note-follow-ups`                                                                                                                                                                                         |
 
 Staging never uses live credentials:
 
@@ -157,17 +157,30 @@ both secrets. `cloudbuild.yaml` maps them to `ANALYTICS_DATABASE_URL` and
 `TELNYX_INFERENCE_API_KEY`, so a deploy fails until both exist. Without both
 variables the page says the agent is not configured and the API answers 503.
 
+## Voice agent
+
+The phone agent calls `POST /api/voice/verify-note` with `VOICE_AGENT_SECRET`
+as its bearer token. Each environment has its own value, and a deploy fails
+until that environment's secret exists and its service account can read it:
+
+```bash
+ENV=staging
+openssl rand -hex 32 | tr -d '\n' | gcloud secrets create odn-$ENV-voice-agent-secret --project=acuity-health-prod --data-file=-
+gcloud secrets add-iam-policy-binding odn-$ENV-voice-agent-secret --project=acuity-health-prod \
+  --member=serviceAccount:odn-$ENV@acuity-health-prod.iam.gserviceaccount.com --role=roles/secretmanager.secretAccessor
+```
+
 ## Production
 
-| What          | Value                                                                                                                                                                                                                                                                                                  |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| URL           | https://onlinedoctornote.com, and https://phealthclinic.com for note verification                                                                                                                                                                                                                      |
-| Service       | `odn-production`, min 1 and max 3 instances, public via `--no-invoker-iam-check`                                                                                                                                                                                                                       |
-| Runtime SA    | `odn-production@` — `roles/cloudsql.client`, `secretAccessor` on its `odn-production-*` secrets                                                                                                                                                                                                        |
-| Database      | `onlinedoctornote`, login `odn_app`; the data agent uses `odn_production_analytics`                                                                                                                                                                                                                    |
-| Secrets       | `odn-production-{database-url,stripe-secret-key,stripe-publishable-key,stripe-webhook-secret,better-auth-secret,cron-secret,resend-api-key,resend-webhook-secret,telnyx-api-key,telnyx-public-key,analytics-database-url,telnyx-inference-api-key,google-client-id,google-client-secret,admin-emails}` |
-| Crons         | Cloud Scheduler `odn-production-cleanup-temp-submissions`, `odn-production-send-note-follow-ups`                                                                                                                                                                                                       |
-| Load balancer | IP `odn-production-ip` (`136.81.47.63`), serverless NEG `odn-production-neg`, URL maps `odn-production-url-map` and `odn-production-http-redirect-map`, certificate `odn-production-cert` in map `odn-production-cert-map`                                                                             |
+| What          | Value                                                                                                                                                                                                                                                                                                                     |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| URL           | https://onlinedoctornote.com, and https://phealthclinic.com for note verification                                                                                                                                                                                                                                         |
+| Service       | `odn-production`, min 1 and max 3 instances, public via `--no-invoker-iam-check`                                                                                                                                                                                                                                          |
+| Runtime SA    | `odn-production@` — `roles/cloudsql.client`, `secretAccessor` on its `odn-production-*` secrets                                                                                                                                                                                                                           |
+| Database      | `onlinedoctornote`, login `odn_app`; the data agent uses `odn_production_analytics`                                                                                                                                                                                                                                       |
+| Secrets       | `odn-production-{database-url,stripe-secret-key,stripe-publishable-key,stripe-webhook-secret,better-auth-secret,cron-secret,voice-agent-secret,resend-api-key,resend-webhook-secret,telnyx-api-key,telnyx-public-key,analytics-database-url,telnyx-inference-api-key,google-client-id,google-client-secret,admin-emails}` |
+| Crons         | Cloud Scheduler `odn-production-cleanup-temp-submissions`, `odn-production-send-note-follow-ups`                                                                                                                                                                                                                          |
+| Load balancer | IP `odn-production-ip` (`136.81.47.63`), serverless NEG `odn-production-neg`, URL maps `odn-production-url-map` and `odn-production-http-redirect-map`, certificate `odn-production-cert` in map `odn-production-cert-map`                                                                                                |
 
 The load balancer sends `www.onlinedoctornote.com` to `onlinedoctornote.com`
 and HTTP to HTTPS with a 308. The certificate renews through the four
