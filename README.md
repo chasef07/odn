@@ -240,9 +240,10 @@ To run part of the tests, use `npm run test:unit` for the tests that need no dat
 | Intake         | `INTAKE_VALIDATION_ENFORCED`, `false` when unset                                                                                                                                                                           |
 | Email agent    | `EMAIL_AGENT_PLAYGROUND=true` shows the admin page `/admin/email-agent`. `EMAIL_AGENT_PLAYGROUND_LIVE=true` also allows its `live` mode, which really resends a note. Both are `false` when unset and set on staging only. |
 | Data agent     | `ANALYTICS_DATABASE_URL` and `TELNYX_INFERENCE_API_KEY` turn it on. `GOOGLE_ADS_CUSTOMER_ID` (10 digits) and `GOOGLE_ADS_QUOTA_PROJECT`, set together, add the read-only Google Ads tool.                                  |
+| Voice agent    | `VOICE_AGENT_SECRET` turns on `POST /api/voice/verify-note`, which the phone agent calls with it as a bearer token. While it is unset the route answers 503.                                                               |
 | Public         | `NEXT_PUBLIC_SITE_URL`, `NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY`. These two are the only ones `next build` needs.                                                                                                              |
 
-Generate `CRON_SECRET` with `openssl rand -hex 32` and `BETTER_AUTH_SECRET` with `openssl rand -base64 32`.
+Generate `CRON_SECRET` and `VOICE_AGENT_SECRET` with `openssl rand -hex 32` and `BETTER_AUTH_SECRET` with `openssl rand -base64 32`.
 
 ## Deploy
 
