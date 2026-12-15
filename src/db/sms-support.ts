@@ -190,7 +190,7 @@ async function findLatestPatientsForPhones(
 ): Promise<Map<string, PhonePatient>> {
   const digits = sql`regexp_replace(s.phone, '[^0-9]', '', 'g')`
   const rows = await db.rows(
-    sql`SELECT DISTINCT ON (k.phone) ${callerPhone}, ${select(submissions, ['patientFirstName', 'patientLastName'], { alias: 's' })} FROM submissions s CROSS JOIN LATERAL (VALUES (s.sms_phone_e164), ('+1' || ${digits}), ('+' || ${digits})) AS c(phone) JOIN unnest(${array(phones, 'text')}) AS k(phone) ON k.phone = c.phone ORDER BY k.phone, s.created_at DESC`
+    sql`SELECT DISTINCT ON (k.phone) ${callerPhone}, ${select(submissions, ['patientFirstName', 'patientLastName'], { alias: 's' })} FROM unnest(${array(phones, 'text')}) AS k(phone) JOIN submissions s ON s.sms_phone_e164 = k.phone OR '+1' || ${digits} = k.phone OR '+' || ${digits} = k.phone ORDER BY k.phone, s.created_at DESC`
   )
   return new Map(rows.map(({ phoneE164, ...patient }) => [phoneE164, patient]))
 }
