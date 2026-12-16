@@ -1,9 +1,10 @@
+import type { MaybeApprovedDays, MaybeReason } from '@/lib/maybe-reasons'
 import type { SubmissionStatus } from '@/db/types'
 
 export const PLAYGROUND_PAYMENT_PREFIX = 'pi_playground_'
 export const STRANGER_EMAIL = 'stranger.playground@example.com'
 
-type PatientFixture = {
+export type PatientFixture = {
   label: string
   email: string
   firstName: string
@@ -12,6 +13,8 @@ type PatientFixture = {
   status: SubmissionStatus
   lastSystemEmail: 'maybe' | 'approval' | 'denial' | 'payment'
   copies?: number
+  maybeReason?: MaybeReason
+  maybeApprovedDays?: MaybeApprovedDays
 }
 
 export const PLAYGROUND_PATIENTS = {
@@ -41,6 +44,37 @@ export const PLAYGROUND_PATIENTS = {
     dateOfBirth: '1993-09-30',
     status: 'MAYBE',
     lastSystemEmail: 'maybe',
+  },
+  maybeVisit: {
+    label: 'MAYBE asking why a doctor visit needs more than 1 day',
+    email: 'maybe.visit.playground@example.com',
+    firstName: 'Fake',
+    lastName: 'Visit',
+    dateOfBirth: '1991-02-14',
+    status: 'MAYBE',
+    lastSystemEmail: 'maybe',
+    maybeReason: 'APPOINTMENTS_MORE_THAN_1_DAY',
+  },
+  maybeOneDay: {
+    label: 'MAYBE allowed 1 day, asking which day',
+    email: 'maybe.oneday.playground@example.com',
+    firstName: 'Fake',
+    lastName: 'Oneday',
+    dateOfBirth: '1987-07-21',
+    status: 'MAYBE',
+    lastSystemEmail: 'maybe',
+    maybeReason: 'DATES_EXCEED_ALLOWED_RANGE',
+    maybeApprovedDays: 1,
+  },
+  maybeReviewing: {
+    label: 'MAYBE told the doctor needs more time (not a question)',
+    email: 'maybe.reviewing.playground@example.com',
+    firstName: 'Fake',
+    lastName: 'Reviewing',
+    dateOfBirth: '1994-12-03',
+    status: 'MAYBE',
+    lastSystemEmail: 'maybe',
+    maybeReason: 'OTHER_REVIEW',
   },
   denied: {
     label: 'DENIED with a reason',

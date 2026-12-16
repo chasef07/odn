@@ -3,6 +3,7 @@ import { SubmissionStatus } from '@/db/types'
 import { isDeepStrictEqual } from 'node:util'
 import { dateOnlyFromUtcDate, inclusiveDayCount, type DateOnly } from '@/lib/dates'
 import type { IntentTag } from '@/lib/email-agent/classify'
+import { maybeOnlyUpdatesPatient } from '@/lib/maybe-reasons'
 import type { NoteStatusExtraction } from '../extract'
 import { squash, type RequestDetails } from '../extract-request'
 import { renderTemplate, type TemplateId } from '../templates'
@@ -53,6 +54,7 @@ type QueuedId =
   | 'queued_maybe_reply'
   | 'queued_form'
   | 'queued_review'
+  | 'queued_while_reviewing'
 
 export const MAX_ASKS = 2
 
@@ -98,11 +100,12 @@ async function refundReasonStated(
   if (tag !== 'refund' || details.refundReason === null) return details
   const denied = submission.status === SubmissionStatus.DENIED
   if (denied && DENIAL_REFUND_REASONS.includes(details.refundReason)) return details
+  if (timesSent(email, 'ask_refund_reason') > 0) return details
   if ((await deps.statesRefundReason(email)) >= STATES_REASON_THRESHOLD) return details
   return { ...details, refundReason: null }
 }
 
-export const ANSWERS_THRESHOLD = 0.5
+export const EMPTY_REPLY_THRESHOLD = 0.5
 
 async function maybeAnswer(
   tag: QueueTag,
@@ -111,13 +114,56 @@ async function maybeAnswer(
   deps: WorkflowDeps
 ): Promise<RequestDetails> {
   if (tag !== 'maybe_reply') return details
-  if (!(email.history ?? []).some((message) => message.from !== 'patient')) return details
-  if ((await deps.answersOurQuestion(email)) < ANSWERS_THRESHOLD) {
+  if ((await deps.emptyReply(email)) >= EMPTY_REPLY_THRESHOLD) {
     return { ...details, maybeAnswerSummary: null }
   }
   if (details.maybeAnswerSummary !== null) return details
-  const text = email.bodyText.trim().slice(0, MAX_ANSWER_QUOTE)
-  return text === '' ? details : { ...details, maybeAnswerSummary: `Patient replied: ${text}` }
+  const words = patientWordsSinceUs(email).slice(0, MAX_ANSWER_QUOTE)
+  return words === '' ? details : { ...details, maybeAnswerSummary: `Patient replied: ${words}` }
+}
+
+function patientWordsSinceUs(email: InboundEmail): string {
+  const history = email.history ?? []
+  const since = history.findLastIndex((message) => message.from !== 'patient') + 1
+  return [
+    ...history.slice(since).map((message) => message.text.replace(/^Subject: .*\n\n/, '')),
+    email.bodyText,
+  ]
+    .map((text) => text.trim())
+    .filter((text) => text !== '')
+    .join('\n\n')
+}
+
+export function underReview(submission: EmailAgentSubmission): boolean {
+  if (submission.status === SubmissionStatus.PENDING_REVIEW) return true
+  return (
+    submission.status === SubmissionStatus.MAYBE && maybeOnlyUpdatesPatient(submission.maybeReason)
+  )
+}
+
+export function runWhileReviewing(
+  tag: IntentTag,
+  email: InboundEmail,
+  submission: EmailAgentSubmission,
+  details: RequestDetails
+): WorkflowResult {
+  const request = { tag: 'dates_wrong' as const, email, submission, details }
+  const { firstDay, lastDay } = details
+  const reason = 'patient asked for a change while the doctor is still reviewing the request'
+  if (firstDay !== null && lastDay !== null && inOrder(firstDay, lastDay)) {
+    return queue(request, 'queued_while_reviewing', {
+      kind: 'DATES',
+      proposed: { firstDay, lastDay },
+      summary: `Change the dates to ${firstDay} through ${lastDay} (still under review)`,
+      reason,
+    })
+  }
+  return queue(request, 'queued_while_reviewing', {
+    kind: 'REVIEW',
+    proposed: given(details),
+    summary: `${tag} while the request is under review`,
+    reason,
+  })
 }
 
 export function runQueueRequestFor(
@@ -247,7 +293,7 @@ function refund(request: Request): WorkflowResult {
 function maybeReply(request: Request): WorkflowResult {
   const notMaybe = requireStatus(request, SubmissionStatus.MAYBE)
   if (notMaybe) return notMaybe
-  const summary = request.details.maybeAnswerSummary ?? answerToOurQuestion(request.email)
+  const summary = request.details.maybeAnswerSummary
   if (summary === null) return repeatMaybeQuestion(request.submission)
   return queue(request, 'queued_maybe_reply', {
     kind: 'MAYBE_REPLY',
@@ -259,11 +305,7 @@ function maybeReply(request: Request): WorkflowResult {
 
 const MAX_ANSWER_QUOTE = 2000
 
-function answerToOurQuestion(email: InboundEmail): string | null {
-  if (email.caseState?.lastReply !== 'maybe_repeat') return null
-  const text = email.bodyText.trim()
-  return text === '' ? null : `Patient replied: ${text.slice(0, MAX_ANSWER_QUOTE)}`
-}
+const STATES_CONDITION = /\b(diagnos[ie]s|medical condition|my condition|the condition)\b/i
 
 function employerDeclined(request: Request): WorkflowResult {
   const notApproved = requireStatus(request, SubmissionStatus.APPROVED)
@@ -273,8 +315,18 @@ function employerDeclined(request: Request): WorkflowResult {
     request.details.employerNextStep ??
     (firstDay && lastDay ? 'change_dates' : requestedChange ? 'other_change' : null)
 
-  if (timesSent(request.email, 'employer_feedback') === 0) return ask(request, 'employer_feedback')
+  const undecided = employerNextStep === null || employerNextStep === 'other_change'
+  const wantsCondition =
+    undecided &&
+    (STATES_CONDITION.test(request.email.bodyText) ||
+      timesSent(request.email, 'diagnosis_privacy') > 0)
+  if (wantsCondition) return diagnosisChange(request)
+  if (employerNextStep === null && timesSent(request.email, 'employer_feedback') === 0) {
+    return ask(request, 'employer_feedback')
+  }
   switch (employerNextStep) {
+    case 'add_diagnosis':
+      return diagnosisChange(request)
     case 'change_dates':
       return dates(request, 'the note was not accepted; patient asks for new dates', {
         employerFeedback,

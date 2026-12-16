@@ -74,6 +74,7 @@ export async function runConversation(
     const turn = renderTurn(scripted, today)
     if (turn.decideBefore && caseId) await decidePending(caseId, turn.decideBefore, opts.adminId)
     if (turn.teamReplyBefore && caseId) await addTeamReply(caseId, turn.teamReplyBefore)
+    if (turn.newThread) caseId = null
     const message = {
       ...patient,
       subject: turn.subject,

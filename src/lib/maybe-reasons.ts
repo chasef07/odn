@@ -3,6 +3,7 @@ export const MAYBE_REASONS = [
     value: 'DATES_EXCEED_ALLOWED_RANGE',
     label: 'Dates exceed allowed range',
     description: 'Request covers more days than allowed under telehealth guidelines.',
+    asksPatient: true,
     sendsEmail: true,
     requiresApprovedDays: true,
     emailMessage: '',
@@ -11,6 +12,7 @@ export const MAYBE_REASONS = [
     value: 'REQUESTING_ACCOMMODATIONS',
     label: 'Requesting accommodations/restrictions',
     description: 'Request includes accommodation or restriction language.',
+    asksPatient: true,
     sendsEmail: true,
     requiresApprovedDays: false,
     emailMessage:
@@ -20,6 +22,7 @@ export const MAYBE_REASONS = [
     value: 'PARENT_CHILD_NOTE_CLARIFICATION',
     label: 'Parent / child 2 notes vs 1 note needed',
     description: 'Request needs clarification on caregiver, child, or both.',
+    asksPatient: true,
     sendsEmail: true,
     requiresApprovedDays: false,
     emailMessage:
@@ -29,6 +32,7 @@ export const MAYBE_REASONS = [
     value: 'APPOINTMENTS_MORE_THAN_1_DAY',
     label: 'Appointments for more than 1 day',
     description: 'Appointment-related documentation covers more than one day.',
+    asksPatient: true,
     sendsEmail: true,
     requiresApprovedDays: false,
     emailMessage:
@@ -38,6 +42,7 @@ export const MAYBE_REASONS = [
     value: 'OTHER_REVIEW',
     label: 'Other - needs additional information or further review',
     description: 'Generic customer update for additional review.',
+    asksPatient: false,
     sendsEmail: true,
     requiresApprovedDays: false,
     emailMessage:
@@ -47,6 +52,7 @@ export const MAYBE_REASONS = [
     value: 'MORE_INFO_NEEDED',
     label: 'More Info Needed',
     description: 'Request additional details for the chart and doctor review.',
+    asksPatient: true,
     sendsEmail: true,
     requiresApprovedDays: false,
     emailMessage:
@@ -56,6 +62,7 @@ export const MAYBE_REASONS = [
     value: 'ADDITIONAL_EMPLOYER_LANGUAGE',
     label: 'Additional employer language',
     description: 'Request asks for serious-health-condition or employer-specific language.',
+    asksPatient: true,
     sendsEmail: true,
     requiresApprovedDays: false,
     emailMessage:
@@ -65,6 +72,7 @@ export const MAYBE_REASONS = [
     value: 'DATES_IN_ADVANCE',
     label: 'Dates in advance',
     description: 'Request asks for dates too far in advance for a current illness.',
+    asksPatient: true,
     sendsEmail: true,
     requiresApprovedDays: false,
     emailMessage:
@@ -74,6 +82,7 @@ export const MAYBE_REASONS = [
     value: 'UNDER_18',
     label: 'Under 18 - parent/guardian authorization needed',
     description: 'Patient is under 18 and needs parent or guardian authorization.',
+    asksPatient: true,
     sendsEmail: true,
     requiresApprovedDays: false,
     emailMessage:
@@ -83,6 +92,7 @@ export const MAYBE_REASONS = [
     value: 'INTERNAL_ONLY',
     label: 'Other - no message sent, internal issue',
     description: 'Internal cleanup or staff-only review.',
+    asksPatient: false,
     sendsEmail: false,
     requiresApprovedDays: false,
     emailMessage: '',
@@ -142,6 +152,15 @@ export function getMaybeEmailMessage({
 
   const reasonConfig = getMaybeReasonConfig(reason) ?? getMaybeReasonConfig(DEFAULT_MAYBE_REASON)
   return reasonConfig?.emailMessage ? reasonConfig.emailMessage.split('\n\n') : []
+}
+
+export function maybeAsksPatient(reason: string | null | undefined): boolean {
+  return getMaybeReasonConfig(reason)?.asksPatient ?? false
+}
+
+export function maybeOnlyUpdatesPatient(reason: string | null | undefined): boolean {
+  const config = getMaybeReasonConfig(reason)
+  return config !== null && config.sendsEmail && !config.asksPatient
 }
 
 export function maybeQuestionText(order: {

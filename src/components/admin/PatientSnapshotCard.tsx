@@ -24,10 +24,10 @@ export function PatientSnapshotCard({ snapshot }: { snapshot: PatientSnapshot })
             Open case · {supportCase.status} · since{' '}
             {formatInstantET(instantOf(supportCase.createdAt))}
           </p>
-          {supportCase.pendingRequests.map((request, index) => (
+          {supportCase.openRequests.map((request, index) => (
             <p key={index}>
-              Pending {request.kind} · {request.summary} · since{' '}
-              {formatInstantET(instantOf(request.createdAt))}
+              {request.status === 'NEEDS_INFO' ? 'Needs info' : 'Pending'} {request.kind} ·{' '}
+              {request.summary} · since {formatInstantET(instantOf(request.createdAt))}
             </p>
           ))}
           {supportCase.lastReplies.map((reply, index) => (

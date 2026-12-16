@@ -1,7 +1,7 @@
 import type { KnowledgeEntry } from '../knowledge-base'
 import { decideChoice, decideNoul, type DecisionModel } from './decision-client'
 import {
-  ANSWERS_QUESTION,
+  EMPTY_REPLY_QUESTIONS,
   EMERGENCY_QUESTION,
   STATES_REFUND_REASON_QUESTION,
   INTENT_QUESTION,
@@ -50,16 +50,25 @@ export async function checkSafety(
   return { emergency: answer.noul, model: answer.model }
 }
 
-export async function judgeAnswer(
+export async function judgeEmptyReply(
   input: ClassifyInput,
   opts?: { model?: DecisionModel }
 ): Promise<number> {
-  const answer = await decideNoul(
-    opts?.model ?? DEFAULT_DECISION_MODEL,
-    decisionState(input),
-    ANSWERS_QUESTION
+  const since = input.messages.findLastIndex((message) => message.from !== 'patient') + 1
+  const replies = input.messages.slice(since)
+  const reply = {
+    from: 'patient' as const,
+    text: replies.map((message) => message.text).join('\n\n'),
+    sentAt: replies.at(-1)?.sentAt ?? '',
+  }
+  const messages = [...input.messages.slice(0, since), reply]
+  const state = decisionState({ ...input, messages })
+  const answers = await Promise.all(
+    EMPTY_REPLY_QUESTIONS.map((question) =>
+      decideNoul(opts?.model ?? DEFAULT_DECISION_MODEL, state, question)
+    )
   )
-  return answer.noul
+  return Math.max(...answers.map((answer) => answer.noul))
 }
 
 export async function judgeRefundReason(

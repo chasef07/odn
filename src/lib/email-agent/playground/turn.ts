@@ -38,7 +38,7 @@ export type ModelDeps = Pick<
   | 'extractCorrection'
   | 'extractReplyDetails'
   | 'extractRequest'
-  | 'answersOurQuestion'
+  | 'emptyReply'
   | 'statesRefundReason'
   | 'judgeKnowledge'
   | 'answerFromKnowledge'
@@ -146,7 +146,7 @@ function timed(deps: WorkflowDeps, calls: ModelCall[]): WorkflowDeps {
     extractCorrection: time('extractCorrection', deps.extractCorrection),
     extractReplyDetails: time('extractReplyDetails', deps.extractReplyDetails),
     extractRequest: time('extractRequest', deps.extractRequest),
-    answersOurQuestion: time('answersOurQuestion', deps.answersOurQuestion),
+    emptyReply: time('emptyReply', deps.emptyReply),
     statesRefundReason: time('statesRefundReason', deps.statesRefundReason),
     judgeKnowledge: time('judgeKnowledge', deps.judgeKnowledge),
     answerFromKnowledge: time('answerFromKnowledge', deps.answerFromKnowledge),

@@ -44,6 +44,7 @@ export type ConversationTurn = {
   attachments?: EmailAttachment[]
   decideBefore?: 'approve' | 'decline'
   teamReplyBefore?: string
+  newThread?: boolean
 }
 
 export const DAYS_AGO = /\{daysAgo:(-?\d+)\}/g
@@ -128,7 +129,7 @@ export const CONVERSATIONS: Conversation[] = [
         subject: 'My note',
         body: "Why don't I have my doctor's note yet? Is it still being reviewed?",
         expect: {
-          tag: 'note_status',
+          tag: 'maybe_reply',
           actions: [],
           reply: 'maybe_repeat',
           queue: null,
@@ -1449,6 +1450,238 @@ export const CONVERSATIONS: Conversation[] = [
           actions: [],
           reply: 'request_pending',
           queue: null,
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'maybe-visit-medical-history',
+    tag: 'maybe_reply',
+    title:
+      'MAYBE question about a multi-day visit gets medical history, which is queued as the answer',
+    patient: 'maybeVisit',
+    turns: [
+      {
+        subject: 'Re: Your doctor note request',
+        body: 'It was a check up on my LEEP procedure. I was still cramping and bleeding the next day so I stayed home.',
+        extracted: {
+          maybeAnswerSummary: 'Check-up after a LEEP procedure; cramping and bleeding the next day',
+        },
+        expect: {
+          tag: 'maybe_reply',
+          actions: [],
+          reply: 'queued_maybe_reply',
+          queue: 'MAYBE_REPLY',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'maybe-one-day-short-answer',
+    tag: 'maybe_reply',
+    title: 'MAYBE allowed one day; a bare date is queued as the answer',
+    patient: 'maybeOneDay',
+    turns: [
+      {
+        subject: 'Re: Your doctor note request',
+        body: 'just today {daysAgo:0}',
+        extracted: { maybeAnswerSummary: 'Just today, {daysAgo:0}' },
+        expect: {
+          tag: 'maybe_reply',
+          actions: [],
+          reply: 'queued_maybe_reply',
+          queue: 'MAYBE_REPLY',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'maybe-reviewing-status',
+    tag: 'note_status',
+    title: 'MAYBE email only said the doctor needs more time; a status ask gets a reviewing reply',
+    patient: 'maybeReviewing',
+    turns: [
+      {
+        subject: 'My note',
+        body: 'Any update on my doctor note?',
+        expect: {
+          tag: 'note_status',
+          actions: [],
+          reply: 'still_reviewing',
+          queue: null,
+          status: 'OPEN',
+        },
+      },
+    ],
+  },
+  {
+    id: 'maybe-reviewing-date-change',
+    tag: 'dates_wrong',
+    title: 'MAYBE email only said the doctor needs more time; a date change is still queued',
+    patient: 'maybeReviewing',
+    turns: [
+      {
+        subject: 'Change my dates',
+        body: 'Can you change my dates to {daysAgo:3} through {daysAgo:2}?',
+        extracted: { firstDay: '{daysAgo:3}', lastDay: '{daysAgo:2}' },
+        expect: {
+          tag: 'dates_wrong',
+          actions: [],
+          reply: 'queued_while_reviewing',
+          queue: 'DATES',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'note-status-waiting-on-team-form',
+    tag: 'note_status',
+    title: 'A team member promised a form; a resend ask in a new thread goes to the team',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'FMLA form',
+        body: 'Can the doctor fill out my FMLA form?',
+        extracted: { formType: 'FMLA' },
+        expect: {
+          tag: 'form',
+          actions: [],
+          reply: 'ask_form_pdf',
+          queue: null,
+          status: 'WAITING_PATIENT',
+        },
+      },
+      {
+        subject: 'Doctor note',
+        body: "Can you send me my doctor's note again?",
+        teamReplyBefore:
+          'Hi, this is Jason. We got your FMLA form by fax and the doctor will complete it this week.',
+        newThread: true,
+        expect: {
+          tag: 'note_status',
+          actions: [],
+          reply: null,
+          queue: 'REVIEW',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'dates-new-absence',
+    tag: 'dates_wrong',
+    title: 'Dates after a gap past the note end are a new absence: the new-request answer',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Sick again',
+        body: 'I got sick again. Can my note also cover {daysAgo:-3} through {daysAgo:-5}?',
+        extracted: { firstDay: '{daysAgo:-3}', lastDay: '{daysAgo:-5}' },
+        classified: { tag: 'dates_wrong', probability: 0.9 },
+        expect: {
+          tag: 'general_question',
+          actions: [],
+          reply: 'kb_answer',
+          queue: null,
+          status: 'OPEN',
+          replyStartsWith: 'Hi there,\n\nYou will need to create a new request.',
+        },
+      },
+    ],
+  },
+  {
+    id: 'employer-declined-wants-condition',
+    tag: 'employer_declined',
+    title: 'Employer wants the condition stated: the diagnosis path, no feedback question',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Note not accepted',
+        body: "My employer won't accept my note. They said it has to state my medical condition.",
+        extracted: {
+          employerFeedback: 'The note has to state the medical condition.',
+          employerNextStep: 'add_diagnosis',
+        },
+        expect: {
+          tag: 'employer_declined',
+          actions: [],
+          reply: 'diagnosis_privacy',
+          queue: null,
+          status: 'WAITING_PATIENT',
+        },
+      },
+    ],
+  },
+  {
+    id: 'refund-note-never-arrived',
+    tag: 'note_status',
+    title: 'A refund because the note never arrived resends the note instead',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Refund',
+        body: "I'd like a refund. I paid but I never received my doctor's note.",
+        classified: { tag: 'refund', probability: 0.9 },
+        expect: {
+          tag: 'note_status',
+          actions: ['resendNote'],
+          reply: 'note_resent',
+          queue: null,
+          status: 'OPEN',
+        },
+      },
+    ],
+  },
+  {
+    id: 'accommodations-employer-no-work-restrictions',
+    tag: 'accommodations',
+    title: 'Employer wording for no work restrictions goes to the doctor, not the refusal',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Return to work note',
+        body: 'My employer says the note must state that I am cleared to return with no work restrictions. Please update it.',
+        expect: {
+          tag: 'accommodations',
+          actions: [],
+          reply: 'queued_review',
+          queue: 'REVIEW',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'team-question-date-answer',
+    tag: 'dates_wrong',
+    title: "Dates that answer a team member's question go to the team, not the dates workflow",
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Wrong dates',
+        body: 'My note has the wrong dates.',
+        expect: {
+          tag: 'dates_wrong',
+          actions: [],
+          reply: 'ask_correct_dates',
+          queue: null,
+          status: 'WAITING_PATIENT',
+        },
+      },
+      {
+        subject: 'Re: Wrong dates',
+        body: '{daysAgo:2} and {daysAgo:1}.',
+        teamReplyBefore: 'Hi, this is Jason. Which days were you actually out of work?',
+        extracted: { firstDay: '{daysAgo:2}', lastDay: '{daysAgo:1}' },
+        expect: {
+          tag: null,
+          actions: [],
+          reply: null,
+          queue: 'REVIEW',
           status: 'WAITING_DOCTOR',
         },
       },

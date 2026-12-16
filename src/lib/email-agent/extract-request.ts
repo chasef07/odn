@@ -14,7 +14,12 @@ export const REFUND_REASONS = [
 
 export type RefundReason = (typeof REFUND_REASONS)[number]
 
-export const EMPLOYER_NEXT_STEPS = ['change_dates', 'other_change', 'refund'] as const
+export const EMPLOYER_NEXT_STEPS = [
+  'change_dates',
+  'add_diagnosis',
+  'other_change',
+  'refund',
+] as const
 
 const DAYS_TO_CHANGE = ['first', 'last', 'both'] as const
 
@@ -73,12 +78,6 @@ const requestSchema = z.object({
     .describe(
       'Which day of the note the patient wants to change. Asking to extend the note for more days, or to cover days after it ends, is last. none if they do not say.'
     ),
-  firstDay: text(
-    'The first day the patient wants the note to excuse, as YYYY-MM-DD, including a first day their employer or school says the note must cover.'
-  ),
-  lastDay: text(
-    'The last day the patient wants the note to excuse, as YYYY-MM-DD, including a last day their employer or school says the note must cover.'
-  ),
   aboutIssueDate: z
     .boolean()
     .nullable()
@@ -110,7 +109,7 @@ const requestSchema = z.object({
   employerNextStep: z
     .enum([...EMPLOYER_NEXT_STEPS, 'none'])
     .describe(
-      'After the note was not accepted, what the patient now asks for: change_dates (different days on the note), other_change (any other change to the note), refund (their money back), or none if they have not said.'
+      'After the note was not accepted, what the patient now asks for: change_dates (different days on the note), add_diagnosis (the employer or school wants the condition, illness or diagnosis stated on the note), other_change (any other change to the note), refund (their money back), or none if they have not said.'
     ),
   requestedChange: text(
     'Any change to the note the patient asks for, other than dates, in one sentence.'
@@ -119,7 +118,16 @@ const requestSchema = z.object({
   details: text('Anything else the patient states that the doctor would need, in one sentence.'),
 })
 
-type RawDetails = z.infer<typeof requestSchema>
+const daysSchema = z.object({
+  firstDay: text(
+    'The first day the patient wants the note to excuse, as YYYY-MM-DD, including a first day their employer or school says the note must cover. null when they give no first day.'
+  ),
+  lastDay: text(
+    'The last day the patient wants the note to excuse, as YYYY-MM-DD, including a last day their employer or school says the note must cover. null when they give no last day.'
+  ),
+})
+
+type RawDetails = z.infer<typeof requestSchema> & z.infer<typeof daysSchema>
 
 const INSTRUCTIONS = [
   'You read a support email thread between a patient and OnlineDoctorNote, a telehealth service that issues doctor notes. Messages marked PATIENT are from the patient; messages marked US are our replies. Earlier messages come first.',
@@ -128,14 +136,17 @@ const INSTRUCTIONS = [
 ].join(' ')
 
 export async function extractRequestDetails(email: InboundEmail): Promise<RequestDetails> {
-  const { output } = await generateText({
+  const request = {
     model: structuredOutputModel(),
-    output: Output.object({ schema: requestSchema }),
     system: `${INSTRUCTIONS} Today in New York is ${receivedDay(email)}.`,
     temperature: 0,
     prompt: threadText(email),
-  })
-  return validateRequestDetails(output, email)
+  }
+  const [details, days] = await Promise.all([
+    generateText({ ...request, output: Output.object({ schema: requestSchema }) }),
+    generateText({ ...request, output: Output.object({ schema: daysSchema }) }),
+  ])
+  return validateRequestDetails({ ...details.output, ...days.output }, email)
 }
 
 export function validateRequestDetails(raw: RawDetails, email: InboundEmail): RequestDetails {

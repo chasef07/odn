@@ -34,7 +34,7 @@ export function reissueFakes() {
 type KnowledgeDeps = Pick<
   WorkflowDeps,
   | 'loadSnapshot'
-  | 'answersOurQuestion'
+  | 'emptyReply'
   | 'statesRefundReason'
   | 'judgeKnowledge'
   | 'answerFromKnowledge'
@@ -48,7 +48,7 @@ export function emptySnapshot(email: string): PatientSnapshot {
 export function knowledgeFakes() {
   return {
     loadSnapshot: vi.fn<KnowledgeDeps['loadSnapshot']>(async (email) => emptySnapshot(email)),
-    answersOurQuestion: vi.fn<KnowledgeDeps['answersOurQuestion']>(async () => 0.9),
+    emptyReply: vi.fn<KnowledgeDeps['emptyReply']>(async () => 0.1),
     statesRefundReason: vi.fn<KnowledgeDeps['statesRefundReason']>(async () => 0.9),
     judgeKnowledge: vi.fn<KnowledgeDeps['judgeKnowledge']>(async () => 0.9),
     answerFromKnowledge: vi.fn<KnowledgeDeps['answerFromKnowledge']>(async () => ({

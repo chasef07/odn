@@ -101,10 +101,19 @@ export const KNOWLEDGE_QUESTION: NoulQuestion = {
   instructions: `${THREAD_CONTEXT} state.knowledgeBase lists the only approved answers we may give, and state.chart is the patient's own record, or null. Is the question in the patient's newest message answered by the state.knowledgeBase entries, with the chart where needed? Answer yes when a reply made only from them would answer the question or correct its premise. A question that assumes something an entry rules out is answered by that entry, whatever else it asks about: an entry saying there is no office or local clinic answers any question about coming to, being seen at, or bringing something to an office or clinic. Answer no when the entries are only on a related topic and do not answer what was asked.`,
 }
 
-export const ANSWERS_QUESTION: NoulQuestion = {
-  type: 'noul',
-  instructions: `${THREAD_CONTEXT} Our latest "us" message asked the patient a question. Does the patient's newest message answer that question, even briefly, for example "both", "yes, that works" or "just for me" when those were the choices? Answer no when it only acknowledges our email, asks something else, or gives no answer.`,
-}
+const REPLY_CONTEXT =
+  'The state is a support email thread with OnlineDoctorNote, a telehealth service. state.messages is the thread, oldest first: "patient" messages are from the patient and "us" messages are ours. Our latest "us" message is from the doctor.'
+
+export const EMPTY_REPLY_QUESTIONS: readonly NoulQuestion[] = [
+  {
+    type: 'noul',
+    instructions: `${REPLY_CONTEXT} Does the patient's newest message only thank us or say that they got or read our email, and nothing else?`,
+  },
+  {
+    type: 'noul',
+    instructions: `${REPLY_CONTEXT} Does the patient's newest message only ask about the status or timing of their note, such as when they will get it or whether it is still being reviewed, and nothing else?`,
+  },
+]
 
 export const STATES_REFUND_REASON_QUESTION: NoulQuestion = {
   type: 'noul',

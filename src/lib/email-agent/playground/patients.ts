@@ -22,6 +22,7 @@ import {
   PLAYGROUND_PATIENTS,
   PLAYGROUND_PATIENT_KEYS,
   PLAYGROUND_PAYMENT_PREFIX,
+  type PatientFixture,
   type PlaygroundPatientKey,
 } from './fixtures'
 
@@ -63,7 +64,7 @@ async function seedOne(
   paymentIntent: string,
   review: { adminId: string; at: Instant }
 ): Promise<Submission> {
-  const fixture = PLAYGROUND_PATIENTS[key]
+  const fixture: PatientFixture = PLAYGROUND_PATIENTS[key]
   const previous = await findSubmissionIdForPaymentIntent(paymentIntent)
   if (previous) await deleteSubmissionById(previous.id)
 
@@ -102,9 +103,9 @@ async function seedOne(
     if (!allowed.ok) throw new Error(`Cannot maybe ${key}: ${allowed.refusal.reason}`)
     const maybe = await transition(allowed.value, {
       ...review,
-      reason: PLAYGROUND_MAYBE_REASON,
+      reason: fixture.maybeReason ?? PLAYGROUND_MAYBE_REASON,
       internalNote: null,
-      approvedDays: null,
+      approvedDays: fixture.maybeApprovedDays ?? null,
     })
     if (!maybe.ok) throw new Error(`Cannot maybe ${key}: ${maybe.refusal.reason}`)
     await recordMaybeEmailSent(submission.id, review.at)

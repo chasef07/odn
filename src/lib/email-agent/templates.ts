@@ -115,6 +115,14 @@ export const TEMPLATES = {
     body: "Thank you, we've received your form and passed it to the doctor for review. We'll email you once the doctor has reviewed it.",
     status: DRAFT,
   },
+  still_reviewing: {
+    body: "The doctor is still reviewing your request. We'll email you as soon as the review is complete.",
+    status: DRAFT,
+  },
+  queued_while_reviewing: {
+    body: "The doctor is still reviewing your request. We've passed your message to them, and we'll email you as soon as the review is complete.",
+    status: DRAFT,
+  },
   queued_review: {
     body: "Thank you. We've passed your message to our team for review. We'll email you once it has been reviewed.",
     status: DRAFT,

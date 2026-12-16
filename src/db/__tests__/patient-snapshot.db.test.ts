@@ -130,19 +130,32 @@ describe('loadPatientSnapshot', () => {
     expect(openCases[0].createdAt).toEqual(hour(SNAPSHOT_CASES))
   })
 
-  it('attaches each case its pending requests, oldest first, and no decided ones', async () => {
+  it('attaches each case its open requests, oldest first, and no decided ones', async () => {
     const mine = await openCase(hour(1))
     const other = await openCase(hour(2), 'other@example.com')
     await seedRequest(mine.id, 'PENDING', hour(4), 'REFUND')
-    await seedRequest(mine.id, 'PENDING', hour(3))
+    await seedRequest(mine.id, 'NEEDS_INFO', hour(3), 'FORM')
     await seedRequest(mine.id, 'APPROVED', hour(5))
-    await seedRequest(other.id, 'PENDING', hour(6))
+    await seedRequest(mine.id, 'DECLINED', hour(6))
+    await seedRequest(other.id, 'PENDING', hour(7))
 
     const [found] = (await loadPatientSnapshot(SENDER)).openCases
 
-    expect(found.pendingRequests).toEqual([
-      { caseId: mine.id, kind: 'DATES', summary: 'DATES PENDING', createdAt: hour(3) },
-      { caseId: mine.id, kind: 'REFUND', summary: 'REFUND PENDING', createdAt: hour(4) },
+    expect(found.openRequests).toEqual([
+      {
+        caseId: mine.id,
+        kind: 'FORM',
+        status: 'NEEDS_INFO',
+        summary: 'FORM NEEDS_INFO',
+        createdAt: hour(3),
+      },
+      {
+        caseId: mine.id,
+        kind: 'REFUND',
+        status: 'PENDING',
+        summary: 'REFUND PENDING',
+        createdAt: hour(4),
+      },
     ])
   })
 

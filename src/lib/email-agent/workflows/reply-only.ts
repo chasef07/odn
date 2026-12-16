@@ -8,7 +8,7 @@ import type { ReplyDetails } from '../extract-reply'
 import { listSubmissions, replyOnly, senderAddress, toJason, verifySender } from './note-status'
 
 export const NO_RESTRICTIONS =
-  /\b(no|without( any)?|free of) (restrictions?|limitations?|limits)\b|\bfull duty\b|\bsin restricciones\b/i
+  /\b(no|without|free of|not have|n't have)( any)?( (work|work-related|physical|medical|activity|duty))? (restrictions?|limitations?|limits)\b|\bunrestricted\b|\brestriction[- ]free\b|\bfull duty\b|\bsin restricciones\b/i
 
 export const REPLY_ONLY_TAGS = [
   'issue_or_eval_date',

@@ -1,4 +1,4 @@
-import { maybeQuestionText } from '@/lib/maybe-reasons'
+import { maybeAsksPatient, maybeQuestionText } from '@/lib/maybe-reasons'
 import {
   findActiveNoteVerification,
   findEmailAgentSubmissionsByEmail,
@@ -12,7 +12,7 @@ import {
   checkSafety,
   classifyIntent,
   gate,
-  judgeAnswer,
+  judgeEmptyReply,
   judgeKnowledge,
   judgeRefundReason,
   type ClassifyInput,
@@ -45,7 +45,7 @@ import { runDates, type DateTag } from './workflows/dates'
 import { runNoteStatus, senderAddress } from './workflows/note-status'
 import { QUEUE_ASKS, isQueueTag, runQueueRequest } from './workflows/queue'
 import { NO_RESTRICTIONS, runReplyOnly, writeFromKnowledge } from './workflows/reply-only'
-import { isReissueTag, runReissue } from './workflows/reissue'
+import { REISSUE_TAGS, isReissueTag, runReissue } from './workflows/reissue'
 
 export type {
   ActionRecord,
@@ -68,6 +68,9 @@ export type {
 
 export const EMERGENCY_THRESHOLD = 0.2
 
+export const NOTE_NOT_RECEIVED =
+  /\b(never|not|didn't|did not|haven't|have not|hasn't|has not)( yet)? (received|receive|gotten|got|get) (my|the|a|any)( doctor'?s)? note\b|\bnote (never|has not|hasn't|did not|didn't) (arrived?|come|came)\b/i
+
 export function liveDeps({
   sendPatientEmail,
 }: {
@@ -80,7 +83,7 @@ export function liveDeps({
     extractRequest: extractRequestDetails,
     extractReplyDetails,
     loadSnapshot: loadPatientSnapshot,
-    answersOurQuestion: (email) => judgeAnswer(classifyInput(email)),
+    emptyReply: (email) => judgeEmptyReply(classifyInput(email)),
     statesRefundReason: (email) => judgeRefundReason(classifyInput(email)),
     judgeKnowledge: (email, sources) => judgeKnowledge(classifyInput(email), sources),
     answerFromKnowledge,
@@ -149,9 +152,23 @@ const ANSWERED_BY_WORKFLOW: readonly TemplateId[] = ASKS_PATIENT.filter(
 
 const FOLLOW_UP_TAGS: readonly IntentTag[] = ['note_status', 'other']
 
-const MAYBE_ANSWER_TAGS: readonly IntentTag[] = [...DATE_TAGS, 'under_18', 'maybe_reply']
+const NOT_MAYBE_ANSWERS: readonly IntentTag[] = [
+  ...REISSUE_TAGS,
+  'refund',
+  'form',
+  'duplicate_submission',
+  'denied_followup',
+  'employer_verification',
+  'technical_issue',
+]
 
-const NO_RESTRICTIONS_TAGS: readonly IntentTag[] = ['accommodations', 'general_question', 'other']
+const NO_RESTRICTIONS_TAGS: readonly IntentTag[] = [
+  'accommodations',
+  'general_question',
+  'other',
+  'employer_declined',
+  'employer_verification',
+]
 
 type Decided = Omit<Outcome, 'queue' | 'patientCase' | 'knowledgeGap' | 'snapshot'> & {
   queue?: QueueRequest | null
@@ -168,14 +185,21 @@ export async function processEmail(
   return handOff(known, await decide(known, deps, opts))
 }
 
-function waitingMaybe(email: InboundEmail): (SnapshotOrder & { maybeEmailSentAt: Date }) | null {
+function sentMaybe(email: InboundEmail): (SnapshotOrder & { maybeEmailSentAt: Date }) | null {
   const newest = email.snapshot?.orders[0]
   if (newest?.status !== 'MAYBE' || newest.maybeEmailSentAt === null) return null
   return { ...newest, maybeEmailSentAt: newest.maybeEmailSentAt }
 }
 
+function asksMaybeQuestion(email: InboundEmail): boolean {
+  const newest = email.snapshot?.orders[0]
+  if (!newest) return email.lastSystemEmail === 'maybe'
+  if (newest.status !== 'MAYBE' || !maybeAsksPatient(newest.maybeReason)) return false
+  return newest.maybeEmailSentAt !== null || email.lastSystemEmail === 'maybe'
+}
+
 function withMaybeQuestion(email: InboundEmail): InboundEmail {
-  const order = waitingMaybe(email)
+  const order = sentMaybe(email)
   const history = email.history ?? []
   if (!order || history.some((m) => m.from !== 'patient')) {
     return email
@@ -255,8 +279,7 @@ export function route(email: InboundEmail, gated: GateResult): Route {
     return { kind: 'workflow', workflow: { tag, by: 'case' } }
   }
   const tag = gated.pass ? gated.tag : null
-  const maybe = email.lastSystemEmail === 'maybe' || waitingMaybe(email) !== null
-  if (maybe && caseTag === null && (tag === null || MAYBE_ANSWER_TAGS.includes(tag))) {
+  if (asksMaybeQuestion(email) && (tag === null || !NOT_MAYBE_ANSWERS.includes(tag))) {
     return { kind: 'workflow', workflow: { tag: 'maybe_reply', by: 'case' } }
   }
   if (
@@ -390,6 +413,11 @@ async function runWorkflow(
   }
   if (isQueueTag(tag)) {
     const identity = await deps.extract(email)
+    if (tag === 'refund' && NOTE_NOT_RECEIVED.test(email.bodyText)) {
+      const noteStatus: Workflow = { tag: 'note_status', by: 'rule' }
+      const result = await runNoteStatus(email, identity, deps, mode)
+      return { workflow: noteStatus, extracted: identity, ...result }
+    }
     const details = await deps.extractRequest(email)
     const result = await runQueueRequest(tag, email, identity, details, deps)
     return { workflow, extracted: { ...identity, ...details }, ...result }

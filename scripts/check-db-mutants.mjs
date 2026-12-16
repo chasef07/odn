@@ -24,7 +24,7 @@ const EQUIVALENT = [
     function: 'loadPatientSnapshot',
     mutation: 'drop and() argument: sql`case_id = ANY(${ids})`',
     reason:
-      'Pending requests are grouped by case and read back only for the listed ids, with no LIMIT, so rows of other cases are fetched and never returned.',
+      'Open requests are grouped by case and read back only for the listed ids, with no LIMIT, so rows of other cases are fetched and never returned.',
   },
   {
     module: 'sms-support',

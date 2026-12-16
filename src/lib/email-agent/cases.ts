@@ -1,3 +1,4 @@
+import { AGENT_SENDER, isTeamSender } from './senders'
 import { recordCaseTurn, type CaseTransition, type RecordedTurn } from '@/db/support-case-lifecycle'
 import { findSupportCase, listCaseChangeRequests, listCaseMessages } from '@/db/support-cases'
 import type {
@@ -24,9 +25,7 @@ import type {
 } from './types'
 import { senderAddress } from './workflows/note-status'
 
-export const AGENT_SENDER = 'OnlineDoctorNote Support'
-export const RECORDED_SENDER = 'OnlineDoctorNote (recorded by the playground, not sent)'
-const AUTOMATED_SENDERS = [AGENT_SENDER, RECORDED_SENDER]
+export { AGENT_SENDER, RECORDED_SENDER } from './senders'
 
 export type CaseMessage = Omit<InboundEmail, 'history' | 'requests'>
 
@@ -132,7 +131,7 @@ export function toHistory(messages: SupportCaseMessage[]): HistoryMessage[] {
           sentAt: message.sentAt.toISOString(),
         }
       : {
-          from: AUTOMATED_SENDERS.includes(message.from) ? 'us' : 'team',
+          from: isTeamSender(message.from) ? 'team' : 'us',
           text: message.body,
           sentAt: message.sentAt.toISOString(),
         }

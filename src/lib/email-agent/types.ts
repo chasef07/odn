@@ -105,7 +105,7 @@ export type WorkflowDeps = {
   extractRequest: (email: InboundEmail) => Promise<RequestDetails>
   extractReplyDetails: (email: InboundEmail) => Promise<ReplyDetails>
   loadSnapshot: (email: string) => Promise<PatientSnapshot>
-  answersOurQuestion: (email: InboundEmail) => Promise<number>
+  emptyReply: (email: InboundEmail) => Promise<number>
   statesRefundReason: (email: InboundEmail) => Promise<number>
   judgeKnowledge: (
     email: InboundEmail,
