@@ -6,7 +6,7 @@ import {
   findSubmissionIdForPaymentIntent,
 } from '@/db/submissions'
 import { listKnowledgeGaps } from '@/db/knowledge-gaps'
-import { listCaseChangeRequests, listCaseMessages } from '@/db/support-cases'
+import { findSupportCase, listCaseChangeRequests, listCaseMessages } from '@/db/support-cases'
 import { parseDateOnly } from '@/lib/dates'
 import type { ReissuePurpose } from '@/lib/email-agent/actions/reissue-note'
 import type { ReplyDetails } from '@/lib/email-agent/extract-reply'
@@ -188,8 +188,10 @@ describe('playground conversations with fake models', () => {
       'OUTBOUND',
       'INBOUND',
       'OUTBOUND',
-      'OUTBOUND',
     ])
+    expect(await findSupportCase(run.caseId!)).toMatchObject({
+      draftBody: run.turns[1].result.ok ? run.turns[1].result.outcome.reply?.text : 'missing',
+    })
     expect(await listCaseChangeRequests(run.caseId!)).toEqual([])
     const submissionId = (first.outcome.actions[0].result as { submissionId: string }).submissionId
     expect((await findSubmissionById(submissionId))?.approvalEmailSentAt).toBeNull()

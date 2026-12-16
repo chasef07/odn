@@ -19,6 +19,7 @@ const db = vi.hoisted(() => ({
   listCaseChangeRequests: vi.fn(),
   recordCaseTurn: vi.fn(),
   recordKnowledgeGap: vi.fn(),
+  autoSends: vi.fn(),
 }))
 
 vi.mock('@/db/support-cases', () => ({
@@ -29,6 +30,7 @@ vi.mock('@/db/support-cases', () => ({
 
 vi.mock('@/db/support-case-lifecycle', () => ({ recordCaseTurn: db.recordCaseTurn }))
 vi.mock('@/db/knowledge-gaps', () => ({ recordKnowledgeGap: db.recordKnowledgeGap }))
+vi.mock('@/db/email-agent-auto-send', () => ({ autoSends: db.autoSends }))
 
 const SENDER = 'pat.example@example.com'
 const NOW = '2026-12-07T15:05:00.000Z'
@@ -61,6 +63,10 @@ const CASE: SupportCase = {
   status: 'WAITING_PATIENT',
   patientEmail: SENDER,
   submissionId: null,
+  draftSubject: null,
+  draftBody: null,
+  draftedAt: null,
+  closedAt: null,
   createdAt: at('2026-12-07T14:00:00.000Z'),
   updatedAt: at('2026-12-07T14:01:00.000Z'),
 }
@@ -75,6 +81,7 @@ function stored(change: Partial<SupportCaseMessage>): SupportCaseMessage {
     body: 'I have not received my note.',
     sentAt: at('2026-12-07T14:00:00.000Z'),
     outcome: null,
+    writtenBy: null,
     createdAt: at('2026-12-07T14:00:00.000Z'),
     ...change,
   }
@@ -151,6 +158,7 @@ beforeEach(() => {
   db.listCaseMessages.mockResolvedValue(EARLIER)
   db.listCaseChangeRequests.mockResolvedValue([])
   db.recordCaseTurn.mockResolvedValue(RECORDED)
+  db.autoSends.mockResolvedValue(false)
 })
 
 describe('handleCaseMessage: dry-run', () => {
@@ -316,6 +324,7 @@ describe('handleCaseMessage: live', () => {
           reason: 'no workflow',
         },
         step: 'awaitDoctor',
+        draft: false,
       }
     )
     expect(turn).toMatchObject({ ok: true, caseId: CASE.id, recorded: RECORDED })
@@ -344,9 +353,47 @@ describe('handleCaseMessage: live', () => {
         },
         request: null,
         step: 'awaitPatient',
+        draft: true,
       }
     )
     expect(turn).toMatchObject({ ok: true, caseId: CASE.id })
+  })
+
+  describe('drafts', () => {
+    async function draftFor(opts: { drafts?: boolean } = {}, found: SupportCase = CASE) {
+      db.findSupportCase.mockResolvedValue(found)
+      await handleCaseMessage(found.id, MESSAGE, fakeDeps(), { mode: 'live', gate: GATE, ...opts })
+      return db.recordCaseTurn.mock.calls.at(-1)?.[1].draft
+    }
+
+    it('drafts the reply unless its workflow tag is set to auto-send', async () => {
+      expect(await draftFor()).toBe(true)
+      expect(db.autoSends).toHaveBeenCalledWith('note_status')
+      db.autoSends.mockResolvedValue(true)
+      expect(await draftFor()).toBe(false)
+    })
+
+    it('never drafts when the caller turns drafts off', async () => {
+      expect(await draftFor({ drafts: false })).toBe(false)
+      expect(db.autoSends).not.toHaveBeenCalled()
+    })
+
+    it('drafts every reply on a case Jason took over, even an auto-send tag', async () => {
+      db.autoSends.mockResolvedValue(true)
+      expect(await draftFor({}, { ...CASE, status: 'NEEDS_HUMAN' })).toBe(true)
+    })
+
+    it('sends the emergency reply at once', async () => {
+      const deps = {
+        ...fakeDeps(),
+        checkSafety: vi.fn(async () => ({ emergency: 0.99, model: 'm' })),
+      }
+      await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'live', gate: GATE })
+      expect(db.recordCaseTurn.mock.calls.at(-1)?.[1]).toMatchObject({
+        draft: false,
+        outcome: expect.objectContaining({ toJason: { reason: 'emergency' } }),
+      })
+    })
   })
 
   it('records a knowledge gap on the case only in live mode', async () => {

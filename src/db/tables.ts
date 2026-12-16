@@ -6,6 +6,7 @@ import {
   type Account,
   type AgentThread,
   type ChangeRequest,
+  type EmailAgentAutoSend,
   type FunnelStepRecord,
   type GmailSync,
   type KnowledgeGap,
@@ -330,6 +331,10 @@ export const supportCases = defineTable<SupportCase>('support_cases', {
   status: col('status', 'text'),
   patientEmail: col('patient_email', 'text'),
   submissionId: nullable('submission_id', 'text'),
+  draftSubject: nullable('draft_subject', 'text'),
+  draftBody: nullable('draft_body', 'text'),
+  draftedAt: nullable('drafted_at', 'timestamp'),
+  closedAt: nullable('closed_at', 'timestamp'),
   createdAt: col('created_at', 'timestamp'),
   updatedAt: col('updated_at', 'timestamp'),
 })
@@ -343,6 +348,7 @@ export const supportCaseMessages = defineTable<SupportCaseMessage>('support_case
   body: col('body', 'text'),
   sentAt: col('sent_at', 'timestamp'),
   outcome: nullableJson('outcome'),
+  writtenBy: nullable('written_by', 'text'),
   createdAt: col('created_at', 'timestamp'),
 })
 
@@ -364,7 +370,15 @@ export const knowledgeGaps = defineTable<KnowledgeGap>('knowledge_gaps', {
   id: uuid('id'),
   caseId: col('case_id', 'text'),
   question: col('question', 'text'),
+  resolvedBy: nullable('resolved_by', 'text'),
+  resolvedAt: nullable('resolved_at', 'timestamp'),
   createdAt: col('created_at', 'timestamp'),
+})
+
+export const emailAgentAutoSend = defineTable<EmailAgentAutoSend>('email_agent_auto_send', {
+  tag: col('tag', 'text'),
+  enabledBy: col('enabled_by', 'text'),
+  enabledAt: col('enabled_at', 'timestamp'),
 })
 
 export const tables = {
@@ -392,4 +406,5 @@ export const tables = {
   supportCaseMessages,
   changeRequests,
   knowledgeGaps,
+  emailAgentAutoSend,
 }

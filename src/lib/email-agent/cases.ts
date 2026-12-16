@@ -8,6 +8,7 @@ import type {
   SupportCaseChannel,
   SupportCaseMessage,
 } from '@/db/types'
+import { autoSends } from '@/db/email-agent-auto-send'
 import { recordKnowledgeGap } from '@/db/knowledge-gaps'
 import { parseInstant } from '@/lib/dates'
 import { INTENT_TAGS, type GateConfig, type IntentTag } from '@/lib/email-agent/classify'
@@ -25,7 +26,7 @@ import type {
 } from './types'
 import { senderAddress } from './workflows/note-status'
 
-export { AGENT_SENDER, RECORDED_SENDER } from './senders'
+export { AGENT_SENDER, RECORDED_SENDER, TEAM_SENDER } from './senders'
 
 export type CaseMessage = Omit<InboundEmail, 'history' | 'requests'>
 
@@ -55,7 +56,7 @@ export async function handleCaseMessage(
   caseId: string | null,
   message: CaseMessage,
   deps: WorkflowDeps,
-  opts: { mode: Mode; gate: GateConfig; channel?: SupportCaseChannel }
+  opts: { mode: Mode; gate: GateConfig; channel?: SupportCaseChannel; drafts?: boolean }
 ): Promise<CaseTurnResult> {
   const sender = senderAddress(message.from)
   let existing: SupportCase | null = null
@@ -80,6 +81,7 @@ export async function handleCaseMessage(
   }
 
   const at = deps.now()
+  const draft = await draftsReply(outcome, existing, opts.drafts !== false)
   const recorded = await recordCaseTurn(
     existing
       ? { caseId: existing.id }
@@ -96,6 +98,7 @@ export async function handleCaseMessage(
       },
       request: outcome.queue && { ...outcome.queue, proposed: asJson(outcome.queue.proposed) },
       step: STEP_FOR[outcome.patientCase.status],
+      draft,
     }
   )
   if (outcome.knowledgeGap) {
@@ -113,6 +116,17 @@ export async function handleCaseMessage(
     outcome,
     recorded,
   }
+}
+
+async function draftsReply(
+  outcome: Outcome,
+  existing: SupportCase | null,
+  drafts: boolean
+): Promise<boolean> {
+  if (!outcome.reply || !drafts || outcome.toJason?.reason === 'emergency') return false
+  if (existing?.status === 'NEEDS_HUMAN') return true
+  const tag = outcome.workflow?.tag ?? null
+  return tag === null || !(await autoSends(tag))
 }
 
 function refuse(caseId: string, found: SupportCase | null, sender: string): CaseRefusal | null {
@@ -168,7 +182,7 @@ function receivedAt(message: CaseMessage): Date {
   return parsed
 }
 
-function replySubject(subject: string): string {
+export function replySubject(subject: string): string {
   return /^re:/i.test(subject.trim()) ? subject.trim() : `Re: ${subject.trim()}`
 }
 

@@ -374,6 +374,10 @@ export type SupportCase = {
   status: SupportCaseStatus
   patientEmail: string
   submissionId: string | null
+  draftSubject: string | null
+  draftBody: string | null
+  draftedAt: Date | null
+  closedAt: Date | null
   createdAt: Date
   updatedAt: Date
 }
@@ -392,6 +396,7 @@ export type SupportCaseMessage = {
   body: string
   sentAt: Date
   outcome: JsonValue | null
+  writtenBy: string | null
   createdAt: Date
 }
 
@@ -434,5 +439,13 @@ export type KnowledgeGap = {
   id: string
   caseId: string
   question: string
+  resolvedBy: string | null
+  resolvedAt: Date | null
   createdAt: Date
+}
+
+export type EmailAgentAutoSend = {
+  tag: string
+  enabledBy: string
+  enabledAt: Date
 }

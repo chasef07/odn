@@ -114,7 +114,9 @@ describe('loadPatientSnapshot', () => {
     const older = await openCase(hour(1))
     const newer = await openCase(hour(2))
     const closed = await openCase(hour(3))
-    await db.affected(sql`UPDATE support_cases SET status = 'CLOSED' WHERE id = ${closed.id}`)
+    await db.affected(
+      sql`UPDATE support_cases SET status = 'CLOSED', closed_at = now() WHERE id = ${closed.id}`
+    )
     await openCase(hour(4), 'other@example.com')
 
     const { openCases } = await loadPatientSnapshot(SENDER.toUpperCase())

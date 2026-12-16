@@ -1,0 +1,79 @@
+import Link from 'next/link'
+import type { ClosedMetrics, TagVolume } from '@/db/support-inbox'
+import { formatSeconds } from '@/lib/dates'
+
+export type InboxWindow = 'today' | '7d'
+
+const WINDOW_LABELS: Record<InboxWindow, string> = { today: 'Today', '7d': 'Last 7 days' }
+
+function Tile({ label, value, detail }: { label: string; value: string; detail?: string }) {
+  return (
+    <div className="rounded-lg border bg-white p-3">
+      <p className="text-muted-foreground text-xs">{label}</p>
+      <p className="text-xl font-semibold tabular-nums">{value}</p>
+      {detail && <p className="text-muted-foreground text-xs">{detail}</p>}
+    </div>
+  )
+}
+
+export function InboxMetricsStrip({
+  window,
+  windowHrefs,
+  closed,
+  open,
+  waitingOnJason,
+  oldestWait,
+  volume,
+}: {
+  window: InboxWindow
+  windowHrefs: Record<InboxWindow, string>
+  closed: ClosedMetrics
+  open: number
+  waitingOnJason: number
+  oldestWait: string | null
+  volume: TagVolume[]
+}) {
+  const rate =
+    closed.closed === 0 ? '–' : `${Math.round((closed.closedByAgent / closed.closed) * 100)}%`
+  return (
+    <section aria-label="Inbox metrics" className="mb-6">
+      <div className="mb-2 flex gap-3 text-sm">
+        {(Object.keys(WINDOW_LABELS) as InboxWindow[]).map((value) => (
+          <Link
+            key={value}
+            href={windowHrefs[value]}
+            aria-current={value === window ? 'true' : undefined}
+            className={value === window ? 'font-semibold underline' : 'text-muted-foreground'}
+          >
+            {WINDOW_LABELS[value]}
+          </Link>
+        ))}
+      </div>
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <Tile
+          label="Resolved by the agent"
+          value={rate}
+          detail={`${closed.closedByAgent} of ${closed.closed} closed without Jason`}
+        />
+        <Tile label="Open cases" value={String(open)} />
+        <Tile
+          label="Waiting on Jason"
+          value={String(waitingOnJason)}
+          detail={oldestWait ? `oldest ${oldestWait}` : 'none waiting'}
+        />
+        <Tile
+          label="Median time to close"
+          value={
+            closed.medianCloseSeconds === null ? '–' : formatSeconds(closed.medianCloseSeconds)
+          }
+        />
+      </div>
+      <p className="text-muted-foreground mt-2 text-xs">
+        Emails by tag:{' '}
+        {volume.length === 0
+          ? 'none'
+          : volume.map((entry) => `${entry.tag} ${entry.turns}`).join(' · ')}
+      </p>
+    </section>
+  )
+}

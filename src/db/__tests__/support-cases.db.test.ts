@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { db } from '../pool'
 import { sql } from '../sql'
-import { insert, selectAll } from '../table'
+import { insert, selectAll, set } from '../table'
 import { changeRequests } from '../tables'
 import {
   addCaseMessage,
@@ -9,6 +9,7 @@ import {
   listCaseChangeRequests,
   listCaseMessages,
   listChangeRequests,
+  listDecidedChangeRequests,
 } from '../support-cases'
 import { openSupportCase } from '../support-case-lifecycle'
 import type { ChangeRequest, ChangeRequestStatus } from '../types'
@@ -84,6 +85,7 @@ describe('addCaseMessage and listCaseMessages', () => {
       body: 'first',
       sentAt: new Date('2026-12-01T15:00:00.000Z'),
       outcome: null,
+      writtenBy: null,
       createdAt: expect.any(Date),
     })
     expect(await listCaseMessages(one.id)).toEqual([earlier, later])
@@ -133,5 +135,26 @@ describe('check constraints', () => {
         })} RETURNING ${selectAll(changeRequests)}`
       )
     ).rejects.toThrow(/change_requests_kind_check/)
+  })
+})
+
+describe('listDecidedChangeRequests', () => {
+  it('lists approved and declined requests, last decided first, up to the limit', async () => {
+    const opened = await openCase()
+    const decide = async (status: ChangeRequestStatus, decidedAt: string) => {
+      const row = await request(opened.id, status, new Date('2026-12-01T15:00:00.000Z'))
+      await db.affected(
+        sql`UPDATE change_requests SET ${set(changeRequests, { decidedBy: 'doc', decidedAt: new Date(decidedAt) })} WHERE id = ${row.id}`
+      )
+      return { ...row, decidedBy: 'doc', decidedAt: new Date(decidedAt) }
+    }
+    const approved = await decide('APPROVED', '2026-12-02T15:00:00.000Z')
+    const declined = await decide('DECLINED', '2026-12-03T15:00:00.000Z')
+    const oldest = await decide('APPROVED', '2026-12-01T16:00:00.000Z')
+    await request(opened.id, 'PENDING', new Date('2026-12-04T15:00:00.000Z'))
+    await request(opened.id, 'NEEDS_INFO', new Date('2026-12-04T15:00:00.000Z'))
+
+    expect(await listDecidedChangeRequests(10)).toEqual([declined, approved, oldest])
+    expect(await listDecidedChangeRequests(2)).toEqual([declined, approved])
   })
 })

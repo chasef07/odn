@@ -67,7 +67,7 @@ export type PlaygroundTurn =
 export async function runPlaygroundTurn(
   caseId: string | null,
   message: PlaygroundMessage,
-  opts: { mode: Mode; models?: Partial<ModelDeps> }
+  opts: { mode: Mode; models?: Partial<ModelDeps>; drafts?: boolean }
 ): Promise<PlaygroundTurn> {
   if (opts.mode === 'live' && !isPlaygroundSender(message.from)) {
     return { ok: false, error: LIVE_SENDER_REFUSED }
@@ -84,7 +84,7 @@ export async function runPlaygroundTurn(
       caseId,
       { ...message, gmailMessageId: id, threadId: id, receivedAt: now().toISOString() },
       deps,
-      { mode: opts.mode, gate: PLAYGROUND_GATE, channel: 'PLAYGROUND' }
+      { mode: opts.mode, gate: PLAYGROUND_GATE, channel: 'PLAYGROUND', drafts: opts.drafts }
     )
     if (!result.ok) return { ok: false, error: describeRefusal(result.refusal) }
     if (result.recorded) {

@@ -2,6 +2,7 @@ import { decideChangeRequest } from '@/db/support-case-lifecycle'
 import { addCaseMessage, listCaseChangeRequests } from '@/db/support-cases'
 import { SUPPORT_MESSAGE_DIRECTION } from '@/db/types'
 import { addDays, formatDateOnly, now, todayET, type DateOnly } from '@/lib/dates'
+import { TEAM_SENDER } from '../cases'
 import type { Mode } from '../types'
 import {
   DAYS_AGO,
@@ -47,9 +48,7 @@ export function patientFor(
   return { ...patient, lastSystemEmail: conversation.lastSystemEmail }
 }
 
-export const TEAM_SENDER = 'Jason (OnlineDoctorNote)'
-
-async function addTeamReply(caseId: string, body: string) {
+async function addTeamReply(caseId: string, body: string, writtenBy: string) {
   await addCaseMessage({
     caseId,
     direction: SUPPORT_MESSAGE_DIRECTION.OUTBOUND,
@@ -58,6 +57,7 @@ async function addTeamReply(caseId: string, body: string) {
     body,
     sentAt: now(),
     outcome: null,
+    writtenBy,
   })
 }
 
@@ -70,10 +70,11 @@ export async function runConversation(
   const turns: TurnCheck[] = []
   let caseId: string | null = null
   const today = todayET(now())
-  for (const scripted of conversation.turns) {
+  for (const [index, scripted] of conversation.turns.entries()) {
     const turn = renderTurn(scripted, today)
     if (turn.decideBefore && caseId) await decidePending(caseId, turn.decideBefore, opts.adminId)
-    if (turn.teamReplyBefore && caseId) await addTeamReply(caseId, turn.teamReplyBefore)
+    if (turn.teamReplyBefore && caseId)
+      await addTeamReply(caseId, turn.teamReplyBefore, opts.adminId)
     if (turn.newThread) caseId = null
     const message = {
       ...patient,
@@ -84,6 +85,7 @@ export async function runConversation(
     const result = await runPlaygroundTurn(caseId, message, {
       mode: opts.mode ?? 'live',
       models: opts.modelsFor?.(turn),
+      drafts: index === conversation.turns.length - 1,
     })
     const actual = result.ok ? actualOf(result) : null
     turns.push({
