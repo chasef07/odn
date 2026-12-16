@@ -98,6 +98,7 @@ type Turn = {
 type World = {
   rows?: Partial<Record<SubmissionQuery['by'], EmailAgentSubmission[]>>
   requests?: CaseRequest[]
+  statesRefundReason?: number
 }
 
 function deps(tag: QueueTag, turn: Turn, world: World) {
@@ -113,6 +114,7 @@ function deps(tag: QueueTag, turn: Turn, world: World) {
     now: vi.fn(() => at(NOW)),
     extractReplyDetails: vi.fn(async () => ({ followUp: null })),
     ...knowledgeFakes(),
+    statesRefundReason: vi.fn(async () => world.statesRefundReason ?? 0.9),
     ...reissueFakes(),
   } satisfies WorkflowDeps
 }
@@ -377,6 +379,42 @@ describe('refund', () => {
     expect(outcomes[1].reply?.text).not.toMatch(
       /will be refunded|refund (is|has been) (issued|approved)/i
     )
+  })
+
+  it('asks the reason when the judge says the patient gave none, whatever the extractor guessed', async () => {
+    const [outcome] = await converse(
+      'refund',
+      [{ body: 'I want a refund.', details: { refundReason: 'no_longer_needed' } }],
+      { statesRefundReason: 0.49 }
+    )
+    asks(outcome, 'ask_refund_reason')
+  })
+
+  it('keeps a denial reason on a denied request without asking the judge', async () => {
+    const [outcome] = await converse(
+      'refund',
+      [{ body: 'Denied, money back.', details: { refundReason: 'denied_wants_money_back' } }],
+      { rows: { email: [submission({ status: 'DENIED' })] }, statesRefundReason: 0.1 }
+    )
+    expect(queued(outcome, 'queued_refund')?.kind).toBe('REFUND')
+  })
+
+  it('asks the judge about a denial reason on a request that is not denied', async () => {
+    const [outcome] = await converse(
+      'refund',
+      [{ body: 'Money back.', details: { refundReason: 'denied_wants_money_back' } }],
+      { statesRefundReason: 0.1 }
+    )
+    asks(outcome, 'ask_refund_reason')
+  })
+
+  it('keeps the extracted reason at the judge threshold', async () => {
+    const [outcome] = await converse(
+      'refund',
+      [{ body: 'I was charged twice.', details: { refundReason: 'duplicate_charge' } }],
+      { statesRefundReason: 0.5 }
+    )
+    expect(queued(outcome, 'queued_refund')?.kind).toBe('REFUND')
   })
 
   it('queues a refund on a denied request too', async () => {

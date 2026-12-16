@@ -1,16 +1,20 @@
+import { maybeQuestionText } from '@/lib/maybe-reasons'
 import {
   findActiveNoteVerification,
   findEmailAgentSubmissionsByEmail,
   findEmailAgentSubmissionsByIdentity,
   findEmailAgentSubmissionsByReference,
 } from '@/db/email-agent'
+import { loadPatientSnapshot, type SnapshotOrder } from '@/db/patient-snapshot'
 import { now, utcDateFromDateOnly } from '@/lib/dates'
 import {
   DATE_TAGS,
   checkSafety,
   classifyIntent,
   gate,
+  judgeAnswer,
   judgeKnowledge,
+  judgeRefundReason,
   type ClassifyInput,
   type GateConfig,
   type GateResult,
@@ -24,7 +28,6 @@ import { extractNoteStatus } from './extract'
 import { extractRequestDetails } from './extract-request'
 import { extractReplyDetails } from './extract-reply'
 import { answerFromKnowledge, clarifyingQuestion, refuseQuestion } from './knowledge'
-import { KNOWLEDGE_BASE } from './knowledge-base'
 import { renderTemplate, type TemplateId } from './templates'
 import type {
   InboundEmail,
@@ -39,9 +42,9 @@ import type {
   WorkflowDeps,
 } from './types'
 import { runDates, type DateTag } from './workflows/dates'
-import { runNoteStatus } from './workflows/note-status'
+import { runNoteStatus, senderAddress } from './workflows/note-status'
 import { QUEUE_ASKS, isQueueTag, runQueueRequest } from './workflows/queue'
-import { runReplyOnly, writeFromKnowledge } from './workflows/reply-only'
+import { NO_RESTRICTIONS, runReplyOnly, writeFromKnowledge } from './workflows/reply-only'
 import { isReissueTag, runReissue } from './workflows/reissue'
 
 export type {
@@ -76,7 +79,10 @@ export function liveDeps({
     extract: extractNoteStatus,
     extractRequest: extractRequestDetails,
     extractReplyDetails,
-    judgeKnowledge: (email) => judgeKnowledge(classifyInput(email), KNOWLEDGE_BASE),
+    loadSnapshot: loadPatientSnapshot,
+    answersOurQuestion: (email) => judgeAnswer(classifyInput(email)),
+    statesRefundReason: (email) => judgeRefundReason(classifyInput(email)),
+    judgeKnowledge: (email, sources) => judgeKnowledge(classifyInput(email), sources),
     answerFromKnowledge,
     clarify: clarifyingQuestion,
     findSubmissions: findSubmissionsFor,
@@ -108,7 +114,10 @@ function findSubmissionsFor(query: SubmissionQuery) {
 export function classifyInput(email: InboundEmail): ClassifyInput {
   return {
     messages: [
-      ...(email.history ?? []),
+      ...(email.history ?? []).map((message) => ({
+        ...message,
+        from: message.from === 'patient' ? ('patient' as const) : ('us' as const),
+      })),
       {
         from: 'patient',
         text: `Subject: ${email.subject}\n\n${email.bodyText}`,
@@ -121,6 +130,7 @@ export function classifyInput(email: InboundEmail): ClassifyInput {
 
 export const ASKS_PATIENT: readonly TemplateId[] = [
   'ask_reference',
+  'reference_not_found',
   'ask_which_submission',
   'maybe_repeat',
   ...QUEUE_ASKS,
@@ -139,7 +149,11 @@ const ANSWERED_BY_WORKFLOW: readonly TemplateId[] = ASKS_PATIENT.filter(
 
 const FOLLOW_UP_TAGS: readonly IntentTag[] = ['note_status', 'other']
 
-type Decided = Omit<Outcome, 'queue' | 'patientCase' | 'knowledgeGap'> & {
+const MAYBE_ANSWER_TAGS: readonly IntentTag[] = [...DATE_TAGS, 'under_18', 'maybe_reply']
+
+const NO_RESTRICTIONS_TAGS: readonly IntentTag[] = ['accommodations', 'general_question', 'other']
+
+type Decided = Omit<Outcome, 'queue' | 'patientCase' | 'knowledgeGap' | 'snapshot'> & {
   queue?: QueueRequest | null
   knowledgeGap?: KnowledgeGap | null
 }
@@ -149,7 +163,31 @@ export async function processEmail(
   deps: WorkflowDeps,
   opts: { mode: Mode; gate: GateConfig }
 ): Promise<Outcome> {
-  return handOff(email, await decide(email, deps, opts))
+  const snapshot = await deps.loadSnapshot(senderAddress(email.from))
+  const known = withMaybeQuestion({ ...email, snapshot })
+  return handOff(known, await decide(known, deps, opts))
+}
+
+function waitingMaybe(email: InboundEmail): (SnapshotOrder & { maybeEmailSentAt: Date }) | null {
+  const newest = email.snapshot?.orders[0]
+  if (newest?.status !== 'MAYBE' || newest.maybeEmailSentAt === null) return null
+  return { ...newest, maybeEmailSentAt: newest.maybeEmailSentAt }
+}
+
+function withMaybeQuestion(email: InboundEmail): InboundEmail {
+  const order = waitingMaybe(email)
+  const history = email.history ?? []
+  if (!order || history.some((m) => m.from !== 'patient')) {
+    return email
+  }
+  const question = maybeQuestionText(order)
+  if (question === null) return email
+  const asked = {
+    from: 'us' as const,
+    text: question,
+    sentAt: order.maybeEmailSentAt.toISOString(),
+  }
+  return { ...email, history: [asked, ...history] }
 }
 
 function handOff(email: InboundEmail, decided: Decided): Outcome {
@@ -158,6 +196,7 @@ function handOff(email: InboundEmail, decided: Decided): Outcome {
     ...decided,
     queue,
     knowledgeGap: decided.knowledgeGap ?? null,
+    snapshot: email.snapshot ?? null,
     patientCase: { status: caseStatus(decided, queue) },
   }
 }
@@ -179,6 +218,7 @@ function caseStatus(decided: Decided, queue: QueueRequest | null): PatientCaseSt
 }
 
 type Route =
+  | { kind: 'team' }
   | { kind: 'workflow'; workflow: Workflow }
   | { kind: 'pending'; workflow: Workflow }
   | { kind: 'unsure'; reason: string }
@@ -188,7 +228,12 @@ function changesNote(tag: IntentTag): boolean {
   return isQueueTag(tag) || isReissueTag(tag) || isDateTag(tag)
 }
 
+function repliesToTeam(email: InboundEmail): boolean {
+  return (email.history ?? []).findLast((message) => message.from !== 'patient')?.from === 'team'
+}
+
 export function route(email: InboundEmail, gated: GateResult): Route {
+  if (repliesToTeam(email)) return { kind: 'team' }
   const state = email.caseState
   const caseTag = state?.tag ?? null
   if (caseTag !== null && (email.requests ?? []).some((r) => r.status === 'PENDING')) {
@@ -209,8 +254,16 @@ export function route(email: InboundEmail, gated: GateResult): Route {
     const tag = state.lastReply === 'maybe_repeat' ? 'maybe_reply' : caseTag
     return { kind: 'workflow', workflow: { tag, by: 'case' } }
   }
-  if (email.lastSystemEmail === 'maybe' && caseTag === null && !gated.pass) {
+  const tag = gated.pass ? gated.tag : null
+  const maybe = email.lastSystemEmail === 'maybe' || waitingMaybe(email) !== null
+  if (maybe && caseTag === null && (tag === null || MAYBE_ANSWER_TAGS.includes(tag))) {
     return { kind: 'workflow', workflow: { tag: 'maybe_reply', by: 'case' } }
+  }
+  if (
+    NO_RESTRICTIONS.test(email.bodyText) &&
+    (tag === null || NO_RESTRICTIONS_TAGS.includes(tag))
+  ) {
+    return { kind: 'workflow', workflow: { tag: 'accommodations', by: 'rule' } }
   }
   if (gated.pass) return { kind: 'workflow', workflow: { tag: gated.tag, by: 'model' } }
   return { kind: gated.unsure ? 'unsure' : 'off', reason: gated.reason }
@@ -239,6 +292,16 @@ async function decide(
   const classified = { safety, intent, gate: gated }
   const routed = route(email, gated)
 
+  if (routed.kind === 'team') {
+    return {
+      ...classified,
+      workflow: null,
+      extracted: null,
+      actions: [],
+      reply: null,
+      toJason: { reason: 'patient replied to a team member' },
+    }
+  }
   if (routed.kind === 'pending') {
     return {
       ...classified,
@@ -288,12 +351,12 @@ async function clarifyOrHandOff(
       toJason: { reason: `still unclear after a clarifying question: ${reason}` },
     }
   }
-  const question = await deps.clarify(email)
+  const { question, language } = await deps.clarify(email)
   const refused = refuseQuestion(question, email)
   if (refused) {
     return { ...nothing, toJason: { reason: `${reason}; clarifying question refused: ${refused}` } }
   }
-  return { ...nothing, reply: renderTemplate('clarify', { question }), toJason: null }
+  return { ...nothing, reply: renderTemplate('clarify', { question }, language), toJason: null }
 }
 
 function isDateTag(tag: IntentTag): tag is DateTag {

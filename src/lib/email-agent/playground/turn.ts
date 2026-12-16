@@ -4,7 +4,7 @@ import { SUPPORT_MESSAGE_DIRECTION, type SupportCaseStatus } from '@/db/types'
 import { now } from '@/lib/dates'
 import { DATE_TAGS, INTENT_TAGS, type GateConfig, type IntentTag } from '@/lib/email-agent/classify'
 import { logger } from '@/lib/logger'
-import { handleCaseMessage, type CaseRefusal } from '../cases'
+import { handleCaseMessage, RECORDED_SENDER, type CaseRefusal } from '../cases'
 import { liveDeps } from '../pipeline'
 import type { InboundEmail, Mode, Outcome, WorkflowDeps } from '../types'
 import { REISSUE_TAGS } from '../workflows/reissue'
@@ -30,8 +30,6 @@ export const PLAYGROUND_GATE: GateConfig = {
 export const LIVE_SENDER_REFUSED =
   'Live mode writes only as a seeded test patient. Pick one from the patient list, or switch to dry-run to try another address.'
 
-export const RECORDED_SENDER = 'OnlineDoctorNote (recorded by the playground, not sent)'
-
 export type ModelDeps = Pick<
   WorkflowDeps,
   | 'checkSafety'
@@ -40,6 +38,8 @@ export type ModelDeps = Pick<
   | 'extractCorrection'
   | 'extractReplyDetails'
   | 'extractRequest'
+  | 'answersOurQuestion'
+  | 'statesRefundReason'
   | 'judgeKnowledge'
   | 'answerFromKnowledge'
   | 'clarify'
@@ -146,6 +146,8 @@ function timed(deps: WorkflowDeps, calls: ModelCall[]): WorkflowDeps {
     extractCorrection: time('extractCorrection', deps.extractCorrection),
     extractReplyDetails: time('extractReplyDetails', deps.extractReplyDetails),
     extractRequest: time('extractRequest', deps.extractRequest),
+    answersOurQuestion: time('answersOurQuestion', deps.answersOurQuestion),
+    statesRefundReason: time('statesRefundReason', deps.statesRefundReason),
     judgeKnowledge: time('judgeKnowledge', deps.judgeKnowledge),
     answerFromKnowledge: time('answerFromKnowledge', deps.answerFromKnowledge),
     clarify: time('clarify', deps.clarify),

@@ -1,4 +1,5 @@
 import type { ActiveNoteVerification, EmailAgentSubmission } from '@/db/email-agent'
+import type { PatientSnapshot } from '@/db/patient-snapshot'
 import type { SupportCaseStatus } from '@/db/types'
 import type { DateOnly, Instant } from '@/lib/dates'
 import type {
@@ -14,11 +15,12 @@ import type { CorrectionExtraction } from './extract-correction'
 import type { NoteStatusExtraction } from './extract'
 import type { RequestDetails } from './extract-request'
 import type { ReplyDetails } from './extract-reply'
-import type { KnowledgeAnswer } from './knowledge'
+import type { ClarifyingQuestion, KnowledgeAnswer } from './knowledge'
+import type { KnowledgeEntry } from './knowledge-base'
 import type { Reply, TemplateId } from './templates'
 import type { CorrectionSubmission } from './workflows/reissue'
 
-export type HistoryMessage = { from: 'patient' | 'us'; text: string; sentAt: string }
+export type HistoryMessage = { from: 'patient' | 'us' | 'team'; text: string; sentAt: string }
 
 export type CaseRequest = {
   kind: QueueRequest['kind']
@@ -46,6 +48,7 @@ export type InboundEmail = {
   attachments?: EmailAttachment[]
   requests?: CaseRequest[]
   caseState?: CaseState
+  snapshot?: PatientSnapshot
 }
 
 export type ActionRecord = {
@@ -66,7 +69,7 @@ export type QueueRequest = {
 
 export type PatientCaseStatus = 'OPEN' | 'WAITING_PATIENT' | 'WAITING_DOCTOR'
 
-export type Workflow = { tag: IntentTag; by: 'model' | 'case' | 'dates' | 'knowledge' }
+export type Workflow = { tag: IntentTag; by: 'model' | 'case' | 'dates' | 'knowledge' | 'rule' }
 
 export type KnowledgeGap = { question: string }
 
@@ -81,6 +84,7 @@ export type Outcome = {
   toJason: { reason: string } | null
   queue: QueueRequest | null
   knowledgeGap: KnowledgeGap | null
+  snapshot: PatientSnapshot | null
   patientCase: { status: PatientCaseStatus }
 }
 
@@ -100,9 +104,15 @@ export type WorkflowDeps = {
   extract: (email: InboundEmail) => Promise<NoteStatusExtraction>
   extractRequest: (email: InboundEmail) => Promise<RequestDetails>
   extractReplyDetails: (email: InboundEmail) => Promise<ReplyDetails>
-  judgeKnowledge: (email: InboundEmail) => Promise<number>
+  loadSnapshot: (email: string) => Promise<PatientSnapshot>
+  answersOurQuestion: (email: InboundEmail) => Promise<number>
+  statesRefundReason: (email: InboundEmail) => Promise<number>
+  judgeKnowledge: (
+    email: InboundEmail,
+    sources: { entries: readonly KnowledgeEntry[]; chart: string | null }
+  ) => Promise<number>
   answerFromKnowledge: (email: InboundEmail, chart: string | null) => Promise<KnowledgeAnswer>
-  clarify: (email: InboundEmail) => Promise<string>
+  clarify: (email: InboundEmail) => Promise<ClarifyingQuestion>
   findSubmissions: (query: SubmissionQuery) => Promise<EmailAgentSubmission[]>
   getActiveVerification: (submissionId: string) => Promise<ActiveNoteVerification | null>
   resendNote: (input: ResendNoteInput) => Promise<ResendNoteResult>

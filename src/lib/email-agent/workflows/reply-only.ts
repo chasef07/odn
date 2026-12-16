@@ -1,10 +1,14 @@
 import type { EmailAgentSubmission } from '@/db/email-agent'
 import { SubmissionStatus, type DenialReason } from '@/db/types'
 import { inclusiveDayCount, instantOf, todayET, type DateOnly } from '@/lib/dates'
-import { ANSWERED_THRESHOLD, chartSummary, refuseAnswer } from '../knowledge'
+import { ANSWERED_THRESHOLD, chartSummary, chosenEntries, refuseAnswer } from '../knowledge'
+import { renderTemplate } from '../templates'
 import type { InboundEmail, KnowledgeGap, WorkflowDeps, WorkflowResult } from '../types'
 import type { ReplyDetails } from '../extract-reply'
 import { listSubmissions, replyOnly, senderAddress, toJason, verifySender } from './note-status'
+
+export const NO_RESTRICTIONS =
+  /\b(no|without( any)?|free of) (restrictions?|limitations?|limits)\b|\bfull duty\b|\bsin restricciones\b/i
 
 export const REPLY_ONLY_TAGS = [
   'issue_or_eval_date',
@@ -44,13 +48,31 @@ export async function runReplyOnly(
     case 'issue_or_eval_date':
       return { extracted: { ...details }, ...replyOnly('cannot_modify') }
     case 'accommodations':
+      if (NO_RESTRICTIONS.test(email.bodyText)) {
+        return withSubmission(email, deps, details, askNoRestrictions)
+      }
       return { extracted: { ...details }, ...replyOnly('not_able_to_include') }
     case 'general_question':
-      return answerFromKnowledgeBase(email, deps)
+      return writeFromKnowledge(email, deps)
     case 'denied_followup':
       return withSubmission(email, deps, details, restateDenial)
     case 'duplicate_submission':
       return checkDuplicate(email, deps, details)
+  }
+}
+
+function askNoRestrictions(submission: EmailAgentSubmission): WorkflowResult {
+  return {
+    actions: [],
+    reply: renderTemplate('queued_review'),
+    toJason: null,
+    queue: {
+      kind: 'REVIEW',
+      submissionId: submission.id,
+      proposed: { noRestrictions: true },
+      summary: 'Note should state no restrictions',
+      reason: 'patient asks the note to state there are no restrictions',
+    },
   }
 }
 
@@ -99,40 +121,36 @@ function gapOf(email: InboundEmail): KnowledgeGap {
   return { question: email.bodyText.trim().slice(0, MAX_GAP_LENGTH) }
 }
 
-async function answerFromKnowledgeBase(
-  email: InboundEmail,
-  deps: WorkflowDeps
-): Promise<ReplyOnlyResult> {
-  const answered = await deps.judgeKnowledge(email)
-  if (answered < ANSWERED_THRESHOLD) {
-    return {
-      extracted: { answered },
-      ...toJason('knowledge gap'),
-      knowledgeGap: gapOf(email),
-    }
-  }
-  const written = await writeFromKnowledge(email, deps)
-  return { ...written, extracted: { answered, ...written.extracted } }
-}
-
 export async function writeFromKnowledge(
   email: InboundEmail,
   deps: WorkflowDeps
 ): Promise<ReplyOnlyResult> {
-  const chart = await chartFor(email, deps)
+  const chart = email.snapshot ? chartSummary(email.snapshot) : null
   const answer = await deps.answerFromKnowledge(email, chart)
-  const extracted = { answerable: answer.answerable }
-  if (!answer.answerable) {
+  const entries = answer.answerable ? chosenEntries(answer.entryIds) : null
+  const extracted = { answerable: answer.answerable, entryIds: answer.entryIds }
+  if (entries === null) {
     return { extracted, ...toJason('knowledge base cannot answer'), knowledgeGap: gapOf(email) }
   }
-  const refused = refuseAnswer(answer.reply, chart)
-  if (refused) return { extracted, ...toJason(`generated reply refused: ${refused}`) }
-  return { extracted, ...replyOnly('kb_answer', { answer: answer.reply.trim() }) }
-}
-
-async function chartFor(email: InboundEmail, deps: WorkflowDeps): Promise<string | null> {
-  const sender = senderAddress(email.from)
-  const byEmail = await deps.findSubmissions({ by: 'email', email: sender })
-  if (byEmail.length !== 1 || byEmail[0].email.trim().toLowerCase() !== sender) return null
-  return chartSummary(byEmail[0])
+  const answered = await deps.judgeKnowledge(email, { entries, chart })
+  if (answered < ANSWERED_THRESHOLD) {
+    return {
+      extracted: { ...extracted, answered, draft: answer.reply },
+      ...toJason('knowledge gap'),
+      knowledgeGap: gapOf(email),
+    }
+  }
+  const refused = refuseAnswer(answer.reply, chart, entries)
+  if (refused) {
+    return {
+      extracted: { ...extracted, answered },
+      ...toJason(`generated reply refused: ${refused}`),
+    }
+  }
+  return {
+    extracted: { ...extracted, answered },
+    actions: [],
+    reply: renderTemplate('kb_answer', { answer: answer.reply.trim() }, answer.language),
+    toJason: null,
+  }
 }

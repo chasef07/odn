@@ -1,7 +1,9 @@
 import type { KnowledgeEntry } from '../knowledge-base'
 import { decideChoice, decideNoul, type DecisionModel } from './decision-client'
 import {
+  ANSWERS_QUESTION,
   EMERGENCY_QUESTION,
+  STATES_REFUND_REASON_QUESTION,
   INTENT_QUESTION,
   KNOWLEDGE_QUESTION,
   decisionState,
@@ -48,16 +50,41 @@ export async function checkSafety(
   return { emergency: answer.noul, model: answer.model }
 }
 
+export async function judgeAnswer(
+  input: ClassifyInput,
+  opts?: { model?: DecisionModel }
+): Promise<number> {
+  const answer = await decideNoul(
+    opts?.model ?? DEFAULT_DECISION_MODEL,
+    decisionState(input),
+    ANSWERS_QUESTION
+  )
+  return answer.noul
+}
+
+export async function judgeRefundReason(
+  input: ClassifyInput,
+  opts?: { model?: DecisionModel }
+): Promise<number> {
+  const answer = await decideNoul(
+    opts?.model ?? DEFAULT_DECISION_MODEL,
+    decisionState(input),
+    STATES_REFUND_REASON_QUESTION
+  )
+  return answer.noul
+}
+
 export async function judgeKnowledge(
   input: ClassifyInput,
-  knowledgeBase: readonly KnowledgeEntry[],
+  sources: { entries: readonly KnowledgeEntry[]; chart: string | null },
   opts?: { model?: DecisionModel }
 ): Promise<number> {
   const answer = await decideNoul(
     opts?.model ?? DEFAULT_DECISION_MODEL,
     {
       ...decisionState(input),
-      knowledgeBase: knowledgeBase.map(({ question, answer }) => ({ question, answer })),
+      knowledgeBase: sources.entries.map(({ question, answer }) => ({ question, answer })),
+      chart: sources.chart,
     },
     KNOWLEDGE_QUESTION
   )

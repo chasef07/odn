@@ -23,6 +23,7 @@ function outcome(overrides: Partial<Outcome> = {}): Outcome {
     actions: [{ name: 'resendNote', input: { submissionId: 's1', extra: true }, executed: false }],
     reply: { templateId: 'note_resent', slots: {}, text: 'resent' },
     toJason: null,
+    snapshot: null,
     queue: null,
     knowledgeGap: null,
     patientCase: { status: 'OPEN' },

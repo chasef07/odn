@@ -1,8 +1,10 @@
 import Link from 'next/link'
 import { AdminPageShell } from '@/components/admin/AdminPageShell'
 import { ChangeRequestButtons } from '@/components/admin/ChangeRequestButtons'
+import { PatientSnapshotCard } from '@/components/admin/PatientSnapshotCard'
 import { listKnowledgeGaps } from '@/db/knowledge-gaps'
-import { listChangeRequests } from '@/db/support-cases'
+import { loadPatientSnapshot, type PatientSnapshot } from '@/db/patient-snapshot'
+import { findSupportCase, listChangeRequests } from '@/db/support-cases'
 import type { ChangeRequest, KnowledgeGap } from '@/db/types'
 import { requireAdminSession } from '@/lib/admin-session'
 import { formatInstantET, instantOf } from '@/lib/dates'
@@ -16,6 +18,7 @@ export default async function ChangesForReviewPage() {
     listChangeRequests('NEEDS_INFO'),
     listKnowledgeGaps(),
   ])
+  const snapshots = await snapshotsByCase([...pending, ...needsInfo])
 
   return (
     <AdminPageShell email={admin.email} back={{ href: '/admin', label: 'Back to Dashboard' }}>
@@ -24,20 +27,44 @@ export default async function ChangesForReviewPage() {
         Requests the email agent handed off. Approve, Decline and Needs info only record your
         decision; nothing is reissued or refunded yet.
       </p>
-      <RequestList title="Pending" requests={pending} canAskForInfo />
-      <RequestList title="Waiting for more info" requests={needsInfo} canAskForInfo={false} />
+      <RequestList title="Pending" requests={pending} snapshots={snapshots} canAskForInfo />
+      <RequestList
+        title="Waiting for more info"
+        requests={needsInfo}
+        snapshots={snapshots}
+        canAskForInfo={false}
+      />
       <KnowledgeGapList gaps={gaps} />
     </AdminPageShell>
+  )
+}
+
+async function snapshotsByCase(requests: ChangeRequest[]): Promise<Map<string, PatientSnapshot>> {
+  const caseIds = [...new Set(requests.map((request) => request.caseId))]
+  const cases = await Promise.all(caseIds.map((caseId) => findSupportCase(caseId)))
+  const emails = [...new Set(cases.flatMap((found) => (found ? [found.patientEmail] : [])))]
+  const snapshots = new Map(
+    await Promise.all(
+      emails.map(async (email) => [email, await loadPatientSnapshot(email)] as const)
+    )
+  )
+  return new Map(
+    cases.flatMap((found) => {
+      const snapshot = found && snapshots.get(found.patientEmail)
+      return snapshot ? [[found.id, snapshot] as const] : []
+    })
   )
 }
 
 function RequestList({
   title,
   requests,
+  snapshots,
   canAskForInfo,
 }: {
   title: string
   requests: ChangeRequest[]
+  snapshots: Map<string, PatientSnapshot>
   canAskForInfo: boolean
 }) {
   return (
@@ -64,6 +91,11 @@ function RequestList({
               <pre className="mb-3 overflow-x-auto rounded bg-gray-50 p-2 text-xs">
                 {JSON.stringify(request.proposed, null, 2)}
               </pre>
+              {snapshots.has(request.caseId) && (
+                <div className="mb-3">
+                  <PatientSnapshotCard snapshot={snapshots.get(request.caseId)!} />
+                </div>
+              )}
               <div className="mb-3 flex flex-wrap gap-4 text-sm">
                 {request.submissionId && (
                   <Link href={`/admin/search/${request.submissionId}`} className="underline">

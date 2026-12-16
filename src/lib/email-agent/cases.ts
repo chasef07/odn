@@ -25,6 +25,8 @@ import type {
 import { senderAddress } from './workflows/note-status'
 
 export const AGENT_SENDER = 'OnlineDoctorNote Support'
+export const RECORDED_SENDER = 'OnlineDoctorNote (recorded by the playground, not sent)'
+const AUTOMATED_SENDERS = [AGENT_SENDER, RECORDED_SENDER]
 
 export type CaseMessage = Omit<InboundEmail, 'history' | 'requests'>
 
@@ -129,7 +131,11 @@ export function toHistory(messages: SupportCaseMessage[]): HistoryMessage[] {
           text: `Subject: ${message.subject}\n\n${message.body}`,
           sentAt: message.sentAt.toISOString(),
         }
-      : { from: 'us', text: message.body, sentAt: message.sentAt.toISOString() }
+      : {
+          from: AUTOMATED_SENDERS.includes(message.from) ? 'us' : 'team',
+          text: message.body,
+          sentAt: message.sentAt.toISOString(),
+        }
   )
 }
 

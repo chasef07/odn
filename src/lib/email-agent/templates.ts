@@ -5,8 +5,14 @@ export type TemplateDefinition = {
   status: typeof DRAFT
 }
 
-export const GREETING = 'Hi there,'
-export const SIGN_OFF = 'Thank you,\nThe OnlineDoctorNote Team'
+export const LANGUAGES = ['en', 'es'] as const
+export type Language = (typeof LANGUAGES)[number]
+
+export const GREETINGS: Record<Language, string> = { en: 'Hi there,', es: 'Hola,' }
+export const SIGN_OFFS: Record<Language, string> = {
+  en: 'Thank you,\nThe OnlineDoctorNote Team',
+  es: 'Gracias,\nEl equipo de OnlineDoctorNote',
+}
 
 export const TEMPLATES = {
   emergency: {
@@ -23,6 +29,10 @@ export const TEMPLATES = {
   },
   maybe_repeat: {
     body: "The doctor is reviewing your request and needs a bit more information before your note can be issued. Here's what we asked:\n\n{question}\n\nJust reply to this email with your answer and we'll add it to your chart.",
+    status: DRAFT,
+  },
+  reference_not_found: {
+    body: "We couldn't find a request with the reference {reference} for this email address. Could you check the reference, or reply from the email address you used when you ordered? You'll find your reference in your payment confirmation email.",
     status: DRAFT,
   },
   ask_reference: {
@@ -175,11 +185,19 @@ export type TemplateId = keyof typeof TEMPLATES
 
 export type Reply = { templateId: TemplateId; slots: Record<string, string>; text: string }
 
-export function renderTemplate(templateId: TemplateId, slots: Record<string, string> = {}): Reply {
+export function renderTemplate(
+  templateId: TemplateId,
+  slots: Record<string, string> = {},
+  language: Language = 'en'
+): Reply {
   const body = TEMPLATES[templateId].body.replace(/\{(\w+)\}/g, (_, name: string) => {
     const value = slots[name]
     if (value === undefined) throw new Error(`Template ${templateId} needs the slot ${name}`)
     return value
   })
-  return { templateId, slots, text: `${GREETING}\n\n${body}\n\n${SIGN_OFF}` }
+  return {
+    templateId,
+    slots,
+    text: `${GREETINGS[language]}\n\n${body}\n\n${SIGN_OFFS[language]}`,
+  }
 }

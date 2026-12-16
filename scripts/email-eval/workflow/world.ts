@@ -111,13 +111,33 @@ export function buildWorld(scenario: Scenario): World {
       extractReplyDetails: async () => {
         throw new Error(`${scenario.id}: the workflow eval models note_status only`)
       },
+      statesRefundReason: async () => 1,
+      answersOurQuestion: async () => {
+        throw new Error(`${scenario.id}: the workflow eval models note_status only`)
+      },
       judgeKnowledge: async () => {
         throw new Error(`${scenario.id}: the workflow eval models note_status only`)
       },
       answerFromKnowledge: async () => {
         throw new Error(`${scenario.id}: the workflow eval models note_status only`)
       },
-      clarify: async () => 'Could you tell us what you need help with?',
+      clarify: async () => ({
+        question: 'Could you tell us what you need help with?',
+        language: 'en',
+      }),
+      loadSnapshot: async (email) => ({
+        email,
+        orders: submissions
+          .filter((s) => same(s.email, email))
+          .map((s) => ({
+            ...row(s, scenario),
+            reviewedAt: null,
+            approvalEmailSentAt: null,
+            denialEmailSentAt: null,
+            refundedAt: null,
+          })),
+        openCases: [],
+      }),
       findSubmissions: async (query) =>
         submissions.filter((s) => matches(s, query)).map((s) => row(s, scenario)),
       getActiveVerification: async (submissionId) => {

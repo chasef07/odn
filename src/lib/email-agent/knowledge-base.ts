@@ -98,6 +98,8 @@ export const KNOWLEDGE_BASE: readonly KnowledgeEntry[] = [
   ...EMAIL_ONLY_ENTRIES,
 ]
 
-export function knowledgeBaseText(): string {
-  return KNOWLEDGE_BASE.map((entry) => `Q: ${entry.question}\nA: ${entry.answer}`).join('\n\n')
+export function knowledgeBaseText(entries: readonly KnowledgeEntry[] = KNOWLEDGE_BASE): string {
+  return entries
+    .map((entry) => `[${entry.id}]\nQ: ${entry.question}\nA: ${entry.answer}`)
+    .join('\n\n')
 }

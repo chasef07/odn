@@ -12,7 +12,9 @@ export const BANNED_PROMISES = [
 ]
 
 export const BANNED_IN_GENERATED = [
-  /refund|money back|reimburs|\bcredit\b|charge ?back/i,
+  /refund|money back|reimburs|\bcredit\b|charge ?back|reembols|devoluci[oó]n/i,
+  /\b(approved|denied|declined|rejected|refunded|accepted|(has|have) been issued|was issued|pending|processing|in progress|under review|in review|being reviewed|(has|have) been reviewed|was reviewed|reviewing|in (the|our) queue|with (the|our|a|your) doctor|(is|are) ready|on (its|the) way|(has|have) been (sent|emailed)|(was|were) (sent|emailed)|we('ve| have)? (sent|emailed))\b/i,
+  /\b(aprobad[oa]s?|rechazad[oa]s?|denegad[oa]s?|enviad[oa]s?|revisad[oa]s?|revisando|pendiente|en revisi[oó]n|en proceso|est[aá] list[oa])\b/i,
   /\bvoid/i,
   /\b(60|90|sixty|ninety)[- ]?days?\b/i,
   /lock(ed)?[- ]?out/i,

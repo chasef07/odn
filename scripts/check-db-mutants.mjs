@@ -20,6 +20,13 @@ const ONE_ACTIVE_JOB =
 
 const EQUIVALENT = [
   {
+    module: 'patient-snapshot',
+    function: 'loadPatientSnapshot',
+    mutation: 'drop and() argument: sql`case_id = ANY(${ids})`',
+    reason:
+      'Pending requests are grouped by case and read back only for the listed ids, with no LIMIT, so rows of other cases are fetched and never returned.',
+  },
+  {
     module: 'sms-support',
     function: 'listSupportTickets',
     mutation: 'drop WHERE: support_ticket_id = ANY(${array(ids)})',

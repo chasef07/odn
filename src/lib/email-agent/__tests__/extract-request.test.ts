@@ -47,7 +47,12 @@ describe('validateRequestDetails', () => {
     const none = validateRequestDetails(raw, EMAIL)
     expect([none.dayToChange, none.refundReason, none.employerNextStep]).toEqual([null, null, null])
     const chosen = validateRequestDetails(
-      { ...raw, dayToChange: 'last', refundReason: 'duplicate_charge', employerNextStep: 'refund' },
+      {
+        ...raw,
+        dayToChange: 'last',
+        refundReason: 'duplicate_charge',
+        employerNextStep: 'refund',
+      },
       EMAIL
     )
     expect([chosen.dayToChange, chosen.refundReason, chosen.employerNextStep]).toEqual([

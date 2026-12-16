@@ -212,7 +212,7 @@ describe('reissue workflows', () => {
 
     const outcome = await processEmail(next, deps, live)
 
-    expect(deps.extractCorrection).toHaveBeenCalledWith(next)
+    expect(deps.extractCorrection).toHaveBeenCalledWith({ ...next, snapshot: expect.anything() })
     expect(deps.classifyIntent.mock.calls[0]).toEqual([
       expect.objectContaining({
         messages: [...history, expect.objectContaining({ from: 'patient' })],

@@ -90,6 +90,7 @@ function fakeDeps(
     rows?: Partial<Record<SubmissionQuery['by'], EmailAgentSubmission[]>>
     answered?: number
     answer?: KnowledgeAnswer
+    orders?: EmailAgentSubmission[]
   } = {}
 ) {
   const knowledge = knowledgeFakes()
@@ -110,6 +111,17 @@ function fakeDeps(
     now: vi.fn(() => createdAt(EMAIL.receivedAt)),
     ...reissueFakes(),
     ...knowledge,
+    loadSnapshot: vi.fn(async (email: string) => ({
+      email,
+      orders: (options.orders ?? []).map((order) => ({
+        ...order,
+        reviewedAt: null,
+        approvalEmailSentAt: null,
+        denialEmailSentAt: null,
+        refundedAt: null,
+      })),
+      openCases: [],
+    })),
     judgeKnowledge: vi.fn(async () => options.answered ?? 0.9),
     ...(options.answer && { answerFromKnowledge: vi.fn(async () => options.answer!) }),
   } satisfies WorkflowDeps
@@ -263,13 +275,14 @@ describe('date_over_7_days', () => {
     expect(outcome.toJason).toEqual({ reason: 'unverified sender' })
   })
 
-  it('asks for the reference when nothing matches the sender', async () => {
+  it('says the reference did not match when nothing matches the sender', async () => {
     const outcome = await processEmail(
       EMAIL,
       fakeDeps('date_over_7_days', { request: { firstDay: day('2026-11-01') } }),
       dryRun
     )
-    expect(outcome.reply?.templateId).toBe('ask_reference')
+    expect(outcome.reply?.templateId).toBe('reference_not_found')
+    expect(outcome.reply?.text).toContain('#914645E0')
   })
 
   it('compares the dates again when the patient answers our reference question', async () => {
@@ -453,8 +466,13 @@ describe('duplicate_submission', () => {
 
 describe('general_question', () => {
   it('replies with the answer written from the knowledge base and the chart', async () => {
-    const answer = { answerable: true, reply: 'Your doctor is licensed in the state you were in.' }
-    const deps = fakeDeps('general_question', { answer, rows: { email: [submission()] } })
+    const answer = {
+      answerable: true,
+      entryIds: ['licensing'],
+      language: 'en' as const,
+      reply: 'Your doctor is licensed in the state you were in.',
+    }
+    const deps = fakeDeps('general_question', { answer, orders: [submission()] })
     const outcome = await processEmail(EMAIL, deps, dryRun)
     expect(outcome.reply?.templateId).toBe('kb_answer')
     expect(outcome.reply?.text).toBe(
@@ -463,37 +481,87 @@ describe('general_question', () => {
     expect(outcome.workflow).toEqual({ tag: 'general_question', by: 'model' })
     expect(outcome.toJason).toBeNull()
     expect(outcome.knowledgeGap).toBeNull()
-    expect(deps.findSubmissions).toHaveBeenCalledWith({ by: 'email', email: SENDER })
+    expect(deps.loadSnapshot).toHaveBeenCalledWith(SENDER)
     expect(deps.answerFromKnowledge).toHaveBeenCalledWith(
       expect.objectContaining({ bodyText: EMAIL.bodyText }),
-      'Request submitted December 1, 2026, status APPROVED, note for work, patient was in CA when they made the request, note covers December 1, 2026 to December 3, 2026.'
+      'Request submitted December 1, 2026, note for work, patient was in CA when they made the request, note covers December 1, 2026 to December 3, 2026.'
     )
   })
 
-  it('gives the writer no chart when the sender is not matched to one request', async () => {
+  it('gives the writer every order of the sender, without a status', async () => {
     const deps = fakeDeps('general_question', {
-      rows: { email: [submission(), submission({ id: OTHER_ID })] },
+      orders: [submission(), submission({ id: OTHER_ID, status: 'DENIED' })],
     })
+    await processEmail(EMAIL, deps, dryRun)
+    const chart = deps.answerFromKnowledge.mock.calls[0][1]
+    expect(chart?.split('\n')).toHaveLength(2)
+    expect(chart).not.toMatch(/APPROVED|DENIED|status/)
+  })
+
+  it('gives the writer no chart when the sender has no order', async () => {
+    const deps = fakeDeps('general_question')
     await processEmail(EMAIL, deps, dryRun)
     expect(deps.answerFromKnowledge).toHaveBeenCalledWith(expect.anything(), null)
   })
 
-  it('gives the writer no chart when the one match is another address', async () => {
-    const deps = fakeDeps('general_question', {
-      rows: { email: [submission({ email: 'someone.else@example.com' })] },
-    })
+  it('judges only the entries the reply used', async () => {
+    const answer = {
+      answerable: true,
+      entryIds: ['local_clinic'],
+      language: 'en' as const,
+      reply: 'Everything is done online.',
+    }
+    const deps = fakeDeps('general_question', { answer })
     await processEmail(EMAIL, deps, dryRun)
-    expect(deps.answerFromKnowledge).toHaveBeenCalledWith(expect.anything(), null)
+    expect(deps.judgeKnowledge).toHaveBeenCalledWith(expect.anything(), {
+      entries: [expect.objectContaining({ id: 'local_clinic' })],
+      chart: null,
+    })
   })
 
-  it('hands off and records a knowledge gap when the judge says the base does not answer', async () => {
+  it.each([
+    ['no entry', []],
+    ['an entry that does not exist', ['made_up']],
+  ])('hands off and records a gap when the reply cites %s', async (_, entryIds) => {
+    const answer = { answerable: true, entryIds, language: 'en' as const, reply: 'Something.' }
+    const deps = fakeDeps('general_question', { answer })
+    const outcome = await processEmail(EMAIL, deps, dryRun)
+    expect(outcome.reply).toBeNull()
+    expect(outcome.knowledgeGap).toEqual({ question: EMAIL.bodyText })
+    expect(deps.judgeKnowledge).not.toHaveBeenCalled()
+  })
+
+  it('hands off and records a knowledge gap when the judge says the entries do not answer', async () => {
     const deps = fakeDeps('general_question', { answered: 0.49 })
     const outcome = await processEmail(EMAIL, deps, dryRun)
     expect(outcome.reply).toBeNull()
     expect(outcome.toJason).toEqual({ reason: 'knowledge gap' })
     expect(outcome.knowledgeGap).toEqual({ question: EMAIL.bodyText })
     expect(outcome.queue).toMatchObject({ kind: 'REVIEW', reason: 'knowledge gap' })
-    expect(deps.answerFromKnowledge).not.toHaveBeenCalled()
+  })
+
+  it('refuses a reply whose number is only in an entry it did not use', async () => {
+    const answer = {
+      answerable: true,
+      entryIds: ['about_odn'],
+      language: 'en' as const,
+      reply: 'We can cover up to 7 days.',
+    }
+    const outcome = await processEmail(EMAIL, fakeDeps('general_question', { answer }), dryRun)
+    expect(outcome.toJason?.reason).toBe('generated reply refused: number 7 is not in the sources')
+  })
+
+  it('signs a Spanish answer in Spanish', async () => {
+    const answer = {
+      answerable: true,
+      entryIds: ['about_odn'],
+      language: 'es' as const,
+      reply: 'Todo se hace en línea.',
+    }
+    const outcome = await processEmail(EMAIL, fakeDeps('general_question', { answer }), dryRun)
+    expect(outcome.reply?.text).toBe(
+      'Hola,\n\nTodo se hace en línea.\n\nGracias,\nEl equipo de OnlineDoctorNote'
+    )
   })
 
   it('answers at exactly the judge threshold', async () => {
@@ -506,7 +574,7 @@ describe('general_question', () => {
   })
 
   it('hands off and records a gap when the writer says it cannot answer', async () => {
-    const answer = { answerable: false, reply: '' }
+    const answer = { answerable: false, entryIds: [], language: 'en' as const, reply: '' }
     const outcome = await processEmail(EMAIL, fakeDeps('general_question', { answer }), dryRun)
     expect(outcome.reply).toBeNull()
     expect(outcome.toJason).toEqual({ reason: 'knowledge base cannot answer' })
@@ -519,7 +587,7 @@ describe('general_question', () => {
     ['money back', 'You can ask for your money back.', 'forbidden phrase'],
     ['an empty reply', '   ', 'empty reply'],
   ])('refuses a generated reply that promises %s', async (_, reply, reason) => {
-    const answer = { answerable: true, reply }
+    const answer = { answerable: true, entryIds: ['delivery_time'], language: 'en' as const, reply }
     const outcome = await processEmail(EMAIL, fakeDeps('general_question', { answer }), dryRun)
     expect(outcome.reply).toBeNull()
     expect(outcome.toJason?.reason).toContain(`generated reply refused: ${reason}`)

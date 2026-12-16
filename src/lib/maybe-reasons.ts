@@ -143,3 +143,18 @@ export function getMaybeEmailMessage({
   const reasonConfig = getMaybeReasonConfig(reason) ?? getMaybeReasonConfig(DEFAULT_MAYBE_REASON)
   return reasonConfig?.emailMessage ? reasonConfig.emailMessage.split('\n\n') : []
 }
+
+export function maybeQuestionText(order: {
+  maybeReason: string | null
+  maybeApprovedDays: number | null
+  maybeEmailSentAt: Date | null
+}): string | null {
+  const config = getMaybeReasonConfig(order.maybeReason)
+  if (!config || !config.sendsEmail || order.maybeEmailSentAt === null) return null
+  const approvedDays =
+    order.maybeApprovedDays !== null && isMaybeApprovedDays(order.maybeApprovedDays)
+      ? order.maybeApprovedDays
+      : null
+  const question = getMaybeEmailMessage({ reason: config.value, approvedDays }).join('\n\n')
+  return question === '' ? null : question
+}

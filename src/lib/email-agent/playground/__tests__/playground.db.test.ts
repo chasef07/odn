@@ -21,7 +21,8 @@ import {
 } from '../fixtures'
 import { seedPlaygroundPatients } from '../patients'
 import { runConversation } from '../run-conversation'
-import { RECORDED_SENDER, type ModelDeps } from '../turn'
+import { RECORDED_SENDER } from '../../cases'
+import type { ModelDeps } from '../turn'
 
 const resend = vi.hoisted(() => ({ constructed: vi.fn(), send: vi.fn() }))
 
@@ -67,13 +68,20 @@ function fakeModels(turn: ConversationTurn): ModelDeps {
     extractReplyDetails: async () => ({
       followUp: (extracted.followUp ?? null) as ReplyDetails['followUp'],
     }),
+    answersOurQuestion: async () => (turn.extracted?.maybeAnswerSummary ? 0.9 : 0.1),
+    statesRefundReason: async () => (turn.extracted?.refundReason ? 0.9 : 0.1),
     judgeKnowledge: async () => turn.knowledge?.answered ?? 0.9,
     answerFromKnowledge: async () => ({
       answerable: turn.knowledge?.answerable ?? true,
+      entryIds: turn.knowledge?.entryIds ?? ['about_odn'],
+      language: turn.knowledge?.language ?? 'en',
       reply:
         turn.knowledge?.reply ?? 'Everything is done virtually, so there is no office to visit.',
     }),
-    clarify: async () => turn.clarifyingQuestion ?? 'Could you tell us what you need help with?',
+    clarify: async () => ({
+      question: turn.clarifyingQuestion ?? 'Could you tell us what you need help with?',
+      language: turn.knowledge?.language ?? 'en',
+    }),
     extractRequest: async () => {
       const text = (key: keyof RequestDetails) => extracted[key] ?? null
       const flag = (key: keyof RequestDetails) =>
@@ -185,6 +193,21 @@ describe('playground conversations with fake models', () => {
     expect(await listCaseChangeRequests(run.caseId!)).toEqual([])
     const submissionId = (first.outcome.actions[0].result as { submissionId: string }).submissionId
     expect((await findSubmissionById(submissionId))?.approvalEmailSentAt).toBeNull()
+  })
+
+  it('loads the sender snapshot from the database onto every outcome', async () => {
+    const conversation = CONVERSATIONS.find((c) => c.id === 'team-reply-goes-to-team')!
+    const run = await runConversation(conversation, { adminId, modelsFor: fakeModels })
+    const second = run.turns[1].result
+    if (!second.ok) throw new Error(second.error)
+    const snapshot = second.outcome.snapshot!
+    expect(snapshot.email).toBe(PLAYGROUND_PATIENTS.approved.email)
+    expect(snapshot.orders.map((order) => order.status)).toEqual(['APPROVED'])
+    expect(snapshot.openCases.map((c) => c.id)).toEqual([run.caseId])
+    expect(snapshot.openCases[0].lastReplies.map((reply) => reply.from)).toEqual([
+      'Jason (OnlineDoctorNote)',
+      'OnlineDoctorNote Support',
+    ])
   })
 
   it('reissues the under-18 note with the guardian and records the new note, never calling Resend', async () => {

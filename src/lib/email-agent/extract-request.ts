@@ -73,8 +73,12 @@ const requestSchema = z.object({
     .describe(
       'Which day of the note the patient wants to change. Asking to extend the note for more days, or to cover days after it ends, is last. none if they do not say.'
     ),
-  firstDay: text('The first day the patient wants the note to excuse, as YYYY-MM-DD.'),
-  lastDay: text('The last day the patient wants the note to excuse, as YYYY-MM-DD.'),
+  firstDay: text(
+    'The first day the patient wants the note to excuse, as YYYY-MM-DD, including a first day their employer or school says the note must cover.'
+  ),
+  lastDay: text(
+    'The last day the patient wants the note to excuse, as YYYY-MM-DD, including a last day their employer or school says the note must cover.'
+  ),
   aboutIssueDate: z
     .boolean()
     .nullable()

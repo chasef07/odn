@@ -3,7 +3,13 @@ import { knowledgeFakes, reissueFakes } from './reissue-fakes'
 import type { SupportCase, SupportCaseMessage } from '@/db/types'
 import { parseInstant, type Instant } from '@/lib/dates'
 import { INTENT_TAGS, type GateConfig, type IntentTag } from '@/lib/email-agent/classify'
-import { AGENT_SENDER, handleCaseMessage, type CaseMessage } from '../cases'
+import {
+  AGENT_SENDER,
+  RECORDED_SENDER,
+  handleCaseMessage,
+  toHistory,
+  type CaseMessage,
+} from '../cases'
 import { NO_DETAILS } from '../extract-request'
 import type { WorkflowDeps } from '../types'
 
@@ -205,6 +211,7 @@ describe('handleCaseMessage: history', () => {
 
     expect(deps.extract).toHaveBeenCalledWith({
       ...MESSAGE,
+      snapshot: expect.anything(),
       history: HISTORY,
       requests: [],
       caseState: { status: 'WAITING_PATIENT', tag: null, lastReply: null },
@@ -217,12 +224,13 @@ describe('handleCaseMessage: history', () => {
       stored({
         id: 'm2',
         direction: 'OUTBOUND',
+        from: AGENT_SENDER,
         outcome: {
           workflow: { tag: 'note_status', by: 'model' },
           reply: { templateId: 'ask_reference' },
         },
       }),
-      stored({ id: 'm3', direction: 'OUTBOUND', outcome: null }),
+      stored({ id: 'm3', direction: 'OUTBOUND', from: AGENT_SENDER, outcome: null }),
     ])
     const deps = fakeDeps()
 
@@ -409,5 +417,16 @@ describe('handleCaseMessage: refusals before the agent runs', () => {
     expect(deps.checkSafety).not.toHaveBeenCalled()
     expect(deps.resendNote).not.toHaveBeenCalled()
     expect(db.recordCaseTurn).not.toHaveBeenCalled()
+  })
+})
+
+describe('toHistory', () => {
+  it.each([
+    [AGENT_SENDER, 'us'],
+    [RECORDED_SENDER, 'us'],
+    ['Jason (OnlineDoctorNote)', 'team'],
+  ])('reads an outbound message from %s as %s', (from, who) => {
+    const [message] = toHistory([stored({ direction: 'OUTBOUND', from })])
+    expect(message.from).toBe(who)
   })
 })

@@ -14,6 +14,7 @@ function render(id: TemplateId): string {
     firstDay: 'D',
     reason: 'R',
     answer: 'A',
+    reference: '#A1B2C3D4',
     email: 'pat@example.com',
   }).text
 }

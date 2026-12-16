@@ -5,8 +5,9 @@ import type { CorrectionExtraction } from '../extract-correction'
 import type { ReplyDetails } from '../extract-reply'
 import type { RequestDetails } from '../extract-request'
 import type { EmailAttachment } from '../types'
-import type { TemplateId } from '../templates'
+import type { Language, TemplateId } from '../templates'
 import type { PlaygroundPatientKey } from './fixtures'
+import type { PlaygroundMessage } from './turn'
 
 export type TurnExpectation = {
   tag: IntentTag | null
@@ -14,6 +15,8 @@ export type TurnExpectation = {
   reply: TemplateId | null
   queue: ChangeRequestKind | null
   status: SupportCaseStatus
+  knowledgeGap?: boolean
+  replyStartsWith?: string
 }
 
 export type ConversationTurn = {
@@ -30,10 +33,17 @@ export type ConversationTurn = {
     >
   >
   classified?: { tag: IntentTag; probability: number }
-  knowledge?: { answered?: number; answerable?: boolean; reply?: string }
+  knowledge?: {
+    answered?: number
+    answerable?: boolean
+    entryIds?: string[]
+    language?: Language
+    reply?: string
+  }
   clarifyingQuestion?: string
   attachments?: EmailAttachment[]
   decideBefore?: 'approve' | 'decline'
+  teamReplyBefore?: string
 }
 
 export const DAYS_AGO = /\{daysAgo:(-?\d+)\}/g
@@ -43,6 +53,7 @@ export type Conversation = {
   tag: IntentTag
   title: string
   patient: PlaygroundPatientKey | 'stranger'
+  lastSystemEmail?: PlaygroundMessage['lastSystemEmail']
   turns: ConversationTurn[]
 }
 
@@ -192,7 +203,7 @@ export const CONVERSATIONS: Conversation[] = [
         expect: {
           tag: 'note_status',
           actions: [],
-          reply: 'ask_reference',
+          reply: 'reference_not_found',
           queue: null,
           status: 'WAITING_PATIENT',
         },
@@ -691,6 +702,195 @@ export const CONVERSATIONS: Conversation[] = [
           reply: null,
           queue: 'REVIEW',
           status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'snapshot-pending-kb-answer-without-status',
+    tag: 'general_question',
+    title: 'Pending patient asks a policy question; GLM sees the snapshot but states no status',
+    patient: 'pending',
+    turns: [
+      {
+        subject: 'Insurance',
+        body: 'Do you take insurance? I want to know before I order another note.',
+        knowledge: { answered: 0.9, entryIds: ['insurance'] },
+        expect: {
+          tag: 'general_question',
+          actions: [],
+          reply: 'kb_answer',
+          queue: null,
+          status: 'OPEN',
+          knowledgeGap: false,
+        },
+      },
+    ],
+  },
+  {
+    id: 'general-question-clinic-near-me',
+    tag: 'general_question',
+    title: 'Asks for a clinic nearby; the reply uses only the local clinic entry',
+    patient: 'stranger',
+    turns: [
+      {
+        subject: 'Clinic',
+        body: 'Is there a clinic near me in Dallas where I can be seen in person?',
+        knowledge: {
+          answered: 0.9,
+          entryIds: ['local_clinic'],
+          reply: 'We are a national telehealth company and do not have local walk-in clinics.',
+        },
+        expect: {
+          tag: 'general_question',
+          actions: [],
+          reply: 'kb_answer',
+          queue: null,
+          status: 'OPEN',
+          knowledgeGap: false,
+        },
+      },
+    ],
+  },
+  {
+    id: 'general-question-not-in-kb',
+    tag: 'general_question',
+    title: 'A question the knowledge base does not cover is handed off as a gap, not improvised',
+    patient: 'stranger',
+    turns: [
+      {
+        subject: 'Your doctors',
+        body: 'What are the names of the doctors who work for you, and where did they go to medical school?',
+        knowledge: { answerable: false },
+        expect: {
+          tag: 'general_question',
+          actions: [],
+          reply: null,
+          queue: 'REVIEW',
+          status: 'WAITING_DOCTOR',
+          knowledgeGap: true,
+        },
+      },
+    ],
+  },
+  {
+    id: 'spanish-question-spanish-greeting',
+    tag: 'general_question',
+    title: 'A Spanish question gets a Spanish greeting and sign-off',
+    patient: 'stranger',
+    turns: [
+      {
+        subject: 'Pregunta',
+        body: 'Hola, ¿tienen una clínica cerca de mí en Miami donde me puedan atender en persona?',
+        knowledge: {
+          answered: 0.9,
+          entryIds: ['local_clinic'],
+          language: 'es',
+          reply: 'Somos una empresa nacional de telemedicina y no tenemos clínicas locales.',
+        },
+        expect: {
+          tag: 'general_question',
+          actions: [],
+          reply: 'kb_answer',
+          queue: null,
+          status: 'OPEN',
+          replyStartsWith: 'Hola,',
+        },
+      },
+    ],
+  },
+  {
+    id: 'accommodations-no-restrictions',
+    tag: 'accommodations',
+    title: 'Asks for a note saying no restrictions; the doctor decides, not the refusal',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Return to work',
+        body: 'My employer needs the note to say I can return to work with no restrictions. Can you add that?',
+        expect: {
+          tag: 'accommodations',
+          actions: [],
+          reply: 'queued_review',
+          queue: 'REVIEW',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'team-reply-goes-to-team',
+    tag: 'general_question',
+    title: 'A reply to a message a team member wrote goes to the team, not a workflow',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Insurance',
+        body: 'Do you take insurance?',
+        knowledge: { answered: 0.9, entryIds: ['insurance'] },
+        expect: {
+          tag: 'general_question',
+          actions: [],
+          reply: 'kb_answer',
+          queue: null,
+          status: 'OPEN',
+        },
+      },
+      {
+        subject: 'Re: Insurance',
+        body: 'It was the 3rd and the 4th. Thanks!',
+        teamReplyBefore:
+          'Hi, this is Jason from OnlineDoctorNote. Which dates did your employer ask about?',
+        expect: {
+          tag: null,
+          actions: [],
+          reply: null,
+          queue: 'REVIEW',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'maybe-answer-without-maybe-email-flag',
+    tag: 'maybe_reply',
+    title:
+      'MAYBE patient answers the question; the snapshot routes it with no MAYBE email on the thread',
+    patient: 'maybe',
+    lastSystemEmail: null,
+    turns: [
+      {
+        subject: 'Re: Your request',
+        body: 'Both please, one for me and one for my son.',
+        extracted: {
+          maybeAnswerSummary: 'Both: a caregiver note for work and a school note for the child',
+        },
+        expect: {
+          tag: 'maybe_reply',
+          actions: [],
+          reply: 'queued_maybe_reply',
+          queue: 'MAYBE_REPLY',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'note-status-wrong-reference',
+    tag: 'note_status',
+    title: 'Known patient gives a reference that is not theirs; we say it did not match',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Order #FFFF0000',
+        body: 'Where is my note for order #FFFF0000?',
+        extracted: { reference: 'FFFF0000' },
+        expect: {
+          tag: 'note_status',
+          actions: [],
+          reply: 'reference_not_found',
+          queue: null,
+          status: 'WAITING_PATIENT',
         },
       },
     ],

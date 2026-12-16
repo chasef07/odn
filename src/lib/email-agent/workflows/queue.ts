@@ -76,7 +76,48 @@ export async function runQueueRequest(
 ): Promise<WorkflowResult> {
   const verification = await verifySender(email, identity, deps)
   if (!verification.verified) return verification.result
-  return runQueueRequestFor(tag, email, verification.submission, details)
+  const answered = await maybeAnswer(tag, email, details, deps)
+  const reasoned = await refundReasonStated(tag, email, verification.submission, answered, deps)
+  return runQueueRequestFor(tag, email, verification.submission, reasoned)
+}
+
+export const STATES_REASON_THRESHOLD = 0.5
+
+const DENIAL_REFUND_REASONS: readonly RequestDetails['refundReason'][] = [
+  'denied_wants_changes',
+  'denied_wants_money_back',
+]
+
+async function refundReasonStated(
+  tag: QueueTag,
+  email: InboundEmail,
+  submission: EmailAgentSubmission,
+  details: RequestDetails,
+  deps: WorkflowDeps
+): Promise<RequestDetails> {
+  if (tag !== 'refund' || details.refundReason === null) return details
+  const denied = submission.status === SubmissionStatus.DENIED
+  if (denied && DENIAL_REFUND_REASONS.includes(details.refundReason)) return details
+  if ((await deps.statesRefundReason(email)) >= STATES_REASON_THRESHOLD) return details
+  return { ...details, refundReason: null }
+}
+
+export const ANSWERS_THRESHOLD = 0.5
+
+async function maybeAnswer(
+  tag: QueueTag,
+  email: InboundEmail,
+  details: RequestDetails,
+  deps: WorkflowDeps
+): Promise<RequestDetails> {
+  if (tag !== 'maybe_reply') return details
+  if (!(email.history ?? []).some((message) => message.from !== 'patient')) return details
+  if ((await deps.answersOurQuestion(email)) < ANSWERS_THRESHOLD) {
+    return { ...details, maybeAnswerSummary: null }
+  }
+  if (details.maybeAnswerSummary !== null) return details
+  const text = email.bodyText.trim().slice(0, MAX_ANSWER_QUOTE)
+  return text === '' ? details : { ...details, maybeAnswerSummary: `Patient replied: ${text}` }
 }
 
 export function runQueueRequestFor(

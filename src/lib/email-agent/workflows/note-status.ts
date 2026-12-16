@@ -2,11 +2,7 @@ import type { EmailAgentSubmission } from '@/db/email-agent'
 import { SubmissionStatus } from '@/db/types'
 import { formatDateOnly, instantOf, todayET } from '@/lib/dates'
 import { formatReferenceId } from '@/lib/pdf/generate-pdf'
-import {
-  getMaybeEmailMessage,
-  getMaybeReasonConfig,
-  isMaybeApprovedDays,
-} from '@/lib/maybe-reasons'
+import { maybeQuestionText } from '@/lib/maybe-reasons'
 import { offlineLine } from '../business-hours'
 import type { NoteStatusExtraction } from '../extract'
 import { renderTemplate } from '../templates'
@@ -40,11 +36,15 @@ export async function verifySender(
   const lookup = await findSubmission(sender, extracted, deps)
 
   if (lookup.kind === 'none') {
+    const reply =
+      extracted.reference === null
+        ? renderTemplate('ask_reference')
+        : renderTemplate('reference_not_found', { reference: `#${extracted.reference}` })
     return {
       verified: false,
       result: {
         actions: [],
-        reply: renderTemplate('ask_reference'),
+        reply,
         toJason: lookup.identityMatchedElsewhere ? { reason: 'unverified sender' } : null,
       },
     }
@@ -161,16 +161,8 @@ async function resend(
 }
 
 export function repeatMaybeQuestion(submission: EmailAgentSubmission): WorkflowResult {
-  const config = getMaybeReasonConfig(submission.maybeReason)
-  if (!config || !config.sendsEmail || submission.maybeEmailSentAt === null) {
-    return toJason('maybe question not on record')
-  }
-  const approvedDays =
-    submission.maybeApprovedDays !== null && isMaybeApprovedDays(submission.maybeApprovedDays)
-      ? submission.maybeApprovedDays
-      : null
-  const question = getMaybeEmailMessage({ reason: config.value, approvedDays }).join('\n\n')
-  if (question === '') return toJason('maybe question not on record')
+  const question = maybeQuestionText(submission)
+  if (question === null) return toJason('maybe question not on record')
   return replyOnly('maybe_repeat', { question })
 }
 
