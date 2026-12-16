@@ -20,7 +20,7 @@ export async function findSupportCase(caseId: string): Promise<SupportCase | nul
 
 export async function listCaseMessages(caseId: string): Promise<SupportCaseMessage[]> {
   return db.rows(
-    sql`SELECT ${selectAll(supportCaseMessages)} FROM support_case_messages WHERE case_id = ${caseId} ORDER BY sent_at`
+    sql`SELECT ${selectAll(supportCaseMessages)} FROM support_case_messages WHERE case_id = ${caseId} ORDER BY sent_at, created_at`
   )
 }
 

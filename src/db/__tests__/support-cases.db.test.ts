@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { db } from '../pool'
 import { sql } from '../sql'
 import { insert, selectAll, set } from '../table'
-import { changeRequests } from '../tables'
+import { changeRequests, supportCaseMessages } from '../tables'
 import {
   addCaseMessage,
   findSupportCase,
@@ -89,6 +89,30 @@ describe('addCaseMessage and listCaseMessages', () => {
       createdAt: expect.any(Date),
     })
     expect(await listCaseMessages(one.id)).toEqual([earlier, later])
+  })
+
+  it('orders messages sent at the same moment by when they were stored, whatever the insert order', async () => {
+    const opened = await openCase()
+    const stored = async (body: string, createdAt: string) => {
+      const row = await db.one(
+        sql`${insert(supportCaseMessages, {
+          caseId: opened.id,
+          direction: 'OUTBOUND',
+          from: 'Agent',
+          subject: 'Re: Note',
+          body,
+          sentAt: at,
+          outcome: null,
+          createdAt: new Date(createdAt),
+        })} RETURNING ${selectAll(supportCaseMessages)}`
+      )
+      if (!row) throw new Error('no message')
+      return row
+    }
+    const second = await stored('second', '2026-12-01T15:00:02.000Z')
+    const first = await stored('first', '2026-12-01T15:00:01.000Z')
+
+    expect(await listCaseMessages(opened.id)).toEqual([first, second])
   })
 
   it('refuses a message on a case that does not exist', async () => {
