@@ -362,21 +362,21 @@ describe('recordCaseTurn', () => {
     expect(await allMessages()).toEqual([recorded.inbound])
   })
 
-  it('keeps the turn and reports the refusal when the case is closed', async () => {
+  it('reopens a closed case and records the turn', async () => {
     const closed = await caseIn('CLOSED')
 
     const recorded = await recordCaseTurn({ caseId: closed.id }, turn({ request: dates }))
 
-    expect(recorded).toEqual({
-      supportCase: closed,
+    expect(recorded).toMatchObject({
       inbound: inboundRow(closed.id, false),
       reply: replyRow(closed.id),
       drafted: false,
       request: created(closed.id, dates),
-      move: { kind: 'refused', refusal: { reason: 'status', status: 'CLOSED' } },
+      move: { kind: 'moved' },
     })
-    expect(await findSupportCase(closed.id)).toEqual(closed)
-    expect(await allMessages()).toHaveLength(2)
+    expect(recorded.supportCase.status).not.toBe('CLOSED')
+    expect(recorded.supportCase.closedAt).toBeNull()
+    expect(await findSupportCase(closed.id)).toEqual(recorded.supportCase)
   })
 
   it('holds a NEEDS_HUMAN case and queues a REVIEW instead of the turn request', async () => {
@@ -604,7 +604,36 @@ describe('drafts', () => {
   })
 
   describe('sendDraft', () => {
-    const sending = { at: later, draftedAt: at, from: 'Agent', sentBy: 'doc@example.com' }
+    const sending = {
+      at: later,
+      draftedAt: at,
+      from: 'Agent',
+      sentBy: 'doc@example.com',
+      step: null,
+    }
+
+    it('moves the case as the sent reply says', async () => {
+      const { found } = await drafted()
+
+      await sendDraft(found.id, { ...sending, body: reply.body, step: 'close' })
+
+      expect(await findSupportCase(found.id)).toMatchObject({
+        status: 'CLOSED',
+        closedAt: later,
+        draftedAt: null,
+      })
+    })
+
+    it('leaves a case Jason took over where it is', async () => {
+      const { found } = await drafted('NEEDS_HUMAN')
+
+      await sendDraft(found.id, { ...sending, body: reply.body, step: 'close' })
+
+      expect(await findSupportCase(found.id)).toMatchObject({
+        status: 'NEEDS_HUMAN',
+        closedAt: null,
+      })
+    })
 
     it('sends the draft as written, clears it and leaves the message unattributed', async () => {
       const { found } = await drafted()

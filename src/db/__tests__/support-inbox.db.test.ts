@@ -62,12 +62,17 @@ async function message(
   )
 }
 
-async function request(caseId: string, status: ChangeRequestStatus, createdAt: Date) {
+async function request(
+  caseId: string,
+  status: ChangeRequestStatus,
+  createdAt: Date,
+  kind: 'DATES' | 'REVIEW' = 'DATES'
+) {
   await db.affected(
     sql`${insert(changeRequests, {
       caseId,
       submissionId: null,
-      kind: 'DATES',
+      kind,
       proposed: {},
       summary: 's',
       reason: 'r',
@@ -105,8 +110,9 @@ describe('listActiveCases', () => {
       lastBody: 'tie, newer',
       lastSentAt: minutes(3),
       lastOutcome: { turn: 2 },
-      undecided: 0,
-      oldestUndecidedAt: null,
+      decisions: 0,
+      oldestDecisionAt: null,
+      handOffs: 0,
     })
   })
 
@@ -120,18 +126,22 @@ describe('listActiveCases', () => {
     expect(rows[0].lastOutcome).toEqual({ turn: 2 })
   })
 
-  it('counts only the undecided requests of that case and dates the oldest', async () => {
+  it('counts only the undecided decisions of that case, not hand-offs, and dates the oldest', async () => {
     const found = await caseOf('a@example.com')
     const other = await caseOf('b@example.com')
     await request(found.id, 'APPROVED', minutes(1))
     await request(found.id, 'NEEDS_INFO', minutes(3))
     await request(found.id, 'PENDING', minutes(5))
     await request(found.id, 'DECLINED', minutes(2))
+    await request(found.id, 'PENDING', minutes(0), 'REVIEW')
+    await request(found.id, 'APPROVED', minutes(0), 'REVIEW')
+    await request(other.id, 'PENDING', minutes(0), 'REVIEW')
+    await request(other.id, 'NEEDS_INFO', minutes(0), 'REVIEW')
     await request(other.id, 'PENDING', minutes(0))
 
     const [row] = (await listActiveCases()).filter((listed) => listed.id === found.id)
 
-    expect(row).toMatchObject({ undecided: 2, oldestUndecidedAt: minutes(3) })
+    expect(row).toMatchObject({ decisions: 2, oldestDecisionAt: minutes(3), handOffs: 1 })
   })
 
   it('finds a case by part of the email in any case, by case id or by order reference', async () => {

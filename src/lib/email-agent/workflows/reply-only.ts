@@ -126,8 +126,9 @@ export async function writeFromKnowledge(
   deps: WorkflowDeps
 ): Promise<ReplyOnlyResult> {
   const chart = email.snapshot ? chartSummary(email.snapshot) : null
-  const answer = await deps.answerFromKnowledge(email, chart)
-  const entries = answer.answerable ? chosenEntries(answer.entryIds) : null
+  const known = await deps.knowledgeEntries()
+  const answer = await deps.answerFromKnowledge(email, chart, known)
+  const entries = answer.answerable ? chosenEntries(answer.entryIds, known) : null
   const extracted = { answerable: answer.answerable, entryIds: answer.entryIds }
   if (entries === null) {
     return { extracted, ...toJason('knowledge base cannot answer'), knowledgeGap: gapOf(email) }

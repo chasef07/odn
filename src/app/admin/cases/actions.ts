@@ -2,9 +2,14 @@
 
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
+import { addAgentReplyFlag } from '@/db/agent-reply-flags'
 import { setAutoSend } from '@/db/email-agent-auto-send'
+import { answerKnowledgeGap, updateKnowledgeEntry } from '@/db/knowledge-entries'
 import { resolveKnowledgeGap } from '@/db/knowledge-gaps'
+import { findSupportCase, listCaseChangeRequests, listCaseMessages } from '@/db/support-cases'
 import {
+  UNDECIDED_REQUEST_STATUSES,
+  decideChangeRequest,
   describeRefusal,
   discardDraft,
   recordTeamReply,
@@ -15,7 +20,9 @@ import {
 import { adminAction } from '@/lib/admin-session'
 import { now, parseInstant } from '@/lib/dates'
 import { INTENT_TAGS } from '@/lib/email-agent/classify'
-import { AGENT_SENDER, TEAM_SENDER } from '@/lib/email-agent/cases'
+import { AGENT_SENDER, TEAM_SENDER, stepAfterDraft } from '@/lib/email-agent/cases'
+import { flaggedReply } from '@/lib/email-agent/inbox'
+import { AGENT_REPLY_FLAG_REASONS } from '@/db/types'
 
 export type CaseActionResult = { ok: true } | { ok: false; error: string }
 
@@ -56,6 +63,7 @@ export const sendCaseDraft = adminAction(
       from: AGENT_SENDER,
       body: text.data,
       sentBy: admin.email,
+      step: stepAfterDraft(await listCaseMessages(caseId)),
     })
     return sent.ok ? changed(caseId) : refused(sent.refusal)
   }
@@ -102,6 +110,109 @@ export const setTagAutoSend = adminAction(
     if (!parsed.success) return { ok: false, error: 'Unknown tag' }
     await setAutoSend(parsed.data, on === true, { by: admin.email, at: now() })
     revalidatePath('/admin/inbox/drafts')
+    return { ok: true }
+  }
+)
+
+const flagSchema = z.object({
+  reason: z.enum(AGENT_REPLY_FLAG_REASONS),
+  note: z.string().trim().max(2000),
+})
+
+export const flagAgentReply = adminAction(
+  async (
+    admin,
+    caseId: string,
+    messageId: string | null,
+    reason: string,
+    note: string
+  ): Promise<CaseActionResult> => {
+    const parsed = flagSchema.safeParse({ reason, note })
+    if (!parsed.success) return { ok: false, error: 'Pick a reason' }
+    if (parsed.data.reason === 'OTHER' && parsed.data.note === '') {
+      return { ok: false, error: 'Say what was wrong' }
+    }
+    const supportCase = await findSupportCase(caseId)
+    if (!supportCase) return { ok: false, error: 'Not flagged: the case was not found' }
+    const reply = flaggedReply(supportCase, await listCaseMessages(caseId), messageId)
+    if (!reply) return { ok: false, error: 'Not flagged: that agent reply was not found' }
+    await addAgentReplyFlag({
+      caseId,
+      ...reply,
+      reason: parsed.data.reason,
+      note: parsed.data.note,
+      flaggedBy: admin.email,
+      at: now(),
+    })
+    revalidatePath('/admin/inbox')
+    return changed(caseId)
+  }
+)
+
+const entrySchema = z.object({
+  question: z.string().trim().min(1, 'Write the question').max(1000),
+  answer: z.string().trim().min(1, 'Write the answer').max(2000),
+})
+
+function entryError(error: z.ZodError): CaseActionResult {
+  return { ok: false, error: error.issues[0].message }
+}
+
+export const answerGap = adminAction(
+  async (admin, gapId: string, question: string, answer: string): Promise<CaseActionResult> => {
+    const parsed = entrySchema.safeParse({ question, answer })
+    if (!parsed.success) return entryError(parsed.error)
+    const answered = await answerKnowledgeGap(gapId, { ...parsed.data, by: admin.email, at: now() })
+    if (!answered.ok) {
+      return {
+        ok: false,
+        error:
+          answered.reason === 'missing'
+            ? 'Not saved: the gap was not found'
+            : 'Not saved: the gap is already resolved',
+      }
+    }
+    const handOffs = (await listCaseChangeRequests(answered.caseId)).filter(
+      (request) =>
+        request.kind === 'REVIEW' &&
+        (UNDECIDED_REQUEST_STATUSES as readonly string[]).includes(request.status)
+    )
+    for (const request of handOffs) {
+      const decided = await decideChangeRequest('approve', request.id, {
+        at: now(),
+        decidedBy: admin.email,
+      })
+      if (!decided.ok) {
+        return {
+          ok: false,
+          error: `Saved, but the hand-off is still open: ${describeRefusal(decided.refusal)}`,
+        }
+      }
+    }
+    revalidatePath(`/admin/cases/${answered.caseId}`)
+    revalidatePath('/admin/inbox')
+    revalidatePath('/admin/inbox/knowledge')
+    return { ok: true }
+  }
+)
+
+export const saveKnowledgeEntry = adminAction(
+  async (
+    _admin,
+    entryId: string,
+    question: string,
+    answer: string,
+    enabled: boolean
+  ): Promise<CaseActionResult> => {
+    const parsed = entrySchema.safeParse({ question, answer })
+    if (!parsed.success) return entryError(parsed.error)
+    const saved = await updateKnowledgeEntry(entryId, {
+      ...parsed.data,
+      enabled: enabled === true,
+      at: now(),
+    })
+    if (!saved) return { ok: false, error: 'Not saved: the entry was not found' }
+    revalidatePath('/admin/inbox/knowledge')
     return { ok: true }
   }
 )

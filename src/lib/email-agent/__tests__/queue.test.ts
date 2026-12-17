@@ -1,3 +1,4 @@
+import { KNOWLEDGE_BASE } from '@/lib/email-agent/knowledge-base'
 import { describe, expect, it, vi } from 'vitest'
 import type { EmailAgentSubmission } from '@/db/email-agent'
 import { instantOf, parseDateOnly, parseInstant, type DateOnly, type Instant } from '@/lib/dates'
@@ -117,6 +118,7 @@ function deps(tag: QueueTag, turn: Turn, world: World) {
     ...knowledgeFakes(),
     statesRefundReason: vi.fn(async () => world.statesRefundReason ?? 0.9),
     emptyReply: vi.fn(async () => turn.empty ?? 0.1),
+    knowledgeEntries: vi.fn(async () => KNOWLEDGE_BASE),
     ...reissueFakes(),
   } satisfies WorkflowDeps
 }

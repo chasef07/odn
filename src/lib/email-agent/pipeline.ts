@@ -20,6 +20,7 @@ import {
   type GateResult,
   type IntentTag,
 } from '@/lib/email-agent/classify'
+import { listEnabledKnowledgeEntries } from '@/db/knowledge-entries'
 import { findSubmissionById } from '@/db/submissions'
 import { reissueNote } from './actions/reissue-note'
 import { resendNote } from './actions/resend-note'
@@ -28,6 +29,7 @@ import { extractNoteStatus } from './extract'
 import { extractRequestDetails } from './extract-request'
 import { extractReplyDetails } from './extract-reply'
 import { answerFromKnowledge, clarifyingQuestion, refuseQuestion } from './knowledge'
+import { withAddedEntries } from './knowledge-base'
 import { renderTemplate, type TemplateId } from './templates'
 import type {
   InboundEmail,
@@ -43,7 +45,8 @@ import type {
 } from './types'
 import { runDates, type DateTag } from './workflows/dates'
 import { runNoteStatus, senderAddress } from './workflows/note-status'
-import { QUEUE_ASKS, isQueueTag, runQueueRequest } from './workflows/queue'
+import { repliesThat } from './reply-effects'
+import { isQueueTag, runQueueRequest } from './workflows/queue'
 import { NO_RESTRICTIONS, runReplyOnly, writeFromKnowledge } from './workflows/reply-only'
 import { REISSUE_TAGS, isReissueTag, runReissue } from './workflows/reissue'
 
@@ -86,6 +89,7 @@ export function liveDeps({
     emptyReply: (email) => judgeEmptyReply(classifyInput(email)),
     statesRefundReason: (email) => judgeRefundReason(classifyInput(email)),
     judgeKnowledge: (email, sources) => judgeKnowledge(classifyInput(email), sources),
+    knowledgeEntries: async () => withAddedEntries(await listEnabledKnowledgeEntries()),
     answerFromKnowledge,
     clarify: clarifyingQuestion,
     findSubmissions: findSubmissionsFor,
@@ -131,20 +135,7 @@ export function classifyInput(email: InboundEmail): ClassifyInput {
   }
 }
 
-export const ASKS_PATIENT: readonly TemplateId[] = [
-  'ask_reference',
-  'reference_not_found',
-  'ask_which_submission',
-  'maybe_repeat',
-  ...QUEUE_ASKS,
-  'not_able_to_include',
-  'duplicate_check',
-  'ask_new_dob',
-  'ask_guardian',
-  'ask_new_purpose',
-  'ask_corrected_name',
-  'clarify',
-]
+export const ASKS_PATIENT: readonly TemplateId[] = repliesThat('asks')
 
 const ANSWERED_BY_WORKFLOW: readonly TemplateId[] = ASKS_PATIENT.filter(
   (id) => !['not_able_to_include', 'duplicate_check', 'clarify'].includes(id)

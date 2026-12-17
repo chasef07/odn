@@ -1,32 +1,31 @@
 import { db } from './pool'
 import { sql } from './sql'
-import { insert, select } from './table'
+import { insert, select, set } from './table'
 import { emailAgentAutoSend } from './tables'
+import type { EmailAgentAutoSend } from './types'
 
-export async function listAutoSendTags(): Promise<string[]> {
-  const rows = await db.rows(
-    sql`SELECT ${select(emailAgentAutoSend, ['tag'])} FROM email_agent_auto_send ORDER BY tag`
+export type AutoSendOverride = Pick<EmailAgentAutoSend, 'tag' | 'autoSend'>
+
+export async function listAutoSendOverrides(): Promise<AutoSendOverride[]> {
+  return db.rows(
+    sql`SELECT ${select(emailAgentAutoSend, ['tag', 'autoSend'])} FROM email_agent_auto_send ORDER BY tag`
   )
-  return rows.map((row) => row.tag)
 }
 
-export async function autoSends(tag: string): Promise<boolean> {
+export async function autoSendOverride(tag: string): Promise<boolean | null> {
   const row = await db.one(
-    sql`SELECT ${select(emailAgentAutoSend, ['tag'])} FROM email_agent_auto_send WHERE tag = ${tag}`
+    sql`SELECT ${select(emailAgentAutoSend, ['autoSend'])} FROM email_agent_auto_send WHERE tag = ${tag}`
   )
-  return row !== null
+  return row?.autoSend ?? null
 }
 
 export async function setAutoSend(
   tag: string,
-  on: boolean,
+  autoSend: boolean,
   input: { by: string; at: Date }
 ): Promise<void> {
-  if (on) {
-    await db.affected(
-      sql`${insert(emailAgentAutoSend, { tag, enabledBy: input.by, enabledAt: input.at })} ON CONFLICT (tag) DO NOTHING`
-    )
-    return
-  }
-  await db.affected(sql`DELETE FROM email_agent_auto_send WHERE tag = ${tag}`)
+  const choice = { autoSend, setBy: input.by, setAt: input.at }
+  await db.affected(
+    sql`${insert(emailAgentAutoSend, { tag, ...choice })} ON CONFLICT (tag) DO UPDATE SET ${set(emailAgentAutoSend, choice)}`
+  )
 }

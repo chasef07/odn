@@ -188,28 +188,31 @@ describe('playground conversations with fake models', () => {
       'OUTBOUND',
       'INBOUND',
       'OUTBOUND',
+      'OUTBOUND',
     ])
     expect(await findSupportCase(run.caseId!)).toMatchObject({
-      draftBody: run.turns[1].result.ok ? run.turns[1].result.outcome.reply?.text : 'missing',
+      status: 'CLOSED',
+      draftBody: null,
     })
     expect(await listCaseChangeRequests(run.caseId!)).toEqual([])
     const submissionId = (first.outcome.actions[0].result as { submissionId: string }).submissionId
     expect((await findSubmissionById(submissionId))?.approvalEmailSentAt).toBeNull()
   })
 
-  it('loads the sender snapshot from the database onto every outcome', async () => {
+  it('loads the sender snapshot from the database and reopens the case the answer closed', async () => {
     const conversation = CONVERSATIONS.find((c) => c.id === 'team-reply-goes-to-team')!
     const run = await runConversation(conversation, { adminId, modelsFor: fakeModels })
-    const second = run.turns[1].result
-    if (!second.ok) throw new Error(second.error)
+    const [first, second] = run.turns.map((turn) => turn.result)
+    if (!first.ok || !second.ok) throw new Error('turn failed')
     const snapshot = second.outcome.snapshot!
+    expect(first.caseStatus).toBe('CLOSED')
     expect(snapshot.email).toBe(PLAYGROUND_PATIENTS.approved.email)
     expect(snapshot.orders.map((order) => order.status)).toEqual(['APPROVED'])
-    expect(snapshot.openCases.map((c) => c.id)).toEqual([run.caseId])
-    expect(snapshot.openCases[0].lastReplies.map((reply) => reply.from)).toEqual([
-      'Jason (OnlineDoctorNote)',
-      'OnlineDoctorNote Support',
-    ])
+    expect(snapshot.openCases).toEqual([])
+    expect(second.caseStatus).toBe('WAITING_DOCTOR')
+    expect((await listCaseMessages(run.caseId!)).map((m) => m.from)).toContain(
+      'Jason (OnlineDoctorNote)'
+    )
   })
 
   it('reissues the under-18 note with the guardian and records the new note, never calling Resend', async () => {

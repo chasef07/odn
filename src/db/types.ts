@@ -441,11 +441,45 @@ export type KnowledgeGap = {
   question: string
   resolvedBy: string | null
   resolvedAt: Date | null
+  knowledgeEntryId: string | null
   createdAt: Date
 }
 
 export type EmailAgentAutoSend = {
   tag: string
-  enabledBy: string
-  enabledAt: Date
+  autoSend: boolean
+  setBy: string
+  setAt: Date
+}
+
+export type KnowledgeEntryRow = {
+  id: string
+  question: string
+  answer: string
+  enabled: boolean
+  createdBy: string
+  createdAt: Date
+  updatedAt: Date
+}
+
+export const AGENT_REPLY_FLAG_REASONS = [
+  'WRONG_INFO',
+  'WRONG_TONE',
+  'SHOULD_HAND_OFF',
+  'OTHER',
+] as const
+
+export type AgentReplyFlagReason = (typeof AGENT_REPLY_FLAG_REASONS)[number]
+
+export type AgentReplyFlag = {
+  id: string
+  caseId: string
+  messageId: string | null
+  replyBody: string
+  tag: string | null
+  templateId: string | null
+  reason: AgentReplyFlagReason
+  note: string
+  flaggedBy: string
+  createdAt: Date
 }

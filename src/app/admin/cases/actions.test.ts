@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
+  answerGap,
   discardCaseDraft,
+  flagAgentReply,
   moveCase,
+  saveKnowledgeEntry,
   resolveGap,
   sendCaseDraft,
   sendTeamReply,
@@ -18,6 +21,13 @@ const mocks = vi.hoisted(() => ({
   recordTeamReply: vi.fn(),
   resolveKnowledgeGap: vi.fn(),
   setAutoSend: vi.fn(),
+  findSupportCase: vi.fn(),
+  listCaseMessages: vi.fn(),
+  addAgentReplyFlag: vi.fn(),
+  answerKnowledgeGap: vi.fn(),
+  updateKnowledgeEntry: vi.fn(),
+  listCaseChangeRequests: vi.fn(),
+  decideChangeRequest: vi.fn(),
 }))
 
 vi.mock('@/lib/auth', () => ({ auth: { api: { getSession: mocks.getSession } } }))
@@ -34,15 +44,41 @@ vi.mock('@/db/support-case-lifecycle', async (importOriginal) => ({
   sendDraft: mocks.sendDraft,
   discardDraft: mocks.discardDraft,
   recordTeamReply: mocks.recordTeamReply,
+  decideChangeRequest: mocks.decideChangeRequest,
 }))
 vi.mock('@/db/knowledge-gaps', () => ({ resolveKnowledgeGap: mocks.resolveKnowledgeGap }))
 vi.mock('@/db/email-agent-auto-send', () => ({ setAutoSend: mocks.setAutoSend }))
+vi.mock('@/db/support-cases', () => ({
+  findSupportCase: mocks.findSupportCase,
+  listCaseMessages: mocks.listCaseMessages,
+  listCaseChangeRequests: mocks.listCaseChangeRequests,
+}))
+vi.mock('@/db/agent-reply-flags', () => ({ addAgentReplyFlag: mocks.addAgentReplyFlag }))
+vi.mock('@/db/knowledge-entries', () => ({
+  answerKnowledgeGap: mocks.answerKnowledgeGap,
+  updateKnowledgeEntry: mocks.updateKnowledgeEntry,
+}))
+
+const AT = new Date('2026-12-01T15:00:00.000Z')
+const resolvedTurn = {
+  id: 'in',
+  caseId: 'case_1',
+  direction: 'INBOUND',
+  from: 'pat@example.com',
+  subject: 'Note',
+  body: 'Where is my note?',
+  sentAt: AT,
+  outcome: { workflow: { tag: 'note_status' }, reply: { templateId: 'note_resent' } },
+  writtenBy: null,
+  createdAt: AT,
+}
 
 const ADMIN = 'doctor@example.test'
 const DRAFTED_AT = '2026-12-01T15:05:00.000Z'
 
 beforeEach(() => {
   vi.clearAllMocks()
+  mocks.listCaseMessages.mockResolvedValue([resolvedTurn])
   mocks.getSession.mockResolvedValue({
     user: { id: 'doctor_123', email: ADMIN, emailVerified: true },
   })
@@ -88,6 +124,7 @@ describe('drafts', () => {
       from: 'OnlineDoctorNote Support',
       body: 'Edited text',
       sentBy: ADMIN,
+      step: 'close',
     })
   })
 
@@ -157,5 +194,127 @@ describe('resolveGap and setTagAutoSend', () => {
       at: expect.any(Date),
     })
     expect(await setTagAutoSend('made_up', true)).toEqual({ ok: false, error: 'Unknown tag' })
+  })
+})
+
+describe('flagAgentReply', () => {
+  const agentReply = {
+    ...resolvedTurn,
+    id: 'reply',
+    direction: 'OUTBOUND',
+    from: 'OnlineDoctorNote Support',
+    body: 'We have resent your note.',
+    outcome: null,
+  }
+
+  it('stores the flag with the reply read from the case, not from the browser', async () => {
+    mocks.findSupportCase.mockResolvedValue({ id: 'case_1', draftBody: null })
+    mocks.listCaseMessages.mockResolvedValue([resolvedTurn, agentReply])
+
+    expect(await flagAgentReply('case_1', 'reply', 'WRONG_TONE', ' Too stiff ')).toEqual({
+      ok: true,
+    })
+    expect(mocks.addAgentReplyFlag).toHaveBeenCalledWith({
+      caseId: 'case_1',
+      messageId: 'reply',
+      replyBody: 'We have resent your note.',
+      tag: 'note_status',
+      templateId: 'note_resent',
+      reason: 'WRONG_TONE',
+      note: 'Too stiff',
+      flaggedBy: ADMIN,
+      at: expect.any(Date),
+    })
+  })
+
+  it('refuses an unknown reason, Other without a note, and a reply that is not the agent’s', async () => {
+    mocks.findSupportCase.mockResolvedValue({ id: 'case_1', draftBody: null })
+    mocks.listCaseMessages.mockResolvedValue([resolvedTurn])
+
+    expect(await flagAgentReply('case_1', 'reply', 'BAD', '')).toEqual({
+      ok: false,
+      error: 'Pick a reason',
+    })
+    expect(await flagAgentReply('case_1', 'reply', 'OTHER', ' ')).toEqual({
+      ok: false,
+      error: 'Say what was wrong',
+    })
+    expect(await flagAgentReply('case_1', 'in', 'WRONG_INFO', '')).toEqual({
+      ok: false,
+      error: 'Not flagged: that agent reply was not found',
+    })
+    mocks.findSupportCase.mockResolvedValue(null)
+    expect(await flagAgentReply('case_1', null, 'WRONG_INFO', '')).toEqual({
+      ok: false,
+      error: 'Not flagged: the case was not found',
+    })
+    expect(mocks.addAgentReplyFlag).not.toHaveBeenCalled()
+  })
+})
+
+describe('knowledge base', () => {
+  it('turns a gap answer into an entry and clears only the case’s open hand-offs', async () => {
+    mocks.answerKnowledgeGap.mockResolvedValue({ ok: true, entry: {}, caseId: 'case_1' })
+    mocks.listCaseChangeRequests.mockResolvedValue([
+      { id: 'review', kind: 'REVIEW', status: 'PENDING' },
+      { id: 'asked', kind: 'REVIEW', status: 'NEEDS_INFO' },
+      { id: 'done', kind: 'REVIEW', status: 'APPROVED' },
+      { id: 'dates', kind: 'DATES', status: 'PENDING' },
+    ])
+    mocks.decideChangeRequest.mockResolvedValue({ ok: true, value: {} })
+
+    expect(await answerGap('gap_1', ' PayPal? ', ' Cards only. ')).toEqual({ ok: true })
+    expect(mocks.answerKnowledgeGap).toHaveBeenCalledWith('gap_1', {
+      question: 'PayPal?',
+      answer: 'Cards only.',
+      by: ADMIN,
+      at: expect.any(Date),
+    })
+    expect(mocks.listCaseChangeRequests).toHaveBeenCalledWith('case_1')
+    expect(mocks.decideChangeRequest.mock.calls.map((call) => [call[0], call[1]])).toEqual([
+      ['approve', 'review'],
+      ['approve', 'asked'],
+    ])
+  })
+
+  it('reports a hand-off that could not be cleared', async () => {
+    mocks.answerKnowledgeGap.mockResolvedValue({ ok: true, entry: {}, caseId: 'case_1' })
+    mocks.listCaseChangeRequests.mockResolvedValue([
+      { id: 'review', kind: 'REVIEW', status: 'PENDING' },
+    ])
+    mocks.decideChangeRequest.mockResolvedValue({ ok: false, refusal: { reason: 'stale' } })
+
+    expect(await answerGap('gap_1', 'PayPal?', 'Cards')).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('Saved, but the hand-off is still open'),
+    })
+  })
+
+  it('refuses an empty answer and a gap already resolved', async () => {
+    expect(await answerGap('gap_1', 'PayPal?', ' ')).toEqual({
+      ok: false,
+      error: 'Write the answer',
+    })
+    mocks.answerKnowledgeGap.mockResolvedValue({ ok: false, reason: 'resolved' })
+    expect(await answerGap('gap_1', 'PayPal?', 'Cards')).toEqual({
+      ok: false,
+      error: 'Not saved: the gap is already resolved',
+    })
+  })
+
+  it('edits or turns off an entry and reports a missing one', async () => {
+    mocks.updateKnowledgeEntry.mockResolvedValue({})
+    expect(await saveKnowledgeEntry('entry_1', 'Q', 'A', false)).toEqual({ ok: true })
+    expect(mocks.updateKnowledgeEntry).toHaveBeenCalledWith('entry_1', {
+      question: 'Q',
+      answer: 'A',
+      enabled: false,
+      at: expect.any(Date),
+    })
+    mocks.updateKnowledgeEntry.mockResolvedValue(null)
+    expect(await saveKnowledgeEntry('missing', 'Q', 'A', true)).toEqual({
+      ok: false,
+      error: 'Not saved: the entry was not found',
+    })
   })
 })

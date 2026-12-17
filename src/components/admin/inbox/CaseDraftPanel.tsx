@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useTransition } from 'react'
+import { useState, useTransition, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
@@ -11,11 +11,13 @@ export function CaseDraftPanel({
   subject,
   body,
   draftedAt,
+  flag,
 }: {
   caseId: string
   subject: string
   body: string
   draftedAt: string
+  flag?: ReactNode
 }) {
   const router = useRouter()
   const [text, setText] = useState(body)
@@ -64,6 +66,7 @@ export function CaseDraftPanel({
         >
           Discard
         </Button>
+        {flag}
       </div>
       {error && <p className="text-destructive mt-2 text-sm">{error}</p>}
     </section>

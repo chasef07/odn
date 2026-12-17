@@ -18,18 +18,34 @@ export type InboxCase = SupportCase & {
   lastBody: SupportCaseMessage['body'] | null
   lastSentAt: SupportCaseMessage['sentAt'] | null
   lastOutcome: JsonValue | null
-  undecided: number
-  oldestUndecidedAt: Date | null
+  decisions: number
+  oldestDecisionAt: Date | null
+  handOffs: number
 }
 
-const undecided = expression<number>()(
-  'undecided',
-  sql`SELECT count(*)::int FROM change_requests r WHERE ${and(sql`r.case_id = c.id`, sql`r.status = ANY(${array(UNDECIDED_REQUEST_STATUSES)})`)}`
+const openDecision = and(
+  sql`r.case_id = c.id`,
+  sql`r.status = ANY(${array(UNDECIDED_REQUEST_STATUSES)})`,
+  sql`r.kind <> ${'REVIEW'}`
 )
 
-const oldestUndecidedAt = expression<Date | null>()(
-  'oldestUndecidedAt',
-  sql`SELECT min(r.created_at) FROM change_requests r WHERE ${and(sql`r.case_id = c.id`, sql`r.status = ANY(${array(UNDECIDED_REQUEST_STATUSES)})`)}`
+const decisions = expression<number>()(
+  'decisions',
+  sql`SELECT count(*)::int FROM change_requests r WHERE ${openDecision}`
+)
+
+const handOffs = expression<number>()(
+  'handOffs',
+  sql`SELECT count(*)::int FROM change_requests r WHERE ${and(
+    sql`r.case_id = c.id`,
+    sql`r.status = ANY(${array(UNDECIDED_REQUEST_STATUSES)})`,
+    sql`r.kind = ${'REVIEW'}`
+  )}`
+)
+
+const oldestDecisionAt = expression<Date | null>()(
+  'oldestDecisionAt',
+  sql`SELECT min(r.created_at) FROM change_requests r WHERE ${openDecision}`
 )
 
 function matching(search: string): Sql | null {
@@ -45,7 +61,7 @@ function matching(search: string): Sql | null {
 
 async function listCases(where: Sql, order: Sql, limit: number | null): Promise<InboxCase[]> {
   return db.rows(
-    sql`SELECT ${selectAll(supportCases, { alias: 'c' })}, ${select(supportCaseMessages, ['from', 'direction', 'body', 'sentAt'], { alias: 'last', prefix: 'last' })}, ${select(supportCaseMessages, ['outcome'], { alias: 'turn', prefix: 'last' })}, ${undecided}, ${oldestUndecidedAt} FROM support_cases c LEFT JOIN LATERAL (SELECT * FROM support_case_messages m WHERE m.case_id = c.id ORDER BY m.sent_at DESC, m.created_at DESC LIMIT 1) last ON TRUE LEFT JOIN LATERAL (SELECT * FROM support_case_messages m WHERE ${and(sql`m.case_id = c.id`, sql`m.outcome IS NOT NULL`)} ORDER BY m.sent_at DESC, m.created_at DESC LIMIT 1) turn ON TRUE WHERE ${where} ORDER BY ${order}${limit === null ? sql`` : sql` LIMIT ${limit}`}`
+    sql`SELECT ${selectAll(supportCases, { alias: 'c' })}, ${select(supportCaseMessages, ['from', 'direction', 'body', 'sentAt'], { alias: 'last', prefix: 'last' })}, ${select(supportCaseMessages, ['outcome'], { alias: 'turn', prefix: 'last' })}, ${decisions}, ${oldestDecisionAt}, ${handOffs} FROM support_cases c LEFT JOIN LATERAL (SELECT * FROM support_case_messages m WHERE m.case_id = c.id ORDER BY m.sent_at DESC, m.created_at DESC LIMIT 1) last ON TRUE LEFT JOIN LATERAL (SELECT * FROM support_case_messages m WHERE ${and(sql`m.case_id = c.id`, sql`m.outcome IS NOT NULL`)} ORDER BY m.sent_at DESC, m.created_at DESC LIMIT 1) turn ON TRUE WHERE ${where} ORDER BY ${order}${limit === null ? sql`` : sql` LIMIT ${limit}`}`
   )
 }
 

@@ -111,7 +111,12 @@ export type WorkflowDeps = {
     email: InboundEmail,
     sources: { entries: readonly KnowledgeEntry[]; chart: string | null }
   ) => Promise<number>
-  answerFromKnowledge: (email: InboundEmail, chart: string | null) => Promise<KnowledgeAnswer>
+  knowledgeEntries: () => Promise<readonly KnowledgeEntry[]>
+  answerFromKnowledge: (
+    email: InboundEmail,
+    chart: string | null,
+    entries: readonly KnowledgeEntry[]
+  ) => Promise<KnowledgeAnswer>
   clarify: (email: InboundEmail) => Promise<ClarifyingQuestion>
   findSubmissions: (query: SubmissionQuery) => Promise<EmailAgentSubmission[]>
   getActiveVerification: (submissionId: string) => Promise<ActiveNoteVerification | null>

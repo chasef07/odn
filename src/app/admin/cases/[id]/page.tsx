@@ -7,17 +7,20 @@ import { ActionButton } from '@/components/admin/inbox/ActionButton'
 import { CaseDraftPanel } from '@/components/admin/inbox/CaseDraftPanel'
 import { CaseReplyBox } from '@/components/admin/inbox/CaseReplyBox'
 import { ChangeRequestCallout } from '@/components/admin/inbox/ChangeRequestCallout'
+import { FlagReplyButton } from '@/components/admin/inbox/FlagReplyButton'
+import { GapAnswerForm } from '@/components/admin/inbox/GapAnswerForm'
+import { listCaseReplyFlags } from '@/db/agent-reply-flags'
 import { listKnowledgeGaps } from '@/db/knowledge-gaps'
 import { loadPatientSnapshot } from '@/db/patient-snapshot'
 import { isUndecided } from '@/db/support-case-lifecycle'
 import { findSupportCase, listCaseChangeRequests, listCaseMessages } from '@/db/support-cases'
 import { notesFor } from '@/components/admin/inbox/notes'
-import type { SupportCase, SupportCaseMessage } from '@/db/types'
+import type { AgentReplyFlag, SupportCase, SupportCaseMessage } from '@/db/types'
 import { moveCase, resolveGap } from '@/app/admin/cases/actions'
 import { requireAdminSession } from '@/lib/admin-session'
 import { formatInstantET, instantOf } from '@/lib/dates'
 import { AGENT_SENDER, RECORDED_SENDER, replySubject } from '@/lib/email-agent/cases'
-import { storedOutcome } from '@/lib/email-agent/inbox'
+import { FLAG_REASON_LABELS, handOffLabel, storedOutcome } from '@/lib/email-agent/inbox'
 
 export const dynamic = 'force-dynamic'
 
@@ -34,16 +37,28 @@ export default async function SupportCasePage({ params }: { params: Promise<{ id
   const { id } = await params
   const supportCase = await findSupportCase(id)
   if (!supportCase) notFound()
-  const [messages, requests, gaps, snapshot] = await Promise.all([
+  const [messages, requests, gaps, snapshot, flags] = await Promise.all([
     listCaseMessages(id),
     listCaseChangeRequests(id),
     listKnowledgeGaps(),
     loadPatientSnapshot(supportCase.patientEmail),
+    listCaseReplyFlags(id),
   ])
   const undecided = requests.filter((r) => isUndecided(r.status))
   const decided = requests.filter((r) => !undecided.includes(r))
   const notes = await notesFor(undecided)
   const caseGaps = gaps.filter((gap) => gap.caseId === id)
+  const gapCase = caseGaps.length > 0
+  const gapActions = (
+    <div className="flex flex-wrap gap-2 text-sm">
+      <a href="#answer-gap" className="bg-primary rounded-md px-3 py-1.5 text-white">
+        Answer this
+      </a>
+      <a href="#reply" className="rounded-md border bg-white px-3 py-1.5">
+        Reply to patient
+      </a>
+    </div>
+  )
   const closed = supportCase.status === 'CLOSED'
   const firstSubject = messages[0]?.subject ?? ''
 
@@ -96,6 +111,7 @@ export default async function SupportCasePage({ params }: { params: Promise<{ id
                 key={request.id}
                 request={request}
                 note={notes.get(request.submissionId ?? '') ?? null}
+                actions={gapCase && request.kind === 'REVIEW' ? gapActions : undefined}
               />
             ))}
           </div>
@@ -109,7 +125,32 @@ export default async function SupportCasePage({ params }: { params: Promise<{ id
           subject={supportCase.draftSubject}
           body={supportCase.draftBody}
           draftedAt={supportCase.draftedAt.toISOString()}
+          flag={<FlagReplyButton caseId={id} messageId={null} />}
         />
+      )}
+
+      {gapCase && (
+        <section
+          id="answer-gap"
+          aria-label="Answer the knowledge gap"
+          className="mb-6 rounded-lg border-2 border-violet-200 bg-violet-50 p-4"
+        >
+          <h2 className="mb-1 text-lg font-semibold">Not in the knowledge base</h2>
+          <p className="text-muted-foreground mb-3 text-sm">
+            Answer once and the agent uses it from then on. Then reply to the patient below.
+          </p>
+          {caseGaps.map((gap) => (
+            <div key={gap.id} className="mb-3">
+              <GapAnswerForm gapId={gap.id} question={gap.question} />
+              <div className="mt-2">
+                <ActionButton
+                  label="Resolve without an answer"
+                  action={resolveGap.bind(null, gap.id)}
+                />
+              </div>
+            </div>
+          ))}
+        </section>
       )}
 
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
@@ -117,25 +158,23 @@ export default async function SupportCasePage({ params }: { params: Promise<{ id
           <h2 className="mb-2 text-lg font-semibold">Conversation</h2>
           <ol className="mb-6 flex flex-col gap-3">
             {messages.map((message) => (
-              <MessageItem key={message.id} message={message} />
+              <MessageItem
+                key={message.id}
+                caseId={id}
+                message={message}
+                flags={flags.filter((flag) => flag.messageId === message.id)}
+              />
             ))}
           </ol>
-          {!closed && <CaseReplyBox caseId={id} subject={replySubject(firstSubject)} />}
+          {!closed && (
+            <div id="reply">
+              <CaseReplyBox caseId={id} subject={replySubject(firstSubject)} />
+            </div>
+          )}
         </section>
 
         <aside className="flex flex-col gap-4">
           <PatientSnapshotCard snapshot={snapshot} />
-          {caseGaps.length > 0 && (
-            <section className="rounded-xl border bg-white p-3 text-sm">
-              <p className="mb-1 font-medium">Knowledge gaps</p>
-              {caseGaps.map((gap) => (
-                <div key={gap.id} className="mb-2">
-                  <p className="whitespace-pre-wrap">{gap.question}</p>
-                  <ActionButton label="Mark resolved" action={resolveGap.bind(null, gap.id)} />
-                </div>
-              ))}
-            </section>
-          )}
           {decided.length > 0 && (
             <section className="rounded-xl border bg-white p-3 text-xs">
               <p className="mb-1 font-medium">Decided requests</p>
@@ -161,7 +200,21 @@ function author(message: SupportCaseMessage): string {
   return 'Team'
 }
 
-function MessageItem({ message }: { message: SupportCaseMessage }) {
+function isAgentReply(message: SupportCaseMessage): boolean {
+  return (
+    message.direction === 'OUTBOUND' && message.writtenBy === null && message.from === AGENT_SENDER
+  )
+}
+
+function MessageItem({
+  caseId,
+  message,
+  flags,
+}: {
+  caseId: string
+  message: SupportCaseMessage
+  flags: AgentReplyFlag[]
+}) {
   const outcome = storedOutcome(message.outcome)
   return (
     <li
@@ -176,11 +229,22 @@ function MessageItem({ message }: { message: SupportCaseMessage }) {
       </div>
       <p className="mb-1 text-sm font-medium">{message.subject}</p>
       <p className="text-sm whitespace-pre-wrap">{message.body}</p>
+      {flags.map((flag) => (
+        <p key={flag.id} className="mt-2 text-xs text-rose-800">
+          Flagged: {FLAG_REASON_LABELS[flag.reason]}
+          {flag.note && ` · ${flag.note}`}
+        </p>
+      ))}
+      {isAgentReply(message) && (
+        <div className="mt-2">
+          <FlagReplyButton caseId={caseId} messageId={message.id} />
+        </div>
+      )}
       {outcome ? (
         <details className="mt-3 text-sm">
           <summary className="cursor-pointer text-xs font-medium">
             Agent steps · {outcome.intent?.tag ?? 'not classified'}
-            {outcome.toJason ? ` · handed off: ${outcome.toJason.reason}` : ''}
+            {outcome.toJason ? ` · handed off: ${handOffLabel(outcome.toJason.reason)}` : ''}
           </summary>
           <dl className="mt-2 grid grid-cols-[7rem_1fr] gap-x-3 gap-y-2 text-xs">
             <OutcomeRows outcome={outcome} mode="live" />

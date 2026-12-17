@@ -33,6 +33,7 @@ describe('recordKnowledgeGap and listKnowledgeGaps', () => {
       question: 'Can I pay by PayPal?',
       resolvedBy: null,
       resolvedAt: null,
+      knowledgeEntryId: null,
       createdAt: at,
     })
     expect(await listKnowledgeGaps()).toEqual([newer, older])

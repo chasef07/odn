@@ -1,3 +1,4 @@
+import { KNOWLEDGE_BASE } from '@/lib/email-agent/knowledge-base'
 import type { CorrectionSubmission } from '@/lib/email-agent/workflows/reissue'
 import {
   parseDateOnly,
@@ -113,6 +114,7 @@ export function buildWorld(scenario: Scenario): World {
       },
       statesRefundReason: async () => 1,
       emptyReply: async () => 1,
+      knowledgeEntries: async () => KNOWLEDGE_BASE,
       judgeKnowledge: async () => {
         throw new Error(`${scenario.id}: the workflow eval models note_status only`)
       },

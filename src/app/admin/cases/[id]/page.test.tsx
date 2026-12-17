@@ -9,6 +9,7 @@ const db = vi.hoisted(() => ({
   listKnowledgeGaps: vi.fn(),
   loadPatientSnapshot: vi.fn(),
   findSubmissionById: vi.fn(),
+  listCaseReplyFlags: vi.fn(),
 }))
 
 vi.mock('@/lib/admin-session', () => ({
@@ -27,12 +28,15 @@ vi.mock('@/app/admin/cases/actions', () => ({
   sendCaseDraft: vi.fn(),
   discardCaseDraft: vi.fn(),
   sendTeamReply: vi.fn(),
+  flagAgentReply: vi.fn(),
+  answerGap: vi.fn(),
 }))
 vi.mock('@/app/admin/changes/actions', () => ({ decideChange: vi.fn() }))
 vi.mock('@/db/support-cases', () => db)
 vi.mock('@/db/knowledge-gaps', () => ({ listKnowledgeGaps: db.listKnowledgeGaps }))
 vi.mock('@/db/patient-snapshot', () => ({ loadPatientSnapshot: db.loadPatientSnapshot }))
 vi.mock('@/db/submissions', () => ({ findSubmissionById: db.findSubmissionById }))
+vi.mock('@/db/agent-reply-flags', () => ({ listCaseReplyFlags: db.listCaseReplyFlags }))
 
 const { default: SupportCasePage } = await import('./page')
 
@@ -109,6 +113,20 @@ async function render(found: SupportCase = CASE) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  db.listCaseReplyFlags.mockResolvedValue([
+    {
+      id: 'flag_1',
+      caseId: CASE.id,
+      messageId: 'm2',
+      replyBody: 'We passed it to the doctor.',
+      tag: 'date_change',
+      templateId: 'queued_dates',
+      reason: 'WRONG_TONE',
+      note: 'Too stiff',
+      flaggedBy: 'doc',
+      createdAt: at,
+    },
+  ])
   db.listCaseMessages.mockResolvedValue([
     message({}),
     message({
@@ -205,6 +223,63 @@ describe('support case page', () => {
     expect(conversation).toContain('Team')
     expect(conversation).toContain('On it.')
     expect(conversation).toContain('Reply as Jason')
+  })
+
+  it('offers Flag on agent replies only and shows the flags already raised', async () => {
+    const page = await render()
+    const items = [...page.querySelectorAll('section[aria-label="Conversation"] ol > li')]
+    const flaggable = items.map((item) =>
+      [...item.querySelectorAll('button')].some((b) => b.textContent === 'Flag this reply')
+    )
+
+    expect(flaggable).toEqual([false, true, false])
+    expect(items[1].textContent).toContain('Flagged: Wrong tone · Too stiff')
+  })
+
+  it('shows a hand-off in words, with the raw reason only under details', async () => {
+    db.listCaseMessages.mockResolvedValue([
+      message({
+        outcome: {
+          ...OUTCOME,
+          queue: null,
+          toJason: { reason: 'generated reply refused: forbidden phrase \\bapproved\\b' },
+        },
+      }),
+    ])
+    db.listCaseChangeRequests.mockResolvedValue([
+      {
+        ...REISSUE,
+        kind: 'REVIEW',
+        reason: 'generated reply refused: forbidden phrase \\bapproved\\b',
+      },
+    ])
+    db.listKnowledgeGaps.mockResolvedValue([])
+    const page = await render()
+    const decide = page.querySelector('section[aria-label="Decisions"]')
+
+    expect(page.textContent).toContain(
+      'handed off: Reply blocked: mentioned a status not on record'
+    )
+    expect(decide?.textContent).toContain('Reason: Reply blocked: mentioned a status not on record')
+    expect(decide?.querySelector('details')?.textContent).toContain('\\bapproved\\b')
+    expect(decide?.textContent).toContain('Approve')
+  })
+
+  it('offers Answer this and Reply to patient, not a decision, on a knowledge gap hand-off', async () => {
+    db.listCaseChangeRequests.mockResolvedValue([
+      { ...REISSUE, kind: 'REVIEW', submissionId: null, reason: 'knowledge gap' },
+    ])
+    const page = await render()
+    const decide = page.querySelector('section[aria-label="Decisions"]')
+    const answer = page.querySelector('section[aria-label="Answer the knowledge gap"]')
+
+    expect(decide?.textContent).not.toContain('Approve')
+    expect(decide?.textContent).not.toContain('Needs info')
+    expect(decide?.querySelector('a[href="#answer-gap"]')?.textContent).toBe('Answer this')
+    expect(decide?.querySelector('a[href="#reply"]')?.textContent).toBe('Reply to patient')
+    expect(answer?.textContent).toContain('Do you take PayPal?')
+    expect(answer?.textContent).not.toContain('Other case question')
+    expect(page.querySelector('#reply')).not.toBeNull()
   })
 
   it('shows the patient state, this case’s gaps and decided requests', async () => {

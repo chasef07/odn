@@ -1,18 +1,22 @@
 import Link from 'next/link'
+import type { ReactNode } from 'react'
 import { ChangeRequestButtons } from '@/components/admin/ChangeRequestButtons'
 import type { ChangeRequest, Submission } from '@/db/types'
 import { dateOnlyFromUtcDate, formatInstantET, instantOf } from '@/lib/dates'
-import { requestChanges } from '@/lib/email-agent/inbox'
+import { handOffLabel, requestChanges } from '@/lib/email-agent/inbox'
 
 export function ChangeRequestCallout({
   request,
   note,
   showCaseLink = false,
+  actions,
 }: {
   request: ChangeRequest
   note: Pick<Submission, 'firstDayOff' | 'lastDayOff'> | null
   showCaseLink?: boolean
+  actions?: ReactNode
 }) {
+  const handOff = request.kind === 'REVIEW'
   const changes = requestChanges(
     request.proposed,
     note && {
@@ -37,7 +41,9 @@ export function ChangeRequestCallout({
         </span>
       </div>
       <p className="font-medium">Requested: {request.summary}</p>
-      <p className="text-muted-foreground mb-2 text-sm">Reason: {request.reason}</p>
+      <p className="text-muted-foreground mb-2 text-sm">
+        Reason: {handOff ? handOffLabel(request.reason) : request.reason}
+      </p>
       {changes.length > 0 && (
         <table className="mb-3 w-full text-sm">
           <thead>
@@ -59,7 +65,8 @@ export function ChangeRequestCallout({
         </table>
       )}
       <details className="mb-3 text-xs">
-        <summary className="cursor-pointer">What the agent extracted</summary>
+        <summary className="cursor-pointer">Details</summary>
+        {handOff && <p className="mt-1 font-mono">{request.reason}</p>}
         <pre className="mt-1 overflow-x-auto rounded bg-gray-50 p-2">
           {JSON.stringify(request.proposed, null, 2)}
         </pre>
@@ -76,7 +83,9 @@ export function ChangeRequestCallout({
           </Link>
         )}
       </div>
-      <ChangeRequestButtons requestId={request.id} canAskForInfo={request.status === 'PENDING'} />
+      {actions ?? (
+        <ChangeRequestButtons requestId={request.id} canAskForInfo={request.status === 'PENDING'} />
+      )}
     </article>
   )
 }

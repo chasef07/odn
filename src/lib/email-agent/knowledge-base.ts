@@ -98,6 +98,21 @@ export const KNOWLEDGE_BASE: readonly KnowledgeEntry[] = [
   ...EMAIL_ONLY_ENTRIES,
 ]
 
+export const ADDED_ENTRY_PREFIX = 'added_'
+
+export function withAddedEntries(
+  added: readonly { id: string; question: string; answer: string }[]
+): KnowledgeEntry[] {
+  return [
+    ...KNOWLEDGE_BASE,
+    ...added.map(({ id, question, answer }) => ({
+      id: `${ADDED_ENTRY_PREFIX}${id}`,
+      question,
+      answer,
+    })),
+  ]
+}
+
 export function knowledgeBaseText(entries: readonly KnowledgeEntry[] = KNOWLEDGE_BASE): string {
   return entries
     .map((entry) => `[${entry.id}]\nQ: ${entry.question}\nA: ${entry.answer}`)

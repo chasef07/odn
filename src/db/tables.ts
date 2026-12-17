@@ -6,7 +6,9 @@ import {
   type Account,
   type AgentThread,
   type ChangeRequest,
+  type AgentReplyFlag,
   type EmailAgentAutoSend,
+  type KnowledgeEntryRow,
   type FunnelStepRecord,
   type GmailSync,
   type KnowledgeGap,
@@ -372,13 +374,38 @@ export const knowledgeGaps = defineTable<KnowledgeGap>('knowledge_gaps', {
   question: col('question', 'text'),
   resolvedBy: nullable('resolved_by', 'text'),
   resolvedAt: nullable('resolved_at', 'timestamp'),
+  knowledgeEntryId: nullable('knowledge_entry_id', 'text'),
   createdAt: col('created_at', 'timestamp'),
 })
 
 export const emailAgentAutoSend = defineTable<EmailAgentAutoSend>('email_agent_auto_send', {
   tag: col('tag', 'text'),
-  enabledBy: col('enabled_by', 'text'),
-  enabledAt: col('enabled_at', 'timestamp'),
+  autoSend: col('auto_send', 'bool'),
+  setBy: col('set_by', 'text'),
+  setAt: col('set_at', 'timestamp'),
+})
+
+export const knowledgeEntries = defineTable<KnowledgeEntryRow>('knowledge_entries', {
+  id: uuid('id'),
+  question: col('question', 'text'),
+  answer: col('answer', 'text'),
+  enabled: col('enabled', 'bool'),
+  createdBy: col('created_by', 'text'),
+  createdAt: col('created_at', 'timestamp'),
+  updatedAt: col('updated_at', 'timestamp'),
+})
+
+export const agentReplyFlags = defineTable<AgentReplyFlag>('agent_reply_flags', {
+  id: uuid('id'),
+  caseId: col('case_id', 'text'),
+  messageId: nullable('message_id', 'text'),
+  replyBody: col('reply_body', 'text'),
+  tag: nullable('tag', 'text'),
+  templateId: nullable('template_id', 'text'),
+  reason: col('reason', 'text'),
+  note: col('note', 'text'),
+  flaggedBy: col('flagged_by', 'text'),
+  createdAt: col('created_at', 'timestamp'),
 })
 
 export const tables = {
@@ -407,4 +434,6 @@ export const tables = {
   changeRequests,
   knowledgeGaps,
   emailAgentAutoSend,
+  knowledgeEntries,
+  agentReplyFlags,
 }

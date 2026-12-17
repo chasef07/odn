@@ -238,6 +238,13 @@ async function lockOrOpen(target: TurnTarget, at: Date, tx: Db): Promise<Support
   return locked
 }
 
+async function reopenIfClosed(found: SupportCase, at: Date, tx: Db): Promise<SupportCase> {
+  if (found.status !== SUPPORT_CASE_STATUS.CLOSED) return found
+  const reopenedCase = await transitionCase('reopenClosed', found.id, { at }, tx)
+  if (!reopenedCase.ok) throw new Error(`Support case ${found.id} could not be reopened`)
+  return reopenedCase.value
+}
+
 function heldReview(turn: CaseTurn, status: SupportCaseStatus): NewChangeRequest {
   return {
     kind: 'REVIEW',
@@ -250,7 +257,7 @@ function heldReview(turn: CaseTurn, status: SupportCaseStatus): NewChangeRequest
 
 export async function recordCaseTurn(target: TurnTarget, turn: CaseTurn): Promise<RecordedTurn> {
   return db.transaction(async (tx) => {
-    const supportCase = await lockOrOpen(target, turn.at, tx)
+    const supportCase = await reopenIfClosed(await lockOrOpen(target, turn.at, tx), turn.at, tx)
     const caseId = supportCase.id
     const pending = await tx.rows(
       sql`SELECT ${select(changeRequests, ['id'])} FROM change_requests WHERE case_id = ${caseId} AND status = ${CHANGE_REQUEST_STATUS.PENDING}`
@@ -364,6 +371,7 @@ export type SentDraft = Stamped & {
   readonly from: string
   readonly body: string
   readonly sentBy: string
+  readonly step: CaseTransition | null
 }
 
 export async function sendDraft(
@@ -395,6 +403,10 @@ export async function sendDraft(
       outcome: null,
       writtenBy: input.body === live.draftBody ? null : input.sentBy,
     })
+    if (input.step && live.status !== SUPPORT_CASE_STATUS.NEEDS_HUMAN) {
+      const moved = await transitionCase(input.step, caseId, { at: input.at }, tx)
+      if (!moved.ok) throw new Error(`sendDraft could not ${input.step} case ${caseId}`)
+    }
     return { ok: true, value: message }
   })
 }

@@ -1,3 +1,4 @@
+import { KNOWLEDGE_BASE } from '@/lib/email-agent/knowledge-base'
 import type { PatientSnapshot } from '@/db/patient-snapshot'
 import { vi } from 'vitest'
 import type { WorkflowDeps } from '../types'
@@ -37,6 +38,7 @@ type KnowledgeDeps = Pick<
   | 'emptyReply'
   | 'statesRefundReason'
   | 'judgeKnowledge'
+  | 'knowledgeEntries'
   | 'answerFromKnowledge'
   | 'clarify'
 >
@@ -51,6 +53,7 @@ export function knowledgeFakes() {
     emptyReply: vi.fn<KnowledgeDeps['emptyReply']>(async () => 0.1),
     statesRefundReason: vi.fn<KnowledgeDeps['statesRefundReason']>(async () => 0.9),
     judgeKnowledge: vi.fn<KnowledgeDeps['judgeKnowledge']>(async () => 0.9),
+    knowledgeEntries: vi.fn<KnowledgeDeps['knowledgeEntries']>(async () => KNOWLEDGE_BASE),
     answerFromKnowledge: vi.fn<KnowledgeDeps['answerFromKnowledge']>(async () => ({
       answerable: true,
       entryIds: ['about_odn'],

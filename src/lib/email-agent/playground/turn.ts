@@ -120,8 +120,6 @@ function describeRefusal(refusal: CaseRefusal): string {
   switch (refusal.reason) {
     case 'missing':
       return `Case ${refusal.caseId} does not exist. Start a new conversation.`
-    case 'closed':
-      return `Case ${refusal.caseId} is closed. Start a new conversation.`
     case 'sender':
       return `${refusal.sender} is not the patient on this case. Start a new conversation to write as someone else.`
   }

@@ -1,7 +1,9 @@
 import Link from 'next/link'
 import { AdminPageShell } from '@/components/admin/AdminPageShell'
 import { ActionButton } from '@/components/admin/inbox/ActionButton'
+import { GapAnswerForm } from '@/components/admin/inbox/GapAnswerForm'
 import { InboxMetricsStrip, type InboxWindow } from '@/components/admin/inbox/InboxMetricsStrip'
+import { listAgentReplyFlags } from '@/db/agent-reply-flags'
 import { listKnowledgeGaps } from '@/db/knowledge-gaps'
 import {
   closedMetrics,
@@ -11,7 +13,7 @@ import {
   tagVolume,
   type InboxCase,
 } from '@/db/support-inbox'
-import type { KnowledgeGap } from '@/db/types'
+import type { AgentReplyFlag, KnowledgeGap } from '@/db/types'
 import { resolveGap } from '@/app/admin/cases/actions'
 import { requireAdminSession } from '@/lib/admin-session'
 import {
@@ -26,15 +28,20 @@ import {
 import {
   bucketActive,
   caseTag,
+  FLAG_REASON_LABELS,
+  handOffLabel,
   handOffReason,
   INBOX_TABS,
   isUrgent,
   lastAgentAction,
   parseTab,
   TAB_LABELS,
+  waitingOnJason,
   waitingSince,
   type InboxTab,
 } from '@/lib/email-agent/inbox'
+
+const FEEDBACK_LIMIT = 100
 
 export const dynamic = 'force-dynamic'
 
@@ -50,26 +57,30 @@ export default async function InboxPage({ searchParams }: { searchParams: Search
   const today = todayET(at)
   const since = atHourET(window === '7d' ? addDays(today, -6) : today, 0)
 
-  const [active, everyActive, closed, closedCount, gaps, closedStats, volume] = await Promise.all([
-    listActiveCases(search),
-    search ? listActiveCases('') : null,
-    tab === 'closed' ? listClosedCases(search) : Promise.resolve([]),
-    countClosedCases(search),
-    listKnowledgeGaps(),
-    closedMetrics(since),
-    tagVolume(since),
-  ])
+  const [active, everyActive, closed, closedCount, gaps, closedStats, volume, flags] =
+    await Promise.all([
+      listActiveCases(search),
+      search ? listActiveCases('') : null,
+      tab === 'closed' ? listClosedCases(search) : Promise.resolve([]),
+      countClosedCases(search),
+      listKnowledgeGaps(),
+      closedMetrics(since),
+      tagVolume(since),
+      listAgentReplyFlags(FEEDBACK_LIMIT),
+    ])
   const buckets = bucketActive(active)
   const counts: Record<InboxTab, number> = {
-    jason: buckets.jason.length,
+    decisions: buckets.decisions.length,
+    drafts: buckets.drafts.length,
     flagged: buckets.flagged.length,
     patient: buckets.patient.length,
     open: buckets.open.length,
     closed: closedCount,
     gaps: gaps.length,
+    feedback: flags.length,
   }
-  const overall = everyActive ? bucketActive(everyActive) : buckets
-  const oldest = overall.jason.map(waitingSince).sort((a, b) => a.getTime() - b.getTime())[0]
+  const jason = waitingOnJason(everyActive ? bucketActive(everyActive) : buckets)
+  const oldest = jason.map(waitingSince).sort((a, b) => a.getTime() - b.getTime())[0]
   const hrefFor = (change: Record<string, string>) =>
     `/admin/inbox?${new URLSearchParams({ tab, window, ...(search && { q: search }), ...change })}`
 
@@ -84,6 +95,9 @@ export default async function InboxPage({ searchParams }: { searchParams: Search
           <Link href="/admin/inbox/drafts" className="underline">
             Draft mode
           </Link>
+          <Link href="/admin/inbox/knowledge" className="underline">
+            Knowledge base
+          </Link>
         </div>
       </div>
 
@@ -92,7 +106,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Search
         windowHrefs={{ today: hrefFor({ window: 'today' }), '7d': hrefFor({ window: '7d' }) }}
         closed={closedStats}
         open={(everyActive ?? active).length}
-        waitingOnJason={overall.jason.length}
+        waitingOnJason={jason.length}
         oldestWait={oldest ? formatElapsed(oldest, at) : null}
         volume={volume}
       />
@@ -112,7 +126,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Search
         </button>
       </form>
 
-      <nav aria-label="Inbox tabs" className="mb-4 flex gap-1 overflow-x-auto border-b">
+      <nav aria-label="Inbox tabs" className="mb-4 flex flex-wrap gap-1 border-b">
         {INBOX_TABS.map((value) => (
           <Link
             key={value}
@@ -131,12 +145,10 @@ export default async function InboxPage({ searchParams }: { searchParams: Search
 
       {tab === 'gaps' ? (
         <GapList gaps={gaps} />
+      ) : tab === 'feedback' ? (
+        <FeedbackList flags={flags} />
       ) : (
-        <CaseList
-          cases={tab === 'closed' ? closed : buckets[tab]}
-          at={at}
-          showReason={tab === 'jason' || tab === 'flagged'}
-        />
+        <CaseList cases={tab === 'closed' ? closed : buckets[tab]} at={at} />
       )}
       {tab === 'closed' && closedCount > closed.length && (
         <p className="text-muted-foreground mt-3 text-sm">
@@ -147,15 +159,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Search
   )
 }
 
-function CaseList({
-  cases,
-  at,
-  showReason,
-}: {
-  cases: InboxCase[]
-  at: Date
-  showReason: boolean
-}) {
+function CaseList({ cases, at }: { cases: InboxCase[]; at: Date }) {
   if (cases.length === 0) return <p className="text-muted-foreground text-sm">Nothing here.</p>
   return (
     <ul className="flex flex-col divide-y rounded-lg border bg-white">
@@ -185,9 +189,14 @@ function CaseList({
                       Draft to send
                     </span>
                   )}
-                  {found.undecided > 0 && (
+                  {found.decisions > 0 && (
                     <span className="rounded bg-blue-100 px-1.5 py-0.5 text-xs text-blue-900">
-                      {found.undecided} open request{found.undecided === 1 ? '' : 's'}
+                      {found.decisions} decision{found.decisions === 1 ? '' : 's'}
+                    </span>
+                  )}
+                  {reason && (
+                    <span className="rounded bg-rose-100 px-1.5 py-0.5 text-xs text-rose-900">
+                      {handOffLabel(reason)}
                     </span>
                   )}
                 </div>
@@ -195,12 +204,7 @@ function CaseList({
                   {found.lastDirection === 'INBOUND' ? 'Patient: ' : 'Us: '}
                   {found.lastBody ?? 'No messages'}
                 </p>
-                <p className="text-xs text-gray-600">
-                  {lastAgentAction(found)}
-                  {showReason && reason && !lastAgentAction(found).includes(reason)
-                    ? ` · ${reason}`
-                    : ''}
-                </p>
+                <p className="text-xs text-gray-600">{lastAgentAction(found)}</p>
               </div>
               <div className="text-muted-foreground shrink-0 text-xs sm:text-right">
                 {found.status === 'CLOSED' && found.closedAt ? (
@@ -222,8 +226,8 @@ function GapList({ gaps }: { gaps: KnowledgeGap[] }) {
   return (
     <section>
       <p className="text-muted-foreground mb-3 text-sm">
-        Questions the knowledge base could not answer. Add the answer to the knowledge base, then
-        mark the gap resolved.
+        Questions the knowledge base could not answer. Write the answer once and the agent uses it
+        from then on.
       </p>
       {gaps.length === 0 ? (
         <p className="text-muted-foreground text-sm">Nothing here.</p>
@@ -231,20 +235,61 @@ function GapList({ gaps }: { gaps: KnowledgeGap[] }) {
         <ul className="flex flex-col gap-3">
           {gaps.map((gap) => (
             <li key={gap.id} className="rounded-lg border bg-white p-4 shadow-sm">
-              <p className="text-muted-foreground mb-1 text-xs">
-                {formatInstantET(instantOf(gap.createdAt))}
-              </p>
-              <p className="mb-2 whitespace-pre-wrap">{gap.question}</p>
-              <div className="flex flex-wrap items-center gap-4 text-sm">
+              <p className="text-muted-foreground mb-2 text-xs">
+                {formatInstantET(instantOf(gap.createdAt))} ·{' '}
                 <Link href={`/admin/cases/${gap.caseId}`} className="underline">
                   Case
                 </Link>
-                <ActionButton label="Mark resolved" action={resolveGap.bind(null, gap.id)} />
+              </p>
+              <GapAnswerForm gapId={gap.id} question={gap.question} />
+              <div className="mt-2 text-sm">
+                <ActionButton
+                  label="Resolve without an answer"
+                  action={resolveGap.bind(null, gap.id)}
+                />
               </div>
             </li>
           ))}
         </ul>
       )}
     </section>
+  )
+}
+
+function FeedbackList({ flags }: { flags: AgentReplyFlag[] }) {
+  if (flags.length === 0) {
+    return <p className="text-muted-foreground text-sm">No agent replies flagged yet.</p>
+  }
+  return (
+    <ul className="flex flex-col gap-3">
+      {flags.map((flag) => (
+        <li key={flag.id} className="rounded-lg border bg-white p-4 shadow-sm">
+          <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
+            <span className="rounded bg-rose-100 px-1.5 py-0.5 text-xs font-semibold text-rose-900">
+              {FLAG_REASON_LABELS[flag.reason]}
+            </span>
+            {flag.tag && (
+              <span className="bg-primary/10 text-primary rounded px-1.5 py-0.5 text-xs">
+                {flag.tag}
+              </span>
+            )}
+            {flag.templateId && (
+              <span className="text-muted-foreground text-xs">{flag.templateId}</span>
+            )}
+            <span className="text-muted-foreground text-xs">
+              {flag.messageId ? 'sent reply' : 'draft'} ·{' '}
+              {formatInstantET(instantOf(flag.createdAt))} · {flag.flaggedBy}
+            </span>
+            <Link href={`/admin/cases/${flag.caseId}`} className="text-xs underline">
+              Case
+            </Link>
+          </div>
+          {flag.note && <p className="mb-2 text-sm font-medium">{flag.note}</p>}
+          <p className="text-muted-foreground border-l-2 pl-3 text-sm whitespace-pre-wrap">
+            {flag.replyBody}
+          </p>
+        </li>
+      ))}
+    </ul>
   )
 }
