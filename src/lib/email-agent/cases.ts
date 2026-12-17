@@ -11,7 +11,9 @@ import type {
 import { recordKnowledgeGap } from '@/db/knowledge-gaps'
 import { parseInstant } from '@/lib/dates'
 import { INTENT_TAGS, type GateConfig, type IntentTag } from '@/lib/email-agent/classify'
+import { autoSends } from './auto-send'
 import { processEmail } from './pipeline'
+import { REPLY_EFFECT, stepAfterReply } from './reply-effects'
 import { TEMPLATES, type TemplateId } from './templates'
 import type {
   CaseRequest,
@@ -25,14 +27,12 @@ import type {
 } from './types'
 import { senderAddress } from './workflows/note-status'
 
-export { AGENT_SENDER, RECORDED_SENDER } from './senders'
+export { AGENT_SENDER, RECORDED_SENDER, TEAM_SENDER } from './senders'
 
 export type CaseMessage = Omit<InboundEmail, 'history' | 'requests'>
 
 export type CaseRefusal =
-  | { reason: 'missing'; caseId: string }
-  | { reason: 'closed'; caseId: string }
-  | { reason: 'sender'; caseId: string; sender: string }
+  { reason: 'missing'; caseId: string } | { reason: 'sender'; caseId: string; sender: string }
 
 export type CaseTurnResult =
   | {
@@ -55,7 +55,7 @@ export async function handleCaseMessage(
   caseId: string | null,
   message: CaseMessage,
   deps: WorkflowDeps,
-  opts: { mode: Mode; gate: GateConfig; channel?: SupportCaseChannel }
+  opts: { mode: Mode; gate: GateConfig; channel?: SupportCaseChannel; drafts?: boolean }
 ): Promise<CaseTurnResult> {
   const sender = senderAddress(message.from)
   let existing: SupportCase | null = null
@@ -80,6 +80,7 @@ export async function handleCaseMessage(
   }
 
   const at = deps.now()
+  const draft = await draftsReply(outcome, existing, opts.drafts !== false)
   const recorded = await recordCaseTurn(
     existing
       ? { caseId: existing.id }
@@ -95,7 +96,8 @@ export async function handleCaseMessage(
         sentAt: at,
       },
       request: outcome.queue && { ...outcome.queue, proposed: asJson(outcome.queue.proposed) },
-      step: STEP_FOR[outcome.patientCase.status],
+      step: caseStep(outcome, draft),
+      draft,
     }
   )
   if (outcome.knowledgeGap) {
@@ -115,9 +117,35 @@ export async function handleCaseMessage(
   }
 }
 
+export function caseStep(outcome: Outcome, drafted: boolean): CaseTransition {
+  if (outcome.queue) return 'awaitDoctor'
+  if (outcome.reply && !drafted) return stepAfterReply(outcome.reply.templateId)
+  return STEP_FOR[outcome.patientCase.status]
+}
+
+export function stepAfterDraft(messages: SupportCaseMessage[]): CaseTransition | null {
+  const last = messages.findLast((message) => message.outcome !== null)?.outcome
+  const outcome = isRecord(last) ? last : {}
+  if (outcome.queue) return null
+  const reply = isRecord(outcome.reply) ? outcome.reply.templateId : null
+  return isTemplateId(reply) ? stepAfterReply(reply) : null
+}
+
+export async function draftsReply(
+  outcome: Outcome,
+  existing: SupportCase | null,
+  drafts: boolean
+): Promise<boolean> {
+  if (!outcome.reply || !drafts || outcome.toJason?.reason === 'emergency') return false
+  if (existing?.status === 'NEEDS_HUMAN') return true
+  if (outcome.queue || outcome.toJason) return true
+  if (REPLY_EFFECT[outcome.reply.templateId] === 'queues') return true
+  const tag = outcome.workflow?.tag ?? null
+  return tag === null || !(await autoSends(tag))
+}
+
 function refuse(caseId: string, found: SupportCase | null, sender: string): CaseRefusal | null {
   if (!found) return { reason: 'missing', caseId }
-  if (found.status === 'CLOSED') return { reason: 'closed', caseId }
   if (found.patientEmail !== sender) return { reason: 'sender', caseId, sender }
   return null
 }
@@ -168,7 +196,7 @@ function receivedAt(message: CaseMessage): Date {
   return parsed
 }
 
-function replySubject(subject: string): string {
+export function replySubject(subject: string): string {
   return /^re:/i.test(subject.trim()) ? subject.trim() : `Re: ${subject.trim()}`
 }
 

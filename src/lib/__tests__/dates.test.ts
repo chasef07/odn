@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import {
   addDays,
+  formatElapsed,
+  formatSeconds,
   atHourET,
   currentYearET,
   ageOn,
@@ -227,5 +229,19 @@ describe('atHourET', () => {
   it('is that hour on the business clock of that day, in standard and daylight time', () => {
     expect(atHourET(day('2026-12-07'), 9).toISOString()).toBe('2026-12-07T14:00:00.000Z')
     expect(atHourET(day('2026-07-06'), 9).toISOString()).toBe('2026-07-06T13:00:00.000Z')
+  })
+})
+
+describe('formatElapsed', () => {
+  it('shows minutes, then hours and minutes, then days and hours, never negative', () => {
+    const start = at('2026-12-07T14:00:00Z')
+    expect(formatElapsed(start, at('2026-12-07T14:09:59Z'))).toBe('9m')
+    expect(formatElapsed(start, at('2026-12-07T16:05:00Z'))).toBe('2h 5m')
+    expect(formatElapsed(start, at('2026-12-09T17:00:00Z'))).toBe('2d 3h')
+    expect(formatElapsed(start, at('2026-12-07T13:00:00Z'))).toBe('0m')
+  })
+
+  it('formats a count of seconds the same way', () => {
+    expect(formatSeconds(3 * 3600 + 120)).toBe('3h 2m')
   })
 })

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import type { PlaygroundMessage, PlaygroundTurn } from '@/lib/email-agent/playground/turn'
+import type { Mode, Outcome } from '@/lib/email-agent/types'
 import { PatientSnapshotCard } from './PatientSnapshotCard'
 
 export type OkTurn = Extract<PlaygroundTurn, { ok: true }>
@@ -47,7 +48,11 @@ export function AgentTurn({ turn }: { turn: PlaygroundTurn }) {
         <div className="rounded-xl bg-gray-100 p-3 text-sm">
           <p className="text-muted-foreground text-xs">
             Agent reply · template {turn.outcome.reply.templateId}
-            {turn.mode === 'live' ? ' · stored on the case, not sent' : ' · dry-run'}
+            {turn.mode === 'dry-run'
+              ? ' · dry-run'
+              : turn.recorded?.drafted
+                ? ' · saved as a draft for Jason to send'
+                : ' · stored on the case, not sent'}
           </p>
           <p className="mt-1 whitespace-pre-wrap">{turn.outcome.reply.text}</p>
         </div>
@@ -69,46 +74,9 @@ export function AgentTurn({ turn }: { turn: PlaygroundTurn }) {
 
 export function TurnWork({ turn }: { turn: OkTurn }) {
   const { outcome, recorded } = turn
-  const top = outcome.intent
-    ? Object.entries(outcome.intent.probabilities)
-        .sort(([, a], [, b]) => b - a)
-        .slice(0, 4)
-    : []
   return (
     <dl className="mt-2 grid grid-cols-[8rem_1fr] gap-x-3 gap-y-2">
-      <Row label="Safety">emergency {outcome.safety.emergency.toFixed(3)}</Row>
-      <Row label="Tag">
-        {outcome.intent ? (
-          <>
-            <strong>{outcome.intent.tag}</strong>{' '}
-            <span className="text-muted-foreground">
-              ({top.map(([tag, p]) => `${tag} ${p.toFixed(2)}`).join(', ')})
-            </span>
-          </>
-        ) : (
-          'not classified'
-        )}
-      </Row>
-      <Row label="Gate">
-        {outcome.gate
-          ? outcome.gate.pass
-            ? `passed: ${outcome.gate.tag}`
-            : `held: ${outcome.gate.reason}`
-          : 'not reached'}
-      </Row>
-      <Row label="Extracted">{outcome.extracted ? <Json value={outcome.extracted} /> : 'none'}</Row>
-      <Row label={`Actions (${turn.mode})`}>
-        {outcome.actions.length === 0
-          ? 'none'
-          : outcome.actions.map((action, index) => (
-              <div key={index}>
-                <strong>{action.name}</strong> {action.executed ? 'ran' : 'did not run'}
-                {action.error ? `: ${action.error}` : ''}
-                <NoteLink result={action.result} />
-                <Json value={{ input: action.input, result: action.result }} />
-              </div>
-            ))}
-      </Row>
+      <OutcomeRows outcome={outcome} mode={turn.mode} />
       <Row label="Queue item">
         {recorded?.request ? (
           <>
@@ -129,6 +97,59 @@ export function TurnWork({ turn }: { turn: OkTurn }) {
       </Row>
       <Row label="Model calls">{turn.calls.map((c) => `${c.name} ${c.ms} ms`).join(', ')}</Row>
     </dl>
+  )
+}
+
+export function OutcomeRows({ outcome, mode }: { outcome: Outcome; mode: Mode }) {
+  const top = outcome.intent
+    ? Object.entries(outcome.intent.probabilities)
+        .sort(([, a], [, b]) => b - a)
+        .slice(0, 4)
+    : []
+  return (
+    <>
+      <Row label="Safety">emergency {outcome.safety.emergency.toFixed(3)}</Row>
+      <Row label="Tag">
+        {outcome.intent ? (
+          <>
+            <strong>{outcome.intent.tag}</strong>{' '}
+            <span className="text-muted-foreground">
+              ({top.map(([tag, p]) => `${tag} ${p.toFixed(2)}`).join(', ')})
+            </span>
+          </>
+        ) : (
+          'not classified'
+        )}
+      </Row>
+      <Row label="Gate">
+        {outcome.gate
+          ? outcome.gate.pass
+            ? `passed: ${outcome.gate.tag}`
+            : `held: ${outcome.gate.reason}`
+          : 'not reached'}
+      </Row>
+      <Row label="Workflow">
+        {outcome.workflow ? `${outcome.workflow.tag} (by ${outcome.workflow.by})` : 'none'}
+      </Row>
+      <Row label="Extracted">{outcome.extracted ? <Json value={outcome.extracted} /> : 'none'}</Row>
+      <Row label={`Actions (${mode})`}>
+        {outcome.actions.length === 0
+          ? 'none'
+          : outcome.actions.map((action, index) => (
+              <div key={index}>
+                <strong>{action.name}</strong> {action.executed ? 'ran' : 'did not run'}
+                {action.error ? `: ${action.error}` : ''}
+                <NoteLink result={action.result} />
+                <Json value={{ input: action.input, result: action.result }} />
+              </div>
+            ))}
+      </Row>
+      <Row label="Reply">{outcome.reply ? `template ${outcome.reply.templateId}` : 'none'}</Row>
+      <Row label="To Jason">{outcome.toJason ? outcome.toJason.reason : 'no'}</Row>
+      <Row label="Knowledge gap">
+        {outcome.knowledgeGap ? outcome.knowledgeGap.question : 'none'}
+      </Row>
+    </>
   )
 }
 

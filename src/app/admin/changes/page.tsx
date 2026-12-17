@@ -1,41 +1,158 @@
 import Link from 'next/link'
 import { AdminPageShell } from '@/components/admin/AdminPageShell'
-import { ChangeRequestButtons } from '@/components/admin/ChangeRequestButtons'
 import { PatientSnapshotCard } from '@/components/admin/PatientSnapshotCard'
-import { listKnowledgeGaps } from '@/db/knowledge-gaps'
+import { ChangeRequestCallout } from '@/components/admin/inbox/ChangeRequestCallout'
 import { loadPatientSnapshot, type PatientSnapshot } from '@/db/patient-snapshot'
-import { findSupportCase, listChangeRequests } from '@/db/support-cases'
-import type { ChangeRequest, KnowledgeGap } from '@/db/types'
+import { findSupportCase, listChangeRequests, listDecidedChangeRequests } from '@/db/support-cases'
+import { notesFor } from '@/components/admin/inbox/notes'
+import type { ChangeRequest, Submission } from '@/db/types'
 import { requireAdminSession } from '@/lib/admin-session'
 import { formatInstantET, instantOf } from '@/lib/dates'
 
 export const dynamic = 'force-dynamic'
 
-export default async function ChangesForReviewPage() {
+const ACTIVITY_LIMIT = 50
+
+type Tab = 'decisions' | 'activity'
+
+export default async function ChangesForReviewPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tab?: string }>
+}) {
   const admin = await requireAdminSession()
-  const [pending, needsInfo, gaps] = await Promise.all([
+  const tab: Tab = (await searchParams).tab === 'activity' ? 'activity' : 'decisions'
+  const [pending, needsInfo, decided] = await Promise.all([
     listChangeRequests('PENDING'),
     listChangeRequests('NEEDS_INFO'),
-    listKnowledgeGaps(),
+    listDecidedChangeRequests(ACTIVITY_LIMIT),
   ])
-  const snapshots = await snapshotsByCase([...pending, ...needsInfo])
+  const undecided = [...pending, ...needsInfo]
+  const decisions = undecided.filter((request) => request.kind !== 'REVIEW')
+  const handOffs = undecided.filter((request) => request.kind === 'REVIEW')
+  const [snapshots, notes] =
+    tab === 'decisions'
+      ? await Promise.all([snapshotsByCase(decisions), notesFor(decisions)])
+      : [new Map(), new Map()]
 
   return (
-    <AdminPageShell email={admin.email} back={{ href: '/admin', label: 'Back to Dashboard' }}>
+    <AdminPageShell email={admin.email} back={{ href: '/admin/inbox', label: 'Back to Inbox' }}>
       <h1 className="text-foreground mb-1 text-2xl font-bold">Changes for Review</h1>
-      <p className="text-muted-foreground mb-6 text-sm">
-        Requests the email agent handed off. Approve, Decline and Needs info only record your
-        decision; nothing is reissued or refunded yet.
+      <p className="text-muted-foreground mb-4 text-sm">
+        Changes only you can decide. Approve, Decline and Needs info record your decision; nothing
+        is reissued or refunded yet.
       </p>
-      <RequestList title="Pending" requests={pending} snapshots={snapshots} canAskForInfo />
-      <RequestList
-        title="Waiting for more info"
-        requests={needsInfo}
-        snapshots={snapshots}
-        canAskForInfo={false}
-      />
-      <KnowledgeGapList gaps={gaps} />
+      <nav aria-label="Changes tabs" className="mb-4 flex gap-1 border-b">
+        <TabLink href="/admin/changes" current={tab === 'decisions'}>
+          Decisions ({decisions.length})
+        </TabLink>
+        <TabLink href="/admin/changes?tab=activity" current={tab === 'activity'}>
+          Activity
+        </TabLink>
+      </nav>
+      {tab === 'decisions' ? (
+        <Decisions requests={decisions} snapshots={snapshots} notes={notes} />
+      ) : (
+        <Activity handOffs={handOffs} decided={decided} />
+      )}
     </AdminPageShell>
+  )
+}
+
+function TabLink({
+  href,
+  current,
+  children,
+}: {
+  href: string
+  current: boolean
+  children: React.ReactNode
+}) {
+  return (
+    <Link
+      href={href}
+      aria-current={current ? 'page' : undefined}
+      className={`border-b-2 px-3 py-2 text-sm ${
+        current ? 'border-primary font-semibold' : 'text-muted-foreground border-transparent'
+      }`}
+    >
+      {children}
+    </Link>
+  )
+}
+
+function Decisions({
+  requests,
+  snapshots,
+  notes,
+}: {
+  requests: ChangeRequest[]
+  snapshots: Map<string, PatientSnapshot>
+  notes: Map<string, Submission>
+}) {
+  if (requests.length === 0) {
+    return <p className="text-muted-foreground text-sm">Nothing to decide.</p>
+  }
+  return (
+    <ul className="flex flex-col gap-4">
+      {requests.map((request) => {
+        const snapshot = snapshots.get(request.caseId)
+        return (
+          <li key={request.id} className="flex flex-col gap-2">
+            <ChangeRequestCallout
+              request={request}
+              note={notes.get(request.submissionId ?? '') ?? null}
+              showCaseLink
+            />
+            {snapshot && (
+              <details>
+                <summary className="cursor-pointer text-xs">Patient state</summary>
+                <PatientSnapshotCard snapshot={snapshot} />
+              </details>
+            )}
+          </li>
+        )
+      })}
+    </ul>
+  )
+}
+
+function Activity({ handOffs, decided }: { handOffs: ChangeRequest[]; decided: ChangeRequest[] }) {
+  return (
+    <div className="flex flex-col gap-6 text-sm">
+      <section>
+        <h2 className="mb-2 font-semibold">Handed off for a look ({handOffs.length})</h2>
+        <p className="text-muted-foreground mb-2 text-xs">
+          Not a change to decide; open the case from the Inbox to answer the patient.
+        </p>
+        <ActivityList requests={handOffs} />
+      </section>
+      <section>
+        <h2 className="mb-2 font-semibold">Recently decided</h2>
+        <ActivityList requests={decided} />
+      </section>
+    </div>
+  )
+}
+
+function ActivityList({ requests }: { requests: ChangeRequest[] }) {
+  if (requests.length === 0) return <p className="text-muted-foreground">Nothing here.</p>
+  return (
+    <ul className="divide-y rounded-lg border bg-white">
+      {requests.map((request) => (
+        <li key={request.id} className="flex flex-wrap gap-x-2 p-3">
+          <span className="font-medium">{request.kind}</span>
+          <span>{request.status}</span>
+          <span className="min-w-0 flex-1 truncate">{request.summary}</span>
+          <span className="text-muted-foreground">
+            {formatInstantET(instantOf(request.decidedAt ?? request.createdAt))}
+          </span>
+          <Link href={`/admin/cases/${request.caseId}`} className="underline">
+            Case
+          </Link>
+        </li>
+      ))}
+    </ul>
   )
 }
 
@@ -53,93 +170,5 @@ async function snapshotsByCase(requests: ChangeRequest[]): Promise<Map<string, P
       const snapshot = found && snapshots.get(found.patientEmail)
       return snapshot ? [[found.id, snapshot] as const] : []
     })
-  )
-}
-
-function RequestList({
-  title,
-  requests,
-  snapshots,
-  canAskForInfo,
-}: {
-  title: string
-  requests: ChangeRequest[]
-  snapshots: Map<string, PatientSnapshot>
-  canAskForInfo: boolean
-}) {
-  return (
-    <section className="mb-8">
-      <h2 className="mb-3 text-lg font-semibold">
-        {title} ({requests.length})
-      </h2>
-      {requests.length === 0 ? (
-        <p className="text-muted-foreground text-sm">Nothing here.</p>
-      ) : (
-        <ul className="flex flex-col gap-3">
-          {requests.map((request) => (
-            <li key={request.id} className="rounded-lg border bg-white p-4 shadow-sm">
-              <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
-                <span className="bg-primary/10 text-primary rounded px-2 py-0.5 font-medium">
-                  {request.kind}
-                </span>
-                <span className="text-muted-foreground">
-                  {formatInstantET(instantOf(request.createdAt))}
-                </span>
-              </div>
-              <p className="font-medium">{request.summary}</p>
-              <p className="text-muted-foreground mb-2 text-sm">Reason: {request.reason}</p>
-              <pre className="mb-3 overflow-x-auto rounded bg-gray-50 p-2 text-xs">
-                {JSON.stringify(request.proposed, null, 2)}
-              </pre>
-              {snapshots.has(request.caseId) && (
-                <div className="mb-3">
-                  <PatientSnapshotCard snapshot={snapshots.get(request.caseId)!} />
-                </div>
-              )}
-              <div className="mb-3 flex flex-wrap gap-4 text-sm">
-                {request.submissionId && (
-                  <Link href={`/admin/search/${request.submissionId}`} className="underline">
-                    Submission
-                  </Link>
-                )}
-                <Link href={`/admin/cases/${request.caseId}`} className="underline">
-                  Case transcript
-                </Link>
-              </div>
-              <ChangeRequestButtons requestId={request.id} canAskForInfo={canAskForInfo} />
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  )
-}
-
-function KnowledgeGapList({ gaps }: { gaps: KnowledgeGap[] }) {
-  return (
-    <section className="mb-8">
-      <h2 className="mb-1 text-lg font-semibold">Knowledge gaps ({gaps.length})</h2>
-      <p className="text-muted-foreground mb-3 text-sm">
-        Questions the knowledge base could not answer, so the agent handed them off. Add an answer
-        to the knowledge base to let the agent answer them next time.
-      </p>
-      {gaps.length === 0 ? (
-        <p className="text-muted-foreground text-sm">Nothing here.</p>
-      ) : (
-        <ul className="flex flex-col gap-3">
-          {gaps.map((gap) => (
-            <li key={gap.id} className="rounded-lg border bg-white p-4 shadow-sm">
-              <p className="text-muted-foreground mb-1 text-sm">
-                {formatInstantET(instantOf(gap.createdAt))}
-              </p>
-              <p className="mb-2 whitespace-pre-wrap">{gap.question}</p>
-              <Link href={`/admin/cases/${gap.caseId}`} className="text-sm underline">
-                Case transcript
-              </Link>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
   )
 }

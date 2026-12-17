@@ -8,6 +8,9 @@ import { seedSubmission } from './seed'
 import {
   decideChangeRequest,
   describeRefusal,
+  discardDraft,
+  recordTeamReply,
+  sendDraft,
   openSupportCase,
   recordCaseTurn,
   transitionCase,
@@ -28,10 +31,11 @@ async function caseIn(status: SupportCaseStatus) {
     at: openedAt,
   })
   if (status === 'OPEN') return opened
+  const closedAt = status === 'CLOSED' ? openedAt : null
   await db.affected(
-    sql`UPDATE support_cases SET ${set(supportCases, { status, updatedAt: openedAt })} WHERE id = ${opened.id}`
+    sql`UPDATE support_cases SET ${set(supportCases, { status, closedAt, updatedAt: openedAt })} WHERE id = ${opened.id}`
   )
-  return { ...opened, status }
+  return { ...opened, status, closedAt }
 }
 
 async function allMessages() {
@@ -71,6 +75,10 @@ describe('openSupportCase', () => {
       status: 'OPEN',
       patientEmail: 'pat@example.com',
       submissionId: submission.id,
+      draftSubject: null,
+      draftBody: null,
+      draftedAt: null,
+      closedAt: null,
       createdAt: at,
       updatedAt: at,
     })
@@ -109,6 +117,56 @@ describe('transitionCase', () => {
         expect(await findSupportCase(held.id)).toEqual(held)
       }
     )
+  })
+
+  const jasonSteps: [CaseTransition, SupportCaseStatus[], SupportCaseStatus[], object][] = [
+    [
+      'takeOver',
+      ['OPEN', 'WAITING_PATIENT', 'WAITING_DOCTOR'],
+      ['NEEDS_HUMAN', 'CLOSED'],
+      { status: 'NEEDS_HUMAN' },
+    ],
+    [
+      'handBack',
+      ['NEEDS_HUMAN'],
+      ['OPEN', 'WAITING_PATIENT', 'WAITING_DOCTOR', 'CLOSED'],
+      { status: 'OPEN' },
+    ],
+    [
+      'close',
+      ['OPEN', 'WAITING_PATIENT', 'WAITING_DOCTOR', 'NEEDS_HUMAN'],
+      ['CLOSED'],
+      { status: 'CLOSED', closedAt: at },
+    ],
+    [
+      'reopenClosed',
+      ['CLOSED'],
+      ['OPEN', 'WAITING_PATIENT', 'WAITING_DOCTOR', 'NEEDS_HUMAN'],
+      { status: 'OPEN', closedAt: null },
+    ],
+  ]
+
+  describe.each(jasonSteps)('%s', (step, admitted, refused, written) => {
+    it.each(admitted)('moves a %s case and stamps updated_at', async (from) => {
+      const target = await caseIn(from)
+      const bystander = await caseIn(from)
+
+      expect(await transitionCase(step, target.id, { at })).toEqual({
+        ok: true,
+        value: { ...target, ...written, updatedAt: at },
+      })
+      expect(await findSupportCase(bystander.id)).toEqual(bystander)
+    })
+
+    it.each(refused)('refuses a %s case and leaves it alone', async (status) => {
+      const held = await caseIn(status)
+
+      expect(await transitionCase(step, held.id, { at })).toEqual({
+        ok: false,
+        refusal: { reason: 'status', status },
+      })
+      expect(await findSupportCase(held.id)).toEqual(held)
+    })
   })
 
   it('refuses a case that does not exist', async () => {
@@ -209,7 +267,16 @@ describe('recordCaseTurn', () => {
   }
 
   function turn(change: Partial<CaseTurn> = {}): CaseTurn {
-    return { at, inbound: inboundFields, outcome, reply, request: null, step: 'reopen', ...change }
+    return {
+      at,
+      inbound: inboundFields,
+      outcome,
+      reply,
+      request: null,
+      step: 'reopen',
+      draft: false,
+      ...change,
+    }
   }
 
   async function requestOn(caseId: string, status: ChangeRequestStatus) {
@@ -226,6 +293,7 @@ describe('recordCaseTurn', () => {
     direction: 'INBOUND',
     ...inboundFields,
     outcome: withOutcome ? outcome : null,
+    writtenBy: null,
     createdAt: expect.any(Date),
   })
   const replyRow = (caseId: string) => ({
@@ -234,6 +302,7 @@ describe('recordCaseTurn', () => {
     direction: 'OUTBOUND',
     ...reply,
     outcome,
+    writtenBy: null,
     createdAt: expect.any(Date),
   })
   const created = (caseId: string, request: object) => ({
@@ -260,11 +329,16 @@ describe('recordCaseTurn', () => {
         status: 'WAITING_DOCTOR',
         patientEmail: 'pat@example.com',
         submissionId: null,
+        draftSubject: null,
+        draftBody: null,
+        draftedAt: null,
+        closedAt: null,
         createdAt: at,
         updatedAt: at,
       },
       inbound: inboundRow(caseId, false),
       reply: replyRow(caseId),
+      drafted: false,
       request: created(caseId, dates),
       move: { kind: 'moved' },
     })
@@ -281,26 +355,28 @@ describe('recordCaseTurn', () => {
       supportCase: { ...opened, status: 'OPEN', updatedAt: at },
       inbound: inboundRow(opened.id, true),
       reply: null,
+      drafted: false,
       request: null,
       move: { kind: 'moved' },
     })
     expect(await allMessages()).toEqual([recorded.inbound])
   })
 
-  it('keeps the turn and reports the refusal when the case is closed', async () => {
+  it('reopens a closed case and records the turn', async () => {
     const closed = await caseIn('CLOSED')
 
     const recorded = await recordCaseTurn({ caseId: closed.id }, turn({ request: dates }))
 
-    expect(recorded).toEqual({
-      supportCase: closed,
+    expect(recorded).toMatchObject({
       inbound: inboundRow(closed.id, false),
       reply: replyRow(closed.id),
+      drafted: false,
       request: created(closed.id, dates),
-      move: { kind: 'refused', refusal: { reason: 'status', status: 'CLOSED' } },
+      move: { kind: 'moved' },
     })
-    expect(await findSupportCase(closed.id)).toEqual(closed)
-    expect(await allMessages()).toHaveLength(2)
+    expect(recorded.supportCase.status).not.toBe('CLOSED')
+    expect(recorded.supportCase.closedAt).toBeNull()
+    expect(await findSupportCase(closed.id)).toEqual(recorded.supportCase)
   })
 
   it('holds a NEEDS_HUMAN case and queues a REVIEW instead of the turn request', async () => {
@@ -322,6 +398,7 @@ describe('recordCaseTurn', () => {
       supportCase: held,
       inbound: inboundRow(held.id, false),
       reply: replyRow(held.id),
+      drafted: false,
       request: created(held.id, review),
       move: { kind: 'held', status: 'NEEDS_HUMAN' },
     })
@@ -431,5 +508,299 @@ describe('describeRefusal', () => {
     expect(describeRefusal({ reason: 'missing' })).toBe('the row was not found')
     expect(describeRefusal({ reason: 'status', status: 'CLOSED' })).toBe('the status is CLOSED')
     expect(describeRefusal({ reason: 'stale' })).toBe('the row changed while the write ran')
+  })
+})
+
+describe('drafts', () => {
+  const inbound = {
+    from: 'Pat <pat@example.com>',
+    subject: 'Where is my note?',
+    body: 'Please resend it.',
+    sentAt: openedAt,
+  }
+  const reply = {
+    from: 'support@example.com',
+    subject: 'Re: Where is my note?',
+    body: 'We have resent your note.',
+    sentAt: at,
+  }
+  const outcome = { reply: 'note_resent' }
+  const drafting: CaseTurn = {
+    at,
+    inbound,
+    outcome,
+    reply,
+    request: null,
+    step: 'awaitPatient',
+    draft: true,
+  }
+  const later = new Date('2026-12-01T15:30:00.000Z')
+
+  async function drafted(status: SupportCaseStatus = 'OPEN') {
+    const opened = await caseIn(status === 'CLOSED' ? 'OPEN' : status)
+    const recorded = await recordCaseTurn({ caseId: opened.id }, drafting)
+    if (status === 'CLOSED') await transitionCase('close', opened.id, { at })
+    const found = await findSupportCase(opened.id)
+    if (!found) throw new Error('no case')
+    return { found, recorded }
+  }
+
+  it('saves the reply as the case draft, keeps the outcome on the inbound message and still moves', async () => {
+    const bystander = await caseIn('OPEN')
+    const { found, recorded } = await drafted()
+
+    expect(recorded.reply).toBeNull()
+    expect(recorded.drafted).toBe(true)
+    expect(recorded.supportCase).toEqual({
+      ...found,
+      status: 'WAITING_PATIENT',
+      draftSubject: reply.subject,
+      draftBody: reply.body,
+      draftedAt: at,
+      updatedAt: at,
+    })
+    expect(found).toEqual(recorded.supportCase)
+    expect(await allMessages()).toEqual([
+      expect.objectContaining({ direction: 'INBOUND', outcome }),
+    ])
+    expect(await findSupportCase(bystander.id)).toEqual(bystander)
+  })
+
+  it('returns the drafted case when a held case keeps its status', async () => {
+    const { found, recorded } = await drafted('NEEDS_HUMAN')
+
+    expect(recorded.move).toEqual({ kind: 'held', status: 'NEEDS_HUMAN' })
+    expect(recorded.supportCase).toEqual(found)
+    expect(found).toMatchObject({ status: 'NEEDS_HUMAN', draftBody: reply.body, updatedAt: at })
+  })
+
+  it('stores no draft for a turn without a reply', async () => {
+    const opened = await caseIn('OPEN')
+
+    const recorded = await recordCaseTurn({ caseId: opened.id }, { ...drafting, reply: null })
+
+    expect(recorded.drafted).toBe(false)
+    expect(await findSupportCase(opened.id)).toMatchObject({ draftedAt: null, draftBody: null })
+  })
+
+  it('drops the draft when a later turn sends its reply itself', async () => {
+    const { found } = await drafted()
+    const bystander = await drafted()
+
+    const recorded = await recordCaseTurn(
+      { caseId: found.id },
+      { ...drafting, at: later, draft: false, step: 'reopen' }
+    )
+
+    expect(recorded.reply).toMatchObject({ direction: 'OUTBOUND', body: reply.body })
+    expect(recorded.supportCase).toMatchObject({
+      status: 'OPEN',
+      draftSubject: null,
+      draftBody: null,
+      draftedAt: null,
+    })
+    expect(await findSupportCase(found.id)).toEqual(recorded.supportCase)
+    expect(await findSupportCase(bystander.found.id)).toEqual(bystander.found)
+  })
+
+  describe('sendDraft', () => {
+    const sending = {
+      at: later,
+      draftedAt: at,
+      from: 'Agent',
+      sentBy: 'doc@example.com',
+      step: null,
+    }
+
+    it('moves the case as the sent reply says', async () => {
+      const { found } = await drafted()
+
+      await sendDraft(found.id, { ...sending, body: reply.body, step: 'close' })
+
+      expect(await findSupportCase(found.id)).toMatchObject({
+        status: 'CLOSED',
+        closedAt: later,
+        draftedAt: null,
+      })
+    })
+
+    it('leaves a case Jason took over where it is', async () => {
+      const { found } = await drafted('NEEDS_HUMAN')
+
+      await sendDraft(found.id, { ...sending, body: reply.body, step: 'close' })
+
+      expect(await findSupportCase(found.id)).toMatchObject({
+        status: 'NEEDS_HUMAN',
+        closedAt: null,
+      })
+    })
+
+    it('sends the draft as written, clears it and leaves the message unattributed', async () => {
+      const { found } = await drafted()
+      const bystander = await drafted()
+
+      const sent = await sendDraft(found.id, { ...sending, body: reply.body })
+
+      expect(sent).toEqual({
+        ok: true,
+        value: {
+          id: expect.any(String),
+          caseId: found.id,
+          direction: 'OUTBOUND',
+          from: 'Agent',
+          subject: reply.subject,
+          body: reply.body,
+          sentAt: later,
+          outcome: null,
+          writtenBy: null,
+          createdAt: expect.any(Date),
+        },
+      })
+      expect(await findSupportCase(found.id)).toEqual({
+        ...found,
+        draftSubject: null,
+        draftBody: null,
+        draftedAt: null,
+        updatedAt: later,
+      })
+      expect(await findSupportCase(bystander.found.id)).toEqual(bystander.found)
+    })
+
+    it('records who edited a draft before sending it', async () => {
+      const { found } = await drafted()
+
+      const sent = await sendDraft(found.id, { ...sending, body: 'Edited by Jason.' })
+
+      expect(sent).toMatchObject({
+        ok: true,
+        value: { body: 'Edited by Jason.', writtenBy: 'doc@example.com' },
+      })
+    })
+
+    it('keeps the draft when the message cannot be stored', async () => {
+      const { found } = await drafted()
+
+      await expect(
+        sendDraft(found.id, { ...sending, from: null as never, body: reply.body })
+      ).rejects.toThrow()
+      expect(await findSupportCase(found.id)).toEqual(found)
+      expect(await allMessages()).toHaveLength(1)
+    })
+
+    it('drops the draft when the case is closed', async () => {
+      const { found } = await drafted()
+
+      expect(await transitionCase('close', found.id, { at: later })).toMatchObject({
+        ok: true,
+        value: { status: 'CLOSED', draftSubject: null, draftBody: null, draftedAt: null },
+      })
+    })
+
+    it('refuses a draft that was replaced since it was read', async () => {
+      const { found } = await drafted()
+
+      expect(await sendDraft(found.id, { ...sending, draftedAt: openedAt, body: 'x' })).toEqual({
+        ok: false,
+        refusal: { reason: 'stale' },
+      })
+      expect(await findSupportCase(found.id)).toEqual(found)
+    })
+
+    it('refuses a case without a draft, a closed case and a missing case', async () => {
+      const plain = await caseIn('OPEN')
+      const { found: closed } = await drafted('CLOSED')
+
+      expect(await sendDraft(plain.id, { ...sending, body: 'x' })).toEqual({
+        ok: false,
+        refusal: { reason: 'stale' },
+      })
+      expect(await sendDraft(closed.id, { ...sending, body: 'x' })).toEqual({
+        ok: false,
+        refusal: { reason: 'status', status: 'CLOSED' },
+      })
+      expect(await sendDraft('missing', { ...sending, body: 'x' })).toEqual({
+        ok: false,
+        refusal: { reason: 'missing' },
+      })
+      expect(await allMessages()).toHaveLength(1)
+    })
+  })
+
+  describe('discardDraft', () => {
+    it('clears only the draft that was read', async () => {
+      const { found } = await drafted()
+      const bystander = await drafted()
+
+      expect(await discardDraft(found.id, { at: later, draftedAt: at })).toEqual({
+        ok: true,
+        value: { ...found, draftSubject: null, draftBody: null, draftedAt: null, updatedAt: later },
+      })
+      expect(await findSupportCase(bystander.found.id)).toEqual(bystander.found)
+    })
+
+    it('refuses a replaced draft and a missing case', async () => {
+      const { found } = await drafted()
+
+      expect(await discardDraft(found.id, { at: later, draftedAt: openedAt })).toEqual({
+        ok: false,
+        refusal: { reason: 'stale' },
+      })
+      expect(await discardDraft(found.id, { at: later, draftedAt: later })).toEqual({
+        ok: false,
+        refusal: { reason: 'stale' },
+      })
+      expect(await findSupportCase(found.id)).toEqual(found)
+      expect(await discardDraft('missing', { at: later, draftedAt: at })).toEqual({
+        ok: false,
+        refusal: { reason: 'missing' },
+      })
+    })
+  })
+})
+
+describe('recordTeamReply', () => {
+  const written = {
+    at,
+    from: 'Jason',
+    subject: 'Re: your note',
+    body: 'I have updated your note.',
+    writtenBy: 'doc@example.com',
+  }
+
+  it('stores the reply on the case, attributed to the admin, without moving the case', async () => {
+    const opened = await caseIn('WAITING_DOCTOR')
+
+    const sent = await recordTeamReply(opened.id, written)
+
+    expect(sent).toEqual({
+      ok: true,
+      value: {
+        id: expect.any(String),
+        caseId: opened.id,
+        direction: 'OUTBOUND',
+        from: 'Jason',
+        subject: 'Re: your note',
+        body: 'I have updated your note.',
+        sentAt: at,
+        outcome: null,
+        writtenBy: 'doc@example.com',
+        createdAt: expect.any(Date),
+      },
+    })
+    expect(await findSupportCase(opened.id)).toEqual(opened)
+  })
+
+  it('refuses a closed case and a missing case', async () => {
+    const closed = await caseIn('CLOSED')
+
+    expect(await recordTeamReply(closed.id, written)).toEqual({
+      ok: false,
+      refusal: { reason: 'status', status: 'CLOSED' },
+    })
+    expect(await recordTeamReply('missing', written)).toEqual({
+      ok: false,
+      refusal: { reason: 'missing' },
+    })
+    expect(await allMessages()).toEqual([])
   })
 })

@@ -49,14 +49,14 @@ const NEVER = [
   'Write in the language the patient writes in, English or Spanish.',
 ].join(' ')
 
-function answerInstructions(chart: string | null): string {
+function answerInstructions(chart: string | null, entries: readonly KnowledgeEntry[]): string {
   return [
     'You write the body of a support email reply for OnlineDoctorNote, a telehealth service where a doctor issues notes for work, school and travel.',
     "Answer only the patient's newest question, using ONLY the knowledge base entries that directly answer it and the patient's chart below. Do not add any other fact, and do not bring up topics from entries that do not answer the question.",
     'List the ids of the entries you used in entryIds. If no entry answers the question, set answerable to false, leave entryIds and reply empty.',
     NEVER,
     'Write plain text in one or two short paragraphs, warm and direct, without a greeting or sign-off.',
-    `Knowledge base:\n\n${knowledgeBaseText()}`,
+    `Knowledge base:\n\n${knowledgeBaseText(entries)}`,
     `Patient's chart: ${chart ?? 'no request on record for this email address.'}`,
   ].join('\n\n')
 }
@@ -70,12 +70,13 @@ const CLARIFY_INSTRUCTIONS = [
 
 export async function answerFromKnowledge(
   email: InboundEmail,
-  chart: string | null
+  chart: string | null,
+  entries: readonly KnowledgeEntry[] = KNOWLEDGE_BASE
 ): Promise<KnowledgeAnswer> {
   const { output } = await generateText({
     model: structuredOutputModel(),
     output: Output.object({ schema: answerSchema }),
-    system: answerInstructions(chart),
+    system: answerInstructions(chart, entries),
     temperature: 0,
     prompt: threadText(email),
   })
@@ -94,8 +95,11 @@ export async function clarifyingQuestion(email: InboundEmail): Promise<Clarifyin
   return { ...parsed, question: parsed.question.trim() }
 }
 
-export function chosenEntries(entryIds: readonly string[]): KnowledgeEntry[] | null {
-  const chosen = entryIds.map((id) => KNOWLEDGE_BASE.find((entry) => entry.id === id))
+export function chosenEntries(
+  entryIds: readonly string[],
+  entries: readonly KnowledgeEntry[] = KNOWLEDGE_BASE
+): KnowledgeEntry[] | null {
+  const chosen = entryIds.map((id) => entries.find((entry) => entry.id === id))
   if (chosen.length === 0 || chosen.some((entry) => entry === undefined)) return null
   return chosen.filter((entry) => entry !== undefined)
 }
