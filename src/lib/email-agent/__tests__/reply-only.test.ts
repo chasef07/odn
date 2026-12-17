@@ -209,7 +209,7 @@ describe('accommodations', () => {
   it('sends the not able to include template and waits on the patient', async () => {
     const outcome = await processEmail(EMAIL, fakeDeps('accommodations'), dryRun)
     expect(outcome.reply?.templateId).toBe('not_able_to_include')
-    expect(outcome.reply?.text).toContain('Would you still like to keep your note')
+    expect(outcome.reply?.text).toContain('would still like a note or prefer a refund')
     expect(outcome.patientCase.status).toBe('WAITING_PATIENT')
   })
 })

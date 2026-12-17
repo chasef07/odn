@@ -40,6 +40,7 @@ export const QUEUE_ASKS = [
   'ask_diagnosis',
   'ask_refund_reason',
   'employer_feedback',
+  'school_feedback',
   'ask_employer_change',
   'ask_form_pdf',
 ] as const satisfies readonly TemplateId[]
@@ -51,6 +52,7 @@ type QueuedId =
   | 'queued_dates'
   | 'queued_diagnosis'
   | 'queued_refund'
+  | 'queued_refund_duplicate'
   | 'queued_maybe_reply'
   | 'queued_form'
   | 'queued_review'
@@ -282,7 +284,8 @@ function diagnosisChange(request: Request): WorkflowResult {
 function refund(request: Request): WorkflowResult {
   const { refundReason, refundDetails } = request.details
   if (refundReason === null) return ask(request, 'ask_refund_reason')
-  return queue(request, 'queued_refund', {
+  const reply = refundReason === 'duplicate_charge' ? 'queued_refund_duplicate' : 'queued_refund'
+  return queue(request, reply, {
     kind: 'REFUND',
     proposed: { reason: refundReason, details: refundDetails },
     summary: `Refund request: ${refundReason}`,
@@ -305,15 +308,34 @@ function maybeReply(request: Request): WorkflowResult {
 
 const MAX_ANSWER_QUOTE = 2000
 
-const STATES_CONDITION = /\b(diagnos[ie]s|medical condition|my condition|the condition)\b/i
+const ASKS_REFUND = /\b(refund|money back|reimburse)/i
+
+const STATES_CONDITION =
+  /\b(diagnos[ie]s|condition|reason for (my|the) absence|why i was (absent|out))\b/i
+
+function patientSaid(email: InboundEmail, words: RegExp): boolean {
+  const earlier = (email.history ?? []).filter((m) => m.from === 'patient').map((m) => m.text)
+  return [...earlier, email.bodyText].some((text) => words.test(text))
+}
 
 function employerDeclined(request: Request): WorkflowResult {
   const notApproved = requireStatus(request, SubmissionStatus.APPROVED)
   if (notApproved) return notApproved
   const { employerFeedback, firstDay, lastDay, requestedChange } = request.details
+  const current = noteDays(request.submission)
+  const noteDatesRepeated = firstDay === current.first && lastDay === current.last
+  const statedStep = request.details.employerNextStep
+  const unsupported =
+    (statedStep === 'change_dates' && noteDatesRepeated) ||
+    (statedStep === 'refund' && !patientSaid(request.email, ASKS_REFUND)) ||
+    (statedStep === 'add_diagnosis' && !patientSaid(request.email, STATES_CONDITION))
   const employerNextStep =
-    request.details.employerNextStep ??
-    (firstDay && lastDay ? 'change_dates' : requestedChange ? 'other_change' : null)
+    (unsupported ? null : statedStep) ??
+    (firstDay && lastDay && !noteDatesRepeated
+      ? 'change_dates'
+      : requestedChange
+        ? 'other_change'
+        : null)
 
   const undecided = employerNextStep === null || employerNextStep === 'other_change'
   const wantsCondition =
@@ -321,8 +343,10 @@ function employerDeclined(request: Request): WorkflowResult {
     (STATES_CONDITION.test(request.email.bodyText) ||
       timesSent(request.email, 'diagnosis_privacy') > 0)
   if (wantsCondition) return diagnosisChange(request)
-  if (employerNextStep === null && timesSent(request.email, 'employer_feedback') === 0) {
-    return ask(request, 'employer_feedback')
+  const feedback =
+    request.submission.notePurpose === 'school' ? 'school_feedback' : 'employer_feedback'
+  if (employerNextStep === null && timesSent(request.email, feedback) === 0) {
+    return ask(request, feedback)
   }
   switch (employerNextStep) {
     case 'add_diagnosis':

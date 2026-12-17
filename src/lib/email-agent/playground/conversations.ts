@@ -1617,6 +1617,48 @@ export const CONVERSATIONS: Conversation[] = [
     ],
   },
   {
+    id: 'employer-declined-condition-same-dates',
+    tag: 'employer_declined',
+    title:
+      'Job denied the note for not stating the condition; the dates it restates are the note dates',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Note denied by my job',
+        body: "My job denied my note from {daysAgo:1} to {daysAgo:0} because it didn't state the reason/condition for my absence. Can you send an updated note that states the condition?",
+        extracted: {
+          employerFeedback: 'The note did not state the reason or condition for the absence.',
+          employerNextStep: 'change_dates',
+          firstDay: '{daysAgo:1}',
+          lastDay: '{daysAgo:0}',
+        },
+        expect: {
+          tag: 'employer_declined',
+          actions: [],
+          reply: 'diagnosis_privacy',
+          queue: null,
+          status: 'WAITING_PATIENT',
+        },
+      },
+      {
+        subject: 'Re: Note denied by my job',
+        body: 'Yes, I authorize you to add it. Please put influenza on the note.',
+        extracted: {
+          diagnosis: 'influenza',
+          diagnosisAuthorized: 'true',
+          authorizationQuote: 'I authorize you to add it',
+        },
+        expect: {
+          tag: 'employer_declined',
+          actions: [],
+          reply: 'queued_diagnosis',
+          queue: 'DIAGNOSIS',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
     id: 'refund-note-never-arrived',
     tag: 'note_status',
     title: 'A refund because the note never arrived resends the note instead',

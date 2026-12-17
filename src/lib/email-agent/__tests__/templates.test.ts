@@ -2,7 +2,21 @@ import { describe, expect, it } from 'vitest'
 import { BANNED_PROMISES } from '../banned-promises'
 import { DRAFT, TEMPLATES, renderTemplate, type TemplateId } from '../templates'
 
-const MENTIONS_REFUND: TemplateId[] = ['ask_refund_reason', 'queued_refund']
+const MENTIONS_REFUND: TemplateId[] = [
+  'ask_refund_reason',
+  'queued_refund',
+  'queued_refund_duplicate',
+  'request_declined',
+  'employer_feedback',
+  'school_feedback',
+  'not_able_to_include',
+]
+
+const REFUND_VOIDS_NOTE: TemplateId[] = [
+  'ask_refund_reason',
+  'queued_refund',
+  'queued_refund_duplicate',
+]
 
 function render(id: TemplateId): string {
   return renderTemplate(id, {
@@ -50,7 +64,7 @@ describe('templates', () => {
     for (const phrase of BANNED_PROMISES) expect(text).not.toMatch(phrase)
   })
 
-  it.each(MENTIONS_REFUND)('%s says a refund voids the note', (id) => {
+  it.each(REFUND_VOIDS_NOTE)('%s says a refund voids the note', (id) => {
     expect(render(id)).toContain('if a refund is made, your note is voided')
   })
 })

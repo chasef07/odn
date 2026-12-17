@@ -418,7 +418,7 @@ describe('refund', () => {
     ])
     asks(outcomes[0], 'ask_refund_reason')
     expect(outcomes[0].reply?.text).toContain('if a refund is made, your note is voided')
-    expect(queued(outcomes[1], 'queued_refund')).toEqual({
+    expect(queued(outcomes[1], 'queued_refund_duplicate')).toEqual({
       kind: 'REFUND',
       submissionId: SUBMISSION_ID,
       proposed: { reason: 'duplicate_charge', details: 'two charges on Dec 1' },
@@ -477,7 +477,7 @@ describe('refund', () => {
       [{ body: 'I was charged twice.', details: { refundReason: 'duplicate_charge' } }],
       { statesRefundReason: 0.5 }
     )
-    expect(queued(outcome, 'queued_refund')?.kind).toBe('REFUND')
+    expect(queued(outcome, 'queued_refund_duplicate')?.kind).toBe('REFUND')
   })
 
   it('queues a refund on a denied request too', async () => {
@@ -557,6 +557,50 @@ describe('employer_declined', () => {
       },
     ])
     asks(outcome, 'diagnosis_privacy')
+  })
+
+  it('reads dates that repeat the note as no date change when the job wants the condition', async () => {
+    const [outcome] = await converse('employer_declined', [
+      {
+        body: "My job denied the note because it didn't state the reason/condition for my absence.",
+        details: {
+          employerNextStep: 'change_dates',
+          firstDay: day('2026-12-01'),
+          lastDay: day('2026-12-03'),
+        },
+      },
+    ])
+    asks(outcome, 'diagnosis_privacy')
+  })
+
+  it('ignores an extracted refund step when the patient never asked for a refund', async () => {
+    const [outcome] = await converse('employer_declined', [
+      {
+        body: "My job denied the note because it didn't state the condition. Please add it.",
+        details: { employerNextStep: 'refund', refundReason: 'denied_wants_money_back' },
+      },
+    ])
+    asks(outcome, 'diagnosis_privacy')
+  })
+
+  it('reads an extracted diagnosis step as another change when no condition was named', async () => {
+    const outcomes = await converse('employer_declined', [
+      { body: 'My school did not accept my note.' },
+      {
+        body: 'They want it to say I cannot do gym class.',
+        details: { employerNextStep: 'add_diagnosis', requestedChange: 'No gym class' },
+      },
+    ])
+    expect(queued(outcomes[1], 'queued_review')?.kind).toBe('REVIEW')
+  })
+
+  it('asks the school, not the employer, when the note is for school', async () => {
+    const [outcome] = await converse(
+      'employer_declined',
+      [{ body: 'My school did not accept the note.' }],
+      { rows: { email: [submission({ notePurpose: 'school' })] } }
+    )
+    asks(outcome, 'school_feedback')
   })
 
   it('takes new dates after the privacy question when the patient now asks for dates', async () => {
@@ -672,7 +716,7 @@ describe('employer_declined', () => {
     })
   })
 
-  it('turns money back into a REFUND request without having offered one', async () => {
+  it('turns money back into a REFUND request after the feedback question', async () => {
     const outcomes = await converse('employer_declined', [
       { body: 'Work did not accept it.' },
       { body: 'I just want my money back.', details: { employerNextStep: 'refund' } },
@@ -681,7 +725,7 @@ describe('employer_declined', () => {
         details: { employerNextStep: 'refund', refundReason: 'no_longer_needed' },
       },
     ])
-    expect(outcomes[0].reply?.text).not.toMatch(/refund|money back/i)
+    expect(outcomes[0].reply?.templateId).toBe('employer_feedback')
     asks(outcomes[1], 'ask_refund_reason')
     expect(queued(outcomes[2], 'queued_refund')?.kind).toBe('REFUND')
   })
