@@ -10,18 +10,11 @@ import {
   withoutQuotedReply,
 } from '@/lib/gmail'
 
-const jwt = vi.hoisted(() => ({ scopes: [] as string[] }))
+const runtime = vi.hoisted(() => ({ getAccessToken: vi.fn(async () => 'runtime-token') }))
 
 vi.mock('google-auth-library', () => ({
-  JWT: class {
-    scope: string
-    constructor(options: { scopes: string[] }) {
-      this.scope = options.scopes.join(' ')
-      jwt.scopes.push(this.scope)
-    }
-    async getAccessToken() {
-      return { token: `token:${this.scope.split('/').at(-1)}` }
-    }
+  GoogleAuth: class {
+    getAccessToken = runtime.getAccessToken
   },
 }))
 
@@ -258,41 +251,109 @@ describe('replyMime', () => {
 })
 
 describe('gmailClient', () => {
-  const account = {
-    mailbox: 'demo@example.test',
-    clientEmail: 'sa@example.test',
-    privateKey: 'KEY',
-  }
+  const account = { mailbox: 'demo@example.test', serviceAccountEmail: 'odn-gmail@example.test' }
+  const SIGN_URL =
+    'https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts/odn-gmail%40example.test:signJwt'
+  const TOKEN_URL = 'https://oauth2.googleapis.com/token'
   const fetchMock = vi.fn()
+  let gmailReplies: Response[]
+  let tokenStatus: number
+
+  function json(status: number, body: unknown) {
+    return new Response(JSON.stringify(body), { status })
+  }
 
   beforeEach(() => {
     fetchMock.mockReset()
+    gmailReplies = []
+    tokenStatus = 200
+    fetchMock.mockImplementation(async (url: string, init: RequestInit) => {
+      if (url === SIGN_URL) {
+        const claims = JSON.parse(JSON.parse(String(init.body)).payload) as { scope: string }
+        return json(200, { signedJwt: `signed:${claims.scope.split('/').at(-1)}` })
+      }
+      if (url === TOKEN_URL) {
+        const assertion = new URLSearchParams(String(init.body)).get('assertion') ?? ''
+        return json(tokenStatus, {
+          access_token: assertion.replace('signed:', 'token:'),
+          expires_in: 3600,
+        })
+      }
+      const next = gmailReplies.shift()
+      if (!next) throw new Error(`unexpected fetch ${url}`)
+      return next
+    })
     vi.stubGlobal('fetch', fetchMock)
-    jwt.scopes.length = 0
   })
 
   afterEach(() => {
     vi.unstubAllGlobals()
   })
 
-  function json(status: number, body: unknown) {
-    return new Response(JSON.stringify(body), { status })
+  function gmailCalls() {
+    return fetchMock.mock.calls.filter(([url]) => url !== SIGN_URL && url !== TOKEN_URL) as [
+      string,
+      RequestInit,
+    ][]
   }
 
-  it('sends a reply in the thread with the send scope and returns the Gmail ids', async () => {
-    fetchMock.mockResolvedValueOnce(json(200, { id: 'sent_1', threadId: 'thread_1' }))
-    const sent = await gmailClient(account).send({
-      threadId: 'thread_1',
-      from: 'Support <demo@example.test>',
-      to: 'jane@example.com',
-      subject: 'Re: Hi',
-      body: 'Hello',
-      inReplyTo: null,
-      references: null,
-      sendKey: 'k',
+  const reply = {
+    threadId: 'thread_1',
+    from: 'Support <demo@example.test>',
+    to: 'jane@example.com',
+    subject: 'Re: Hi',
+    body: 'Hello',
+    inReplyTo: null,
+    references: null,
+    sendKey: 'k',
+  }
+
+  it('signs a delegation JWT as the Gmail service account without a key and exchanges it', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-12-20T10:00:00.000Z'))
+    gmailReplies.push(json(200, { historyId: '7' }))
+
+    await gmailClient(account).currentHistoryId()
+
+    const [signUrl, signInit] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(signUrl).toBe(SIGN_URL)
+    expect(signInit.headers).toMatchObject({ authorization: 'Bearer runtime-token' })
+    expect(JSON.parse(JSON.parse(String(signInit.body)).payload)).toEqual({
+      iss: 'odn-gmail@example.test',
+      sub: 'demo@example.test',
+      scope: 'https://www.googleapis.com/auth/gmail.readonly',
+      aud: TOKEN_URL,
+      iat: 1797760800,
+      exp: 1797764400,
     })
-    expect(sent).toEqual({ id: 'sent_1', threadId: 'thread_1' })
-    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    const [tokenUrl, tokenInit] = fetchMock.mock.calls[1] as [string, RequestInit]
+    expect(tokenUrl).toBe(TOKEN_URL)
+    expect(Object.fromEntries(new URLSearchParams(String(tokenInit.body)))).toEqual({
+      grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+      assertion: 'signed:gmail.readonly',
+    })
+    expect(gmailCalls()[0][1].headers).toMatchObject({
+      authorization: 'Bearer token:gmail.readonly',
+    })
+    vi.useRealTimers()
+  })
+
+  it('reuses a token until it is about to expire', async () => {
+    gmailReplies.push(json(200, { historyId: '7' }), json(200, { historyId: '8' }))
+    const client = gmailClient(account)
+
+    await client.currentHistoryId()
+    await client.currentHistoryId()
+
+    expect(fetchMock.mock.calls.filter(([url]) => url === SIGN_URL)).toHaveLength(1)
+  })
+
+  it('sends a reply in the thread with the send scope and returns the Gmail ids', async () => {
+    gmailReplies.push(json(200, { id: 'sent_1', threadId: 'thread_1' }))
+
+    expect(await gmailClient(account).send(reply)).toEqual({ id: 'sent_1', threadId: 'thread_1' })
+
+    const [url, init] = gmailCalls()[0]
     expect(url).toBe('https://gmail.googleapis.com/gmail/v1/users/me/messages/send')
     expect(init.method).toBe('POST')
     expect(JSON.parse(String(init.body))).toMatchObject({ threadId: 'thread_1' })
@@ -300,19 +361,9 @@ describe('gmailClient', () => {
   })
 
   it('marks a 4xx refusal as rejected and a 5xx as unknown', async () => {
-    const reply = {
-      threadId: 't',
-      from: 'a',
-      to: 'b@example.com',
-      subject: 's',
-      body: 'b',
-      inReplyTo: null,
-      references: null,
-      sendKey: 'k',
-    }
-    fetchMock.mockResolvedValueOnce(json(400, { error: 'bad' }))
+    gmailReplies.push(json(400, { error: 'bad' }))
     await expect(gmailClient(account).send(reply)).rejects.toBeInstanceOf(GmailSendRejected)
-    fetchMock.mockResolvedValueOnce(json(503, { error: 'down' }))
+    gmailReplies.push(json(503, { error: 'down' }))
     const error = await gmailClient(account)
       .send(reply)
       .catch((thrown: unknown) => thrown)
@@ -320,8 +371,19 @@ describe('gmailClient', () => {
     expect(error).not.toBeInstanceOf(GmailSendRejected)
   })
 
+  it('treats a send scope that was not delegated as a definite refusal', async () => {
+    tokenStatus = 401
+
+    const error = await gmailClient(account)
+      .send(reply)
+      .catch((thrown: unknown) => thrown)
+
+    expect(error).toBeInstanceOf(GmailSendRejected)
+    expect(gmailCalls()).toEqual([])
+  })
+
   it('reads history without a label filter and with the read-only scope', async () => {
-    fetchMock.mockResolvedValueOnce(
+    gmailReplies.push(
       json(200, {
         historyId: '12',
         history: [{ messagesAdded: [{ message: { id: 'm1', labelIds: ['SENT'] } }] }],
@@ -329,13 +391,13 @@ describe('gmailClient', () => {
     )
     const history = await gmailClient(account).listHistorySince('10')
     expect(history).toEqual({ expired: false, historyId: '12', messageIds: ['m1'] })
-    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    const [url, init] = gmailCalls()[0]
     expect(new URL(url).searchParams.get('labelId')).toBeNull()
     expect(init.headers).toMatchObject({ authorization: 'Bearer token:gmail.readonly' })
   })
 
   it('reads every message of a thread', async () => {
-    fetchMock.mockResolvedValueOnce(
+    gmailReplies.push(
       json(200, {
         messages: [
           {
@@ -351,7 +413,7 @@ describe('gmailClient', () => {
     expect(thread.map((email) => [email.id, email.fromAddress])).toEqual([
       ['a', 'jane@example.com'],
     ])
-    expect(fetchMock.mock.calls[0][0]).toBe(
+    expect(gmailCalls()[0][0]).toBe(
       'https://gmail.googleapis.com/gmail/v1/users/me/threads/thread_1?format=full'
     )
   })

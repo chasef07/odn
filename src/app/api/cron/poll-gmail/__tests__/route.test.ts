@@ -86,10 +86,7 @@ describe('GET /api/cron/poll-gmail', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.stubEnv('GMAIL_POLL_MAILBOX', mailbox)
-    vi.stubEnv(
-      'GMAIL_SERVICE_ACCOUNT_KEY',
-      JSON.stringify({ client_email: 'poller@example.test', private_key: 'KEY' })
-    )
+    vi.stubEnv('GMAIL_SERVICE_ACCOUNT_EMAIL', 'odn-gmail@example.test')
     mockSave.mockResolvedValue(true)
     mockStore.mockResolvedValue(true)
   })
@@ -109,7 +106,7 @@ describe('GET /api/cron/poll-gmail', () => {
 
   it('does nothing when no mailbox is configured', async () => {
     vi.stubEnv('GMAIL_POLL_MAILBOX', '')
-    vi.stubEnv('GMAIL_SERVICE_ACCOUNT_KEY', '')
+    vi.stubEnv('GMAIL_SERVICE_ACCOUNT_EMAIL', '')
 
     const response = await poll()
 
@@ -134,8 +131,7 @@ describe('GET /api/cron/poll-gmail', () => {
     })
     expect(mockGmailClient).toHaveBeenCalledWith({
       mailbox,
-      clientEmail: 'poller@example.test',
-      privateKey: 'KEY',
+      serviceAccountEmail: 'odn-gmail@example.test',
     })
     expect(mockFind).toHaveBeenCalledWith(mailbox)
     expect(mockSave).toHaveBeenCalledWith(mailbox, '5000')

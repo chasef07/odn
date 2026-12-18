@@ -70,52 +70,65 @@ Every minute Cloud Scheduler calls `GET /api/cron/poll-gmail`
      before. A Gmail case while `GMAIL_AGENT_ENABLED` is off is refused, not
      silently recorded.
 
-## Credentials to create (Kyle and Chase)
+## Access to set up (Kyle and Jason)
 
-Nothing here is created by code or CI.
+There is no service account key: the org policy
+`constraints/iam.managed.disableServiceAccountKeyCreation` blocks key creation,
+and none is needed. The app signs the delegation JWT through IAM Credentials
+(`delegatedToken` in `src/lib/gmail.ts`):
 
-| What                   | Who                 | Value                                                                                                                                                                                                                   |
-| ---------------------- | ------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Service account        | Acuity (GCP)        | `odn-gmail` in `acuity-health-prod`. No IAM roles are needed on the project. Create one JSON key.                                                                                                                       |
-| Secret                 | Acuity (GCP)        | The JSON key in Secret Manager as `odn-production-gmail-service-account-key`; staging: `odn-staging-gmail-service-account-key`. Grant the Cloud Run runtime service account `roles/secretmanager.secretAccessor` on it. |
-| Domain-wide delegation | ODN Workspace admin | Admin console → Security → API controls → Domain-wide delegation → Add new: the service account's **client ID** (numeric) with exactly these scopes, comma separated:                                                   |
-|                        |                     | `https://www.googleapis.com/auth/gmail.readonly,https://www.googleapis.com/auth/gmail.send`                                                                                                                             |
-| Mailbox                | ODN                 | `hello@onlinedoctornote.com` (production). Staging: a separate demo mailbox in a Workspace that delegates the same two scopes.                                                                                          |
+1. The Cloud Run runtime service account (`odn-$ENV@acuity-health-prod.iam.gserviceaccount.com`)
+   gets an access token from the metadata server (application default credentials).
+2. It calls IAM Credentials `signJwt` on `odn-gmail@acuity-health-prod.iam.gserviceaccount.com`
+   with the claims `iss` = that account, `sub` = the mailbox, `scope` = one Gmail
+   scope, `aud` = `https://oauth2.googleapis.com/token`, `iat`, `exp` (1 hour).
+3. It exchanges the signed JWT at `https://oauth2.googleapis.com/token`
+   (`grant_type` jwt-bearer) for a Gmail token, cached until a minute before it expires.
 
-`gmail.modify` is not needed: the app does not label, archive or mark mail read.
-The reader and the sender use separate tokens, so polling keeps working if only
-`gmail.readonly` has been delegated; sends then fail with a 4xx and stay as drafts.
+Reading and sending use separate tokens (`gmail.readonly`, `gmail.send`), so
+polling keeps working if only reading is delegated. A send whose token is
+refused counts as not sent, and the draft stays.
+
+| What                   | Who                 | Value                                                                                                                                                                                                              |
+| ---------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Service account        | Acuity (exists)     | `odn-gmail@acuity-health-prod.iam.gserviceaccount.com`, client ID `102550718381982588063`, no project roles.                                                                                                       |
+| Token creator          | Acuity (GCP IAM)    | On `odn-gmail`, grant `roles/iam.serviceAccountTokenCreator` to `odn-staging@acuity-health-prod.iam.gserviceaccount.com` and `odn-production@acuity-health-prod.iam.gserviceaccount.com`. Nothing else.            |
+| Domain-wide delegation | ODN Workspace admin | Admin console → Security → API controls → Domain-wide delegation → Add new: client ID `102550718381982588063`, scopes `https://www.googleapis.com/auth/gmail.readonly,https://www.googleapis.com/auth/gmail.send`. |
+| Mailbox                | ODN                 | `hello@onlinedoctornote.com` (production). Staging: a separate demo mailbox in a Workspace that delegates the same two scopes to the same client ID.                                                               |
+
+No secret is needed; the empty `odn-production-gmail-service-account-key` secret
+can be deleted. `gmail.modify` is not needed: the app does not label, archive
+or mark mail read.
 
 ## Environment
 
-All read through `src/lib/env.ts`.
+All read through `src/lib/env.ts`, and set per Cloud Build trigger through
+substitutions in `cloudbuild.yaml` (empty means unset, so the defaults keep
+everything off).
 
-| Var                         | Production                                        | Staging                  |
-| --------------------------- | ------------------------------------------------- | ------------------------ |
-| `GMAIL_POLL_MAILBOX`        | `hello@onlinedoctornote.com`                      | the demo mailbox         |
-| `GMAIL_SERVICE_ACCOUNT_KEY` | secret `odn-production-gmail-service-account-key` | `odn-staging-…` as above |
-| `GMAIL_AGENT_ENABLED`       | `false` until the cutover, then `true`            | `true` for the demo      |
-| `TELNYX_INFERENCE_API_KEY`  | already mounted                                   | already mounted          |
+| Var                           | Substitution                   | Production                                             | Staging          |
+| ----------------------------- | ------------------------------ | ------------------------------------------------------ | ---------------- |
+| `GMAIL_POLL_MAILBOX`          | `_GMAIL_POLL_MAILBOX`          | `hello@onlinedoctornote.com`                           | the demo mailbox |
+| `GMAIL_SERVICE_ACCOUNT_EMAIL` | `_GMAIL_SERVICE_ACCOUNT_EMAIL` | `odn-gmail@acuity-health-prod.iam.gserviceaccount.com` | the same         |
+| `GMAIL_AGENT_ENABLED`         | `_GMAIL_AGENT_ENABLED`         | `false` until the cutover, then `true`                 | `true`           |
+| `TELNYX_INFERENCE_API_KEY`    | secret, already mounted        |                                                        |                  |
 
-With only the mailbox and key set, the poller stores mail read-only, as today.
-`GMAIL_AGENT_ENABLED=true` turns on import and sending; the server refuses to
-start when it is on without the mailbox, the key or `TELNYX_INFERENCE_API_KEY`.
-
-`cloudbuild.yaml` does not mount these yet, on purpose: `--set-secrets` fails the
-deploy when a named secret does not exist. Once the secret exists, add
-`GMAIL_SERVICE_ACCOUNT_KEY=odn-${_ENV}-gmail-service-account-key:latest` to
-`--set-secrets`, and `GMAIL_POLL_MAILBOX=${_GMAIL_POLL_MAILBOX}` and
-`GMAIL_AGENT_ENABLED=${_GMAIL_AGENT_ENABLED}` to `--set-env-vars`, with those
-two substitutions set per trigger.
+With only the mailbox and service account set, the poller stores mail
+read-only, as before. `GMAIL_AGENT_ENABLED=true` turns on import and sending;
+the server refuses to start when it is on without the mailbox, the service
+account or `TELNYX_INFERENCE_API_KEY`.
 
 ## Sunday cutover runbook
 
 Before Sunday:
 
-1. Credentials above exist; delegation shows both scopes for the client ID.
+1. The token creator grant and the delegation above exist; delegation shows both scopes for client ID `102550718381982588063`.
 2. PR merged and deployed with migration `0027_add_gmail_agent.sql` applied
    (`npm run db:migrate` runs in the deploy).
 3. Staging dry run on the demo mailbox with `GMAIL_AGENT_ENABLED=true`:
+   - The first poll's response has `"started": true`. A 403 from `signJwt` means
+     the token creator grant is missing; `unauthorized_client` from the token
+     exchange means the delegation (client ID or scopes) is missing.
    - Send a test email from an outside Gmail account to the demo inbox. Within a
      minute a case appears on `/admin/inbox` with a draft.
    - Press Send on the draft. The reply is in the demo mailbox's Sent folder and
@@ -129,8 +142,9 @@ Before Sunday:
 Cutover (production):
 
 1. Pause the agent on `/admin/inbox` first.
-2. Set `GMAIL_POLL_MAILBOX=hello@onlinedoctornote.com`, mount the key, set
-   `GMAIL_AGENT_ENABLED=true`, deploy.
+2. On the production trigger set `_GMAIL_POLL_MAILBOX=hello@onlinedoctornote.com`,
+   `_GMAIL_SERVICE_ACCOUNT_EMAIL=odn-gmail@acuity-health-prod.iam.gserviceaccount.com`
+   and `_GMAIL_AGENT_ENABLED=true`, then deploy.
 3. Create the scheduler job (once):
 
 ```bash
@@ -152,7 +166,7 @@ gcloud scheduler jobs create http odn-$ENV-poll-gmail --location=us-east4 \
    Resume the agent only when the drafts look right; then only note status
    replies auto-send.
 
-Stop: pause the agent (replies draft), or set `GMAIL_AGENT_ENABLED=false` and
+Stop: pause the agent (replies draft), or set `_GMAIL_AGENT_ENABLED=false` and
 redeploy (polling goes back to read-only; sending from a Gmail case is refused),
 or pause the scheduler job (`gcloud scheduler jobs pause odn-production-poll-gmail --location=us-east4`).
 

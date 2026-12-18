@@ -1,4 +1,4 @@
-import { JWT } from 'google-auth-library'
+import { GoogleAuth } from 'google-auth-library'
 import { instantOf } from '@/lib/dates'
 import type { DmarcVerdict } from '@/db/types'
 import type { GmailMailbox } from '@/lib/env'
@@ -8,6 +8,11 @@ const READ_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly'
 const SEND_SCOPE = 'https://www.googleapis.com/auth/gmail.send'
 export const SEND_KEY_HEADER = 'X-ODN-Send-Key'
 const GMAIL_TIMEOUT_MS = 15_000
+const IAM_CREDENTIALS = 'https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts'
+const TOKEN_URL = 'https://oauth2.googleapis.com/token'
+const CLOUD_SCOPE = 'https://www.googleapis.com/auth/cloud-platform'
+const TOKEN_LIFETIME_S = 3600
+const TOKEN_MARGIN_MS = 60_000
 
 export type GmailEmail = {
   id: string
@@ -72,26 +77,84 @@ const IMPORTED_LABELS = ['INBOX', 'SENT']
 
 class GmailNotFound extends Error {}
 
-export function gmailClient(account: GmailMailbox): GmailClient {
-  const reader = new JWT({
-    email: account.clientEmail,
-    key: account.privateKey,
-    scopes: [READ_SCOPE],
-    subject: account.mailbox,
-  })
-  const sender = new JWT({
-    email: account.clientEmail,
-    key: account.privateKey,
-    scopes: [SEND_SCOPE],
-    subject: account.mailbox,
-  })
+let runtimeAuth: GoogleAuth | null = null
 
-  async function call(auth: JWT, path: string, init: RequestInit = {}): Promise<Response> {
-    const { token } = await auth.getAccessToken()
-    if (!token) throw new Error(`Google returned no Gmail access token for ${account.mailbox}`)
+async function runtimeToken(): Promise<string> {
+  runtimeAuth ??= new GoogleAuth({ scopes: CLOUD_SCOPE })
+  const token = await runtimeAuth.getAccessToken()
+  if (!token) throw new Error('Google returned no access token for the Cloud Run service account')
+  return token
+}
+
+async function postJson<T>(url: string, init: RequestInit, what: string): Promise<T> {
+  const response = await fetch(url, { ...init, signal: AbortSignal.timeout(GMAIL_TIMEOUT_MS) })
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '')
+    throw new Error(`${what} failed with HTTP ${response.status}: ${detail}`)
+  }
+  return (await response.json()) as T
+}
+
+export function delegatedToken(account: GmailMailbox, scope: string): () => Promise<string> {
+  let cached: { token: string; expiresAt: number } | null = null
+  return async () => {
+    if (cached && cached.expiresAt - TOKEN_MARGIN_MS > Date.now()) return cached.token
+    const iat = Math.floor(Date.now() / 1000)
+    const claims = {
+      iss: account.serviceAccountEmail,
+      sub: account.mailbox,
+      scope,
+      aud: TOKEN_URL,
+      iat,
+      exp: iat + TOKEN_LIFETIME_S,
+    }
+    const { signedJwt } = await postJson<{ signedJwt: string }>(
+      `${IAM_CREDENTIALS}/${encodeURIComponent(account.serviceAccountEmail)}:signJwt`,
+      {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${await runtimeToken()}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ payload: JSON.stringify(claims) }),
+      },
+      `Signing the Gmail JWT as ${account.serviceAccountEmail}`
+    )
+    const exchanged = await postJson<{ access_token?: string; expires_in?: number }>(
+      TOKEN_URL,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+          assertion: signedJwt,
+        }).toString(),
+      },
+      `Getting a Gmail token for ${account.mailbox}`
+    )
+    if (!exchanged.access_token) {
+      throw new Error(`Google returned no Gmail access token for ${account.mailbox}`)
+    }
+    cached = {
+      token: exchanged.access_token,
+      expiresAt: Date.now() + (exchanged.expires_in ?? TOKEN_LIFETIME_S) * 1000,
+    }
+    return cached.token
+  }
+}
+
+export function gmailClient(account: GmailMailbox): GmailClient {
+  const reader = delegatedToken(account, READ_SCOPE)
+  const sender = delegatedToken(account, SEND_SCOPE)
+
+  async function call(
+    token: () => Promise<string>,
+    path: string,
+    init: RequestInit = {}
+  ): Promise<Response> {
     return fetch(`${GMAIL_API}${path}`, {
       ...init,
-      headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+      headers: { authorization: `Bearer ${await token()}`, 'content-type': 'application/json' },
       signal: AbortSignal.timeout(GMAIL_TIMEOUT_MS),
     })
   }
@@ -151,6 +214,12 @@ export function gmailClient(account: GmailMailbox): GmailClient {
     },
 
     async send(reply) {
+      try {
+        await sender()
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        throw new GmailSendRejected(`No Gmail send token: ${message}`)
+      }
       const response = await call(sender, '/messages/send', {
         method: 'POST',
         body: JSON.stringify({ threadId: reply.threadId, raw: replyMime(reply) }),
