@@ -1,5 +1,29 @@
-import { describe, expect, it } from 'vitest'
-import { emailAddress, parseMessage } from '@/lib/gmail'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import {
+  addedMessageIds,
+  dmarcVerdict,
+  emailAddress,
+  gmailClient,
+  GmailSendRejected,
+  parseMessage,
+  replyMime,
+  withoutQuotedReply,
+} from '@/lib/gmail'
+
+const jwt = vi.hoisted(() => ({ scopes: [] as string[] }))
+
+vi.mock('google-auth-library', () => ({
+  JWT: class {
+    scope: string
+    constructor(options: { scopes: string[] }) {
+      this.scope = options.scopes.join(' ')
+      jwt.scopes.push(this.scope)
+    }
+    async getAccessToken() {
+      return { token: `token:${this.scope.split('/').at(-1)}` }
+    }
+  },
+}))
 
 function base64url(text: string): string {
   return Buffer.from(text, 'utf8').toString('base64url')
@@ -95,5 +119,240 @@ describe('parseMessage', () => {
     })
 
     expect(parsed).toMatchObject({ fromAddress: '', toAddress: '', subject: '', bodyText: '' })
+  })
+})
+
+describe('addedMessageIds', () => {
+  it('keeps inbox and sent messages and drops drafts and other labels', () => {
+    expect(
+      addedMessageIds({
+        historyId: '9',
+        history: [
+          {
+            messagesAdded: [
+              { message: { id: 'in', labelIds: ['INBOX', 'UNREAD'] } },
+              { message: { id: 'sent', labelIds: ['SENT'] } },
+              { message: { id: 'draft', labelIds: ['DRAFT'] } },
+              { message: { id: 'sent-draft', labelIds: ['SENT', 'DRAFT'] } },
+              { message: { id: 'archived', labelIds: ['CATEGORY_UPDATES'] } },
+              { message: { id: 'bare' } },
+            ],
+          },
+          {},
+        ],
+      })
+    ).toEqual(['in', 'sent'])
+  })
+})
+
+describe('dmarcVerdict', () => {
+  const pass =
+    'mx.google.com; dkim=pass header.i=@example.com; spf=pass smtp.mailfrom=jane@example.com; dmarc=pass (p=NONE sp=NONE dis=NONE) header.from=example.com'
+
+  it('passes a dmarc pass from Google for the From domain', () => {
+    expect(dmarcVerdict({ 'authentication-results': pass }, 'jane@example.com')).toBe('pass')
+  })
+
+  it('fails when the passing domain is not the From domain', () => {
+    expect(dmarcVerdict({ 'authentication-results': pass }, 'jane@other.example')).toBe('fail')
+  })
+
+  it('reads a dmarc fail', () => {
+    const results = 'mx.google.com; dmarc=fail (p=REJECT) header.from=example.com'
+    expect(dmarcVerdict({ 'authentication-results': results }, 'jane@example.com')).toBe('fail')
+  })
+
+  it.each([
+    ['no header', {}],
+    ['a header not written by Google', { 'authentication-results': `evil.example; ${pass}` }],
+    ['no dmarc result', { 'authentication-results': 'mx.google.com; spf=pass' }],
+    [
+      'dmarc none',
+      { 'authentication-results': 'mx.google.com; dmarc=none header.from=example.com' },
+    ],
+  ])('is none for %s', (_name, headers: Record<string, string>) => {
+    expect(dmarcVerdict(headers, 'jane@example.com')).toBe('none')
+  })
+})
+
+describe('withoutQuotedReply', () => {
+  it('cuts the quoted thread under an "On ... wrote:" line', () => {
+    const body =
+      'Thanks, got it.\n\nOn Mon, Dec 14, 2026 at 9:00 AM Support <hello@example.test> wrote:\n> Your note is attached.'
+    expect(withoutQuotedReply(body)).toBe('Thanks, got it.')
+  })
+
+  it('cuts an "On ..." line that wraps before "wrote:"', () => {
+    const body =
+      'Still waiting.\n\nOn Mon, Dec 14, 2026 at 9:00 AM Support\n<hello@example.test> wrote:\n> Hi'
+    expect(withoutQuotedReply(body)).toBe('Still waiting.')
+  })
+
+  it('cuts an Outlook header block and drops quoted lines', () => {
+    const body =
+      'Please resend.\n> old line\n\nFrom: Support <hello@example.test>\nSent: Monday\nSubject: Note'
+    expect(withoutQuotedReply(body)).toBe('Please resend.')
+  })
+
+  it('keeps the whole body when cutting would leave nothing', () => {
+    expect(withoutQuotedReply('> only quoted')).toBe('> only quoted')
+  })
+})
+
+describe('replyMime', () => {
+  function decoded(raw: string): { headers: string[]; body: string } {
+    const text = Buffer.from(raw, 'base64url').toString('utf8')
+    const [head, encoded] = text.split('\r\n\r\n')
+    return {
+      headers: head.split('\r\n'),
+      body: Buffer.from(encoded.replace(/\r\n/g, ''), 'base64').toString('utf8'),
+    }
+  }
+
+  const reply = {
+    threadId: 'thread_1',
+    from: 'OnlineDoctorNote Support <demo@example.test>',
+    to: 'jane@example.com',
+    subject: 'Re: My note',
+    body: 'Hi Jane,\nYour note is attached ✓',
+    inReplyTo: '<abc@mail.example.com>',
+    references: '<first@mail.example.com> <abc@mail.example.com>',
+    sendKey: 'draft:case_1:2026-12-14T09:00:00.000Z',
+  }
+
+  it('writes a threaded plain text reply with the send key header', () => {
+    const { headers, body } = decoded(replyMime(reply))
+    expect(headers).toEqual([
+      'From: OnlineDoctorNote Support <demo@example.test>',
+      'To: jane@example.com',
+      'Subject: Re: My note',
+      'In-Reply-To: <abc@mail.example.com>',
+      'References: <first@mail.example.com> <abc@mail.example.com>',
+      'X-ODN-Send-Key: draft:case_1:2026-12-14T09:00:00.000Z',
+      'MIME-Version: 1.0',
+      'Content-Type: text/plain; charset=UTF-8',
+      'Content-Transfer-Encoding: base64',
+    ])
+    expect(body).toBe('Hi Jane,\r\nYour note is attached ✓')
+  })
+
+  it('leaves out threading headers it does not have', () => {
+    const { headers } = decoded(replyMime({ ...reply, inReplyTo: null, references: null }))
+    expect(headers.some((line) => /^(In-Reply-To|References):/.test(line))).toBe(false)
+  })
+
+  it('flattens line breaks in headers so a value cannot add a header', () => {
+    const { headers } = decoded(
+      replyMime({ ...reply, to: 'jane@example.com\r\nBcc: x@example.com' })
+    )
+    expect(headers).toContain('To: jane@example.com Bcc: x@example.com')
+    expect(headers.some((line) => line.startsWith('Bcc:'))).toBe(false)
+  })
+
+  it('encodes a subject that is not ASCII', () => {
+    const { headers } = decoded(replyMime({ ...reply, subject: 'Re: Nota médica' }))
+    expect(headers).toContain(
+      `Subject: =?UTF-8?B?${Buffer.from('Re: Nota médica').toString('base64')}?=`
+    )
+  })
+})
+
+describe('gmailClient', () => {
+  const account = {
+    mailbox: 'demo@example.test',
+    clientEmail: 'sa@example.test',
+    privateKey: 'KEY',
+  }
+  const fetchMock = vi.fn()
+
+  beforeEach(() => {
+    fetchMock.mockReset()
+    vi.stubGlobal('fetch', fetchMock)
+    jwt.scopes.length = 0
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  function json(status: number, body: unknown) {
+    return new Response(JSON.stringify(body), { status })
+  }
+
+  it('sends a reply in the thread with the send scope and returns the Gmail ids', async () => {
+    fetchMock.mockResolvedValueOnce(json(200, { id: 'sent_1', threadId: 'thread_1' }))
+    const sent = await gmailClient(account).send({
+      threadId: 'thread_1',
+      from: 'Support <demo@example.test>',
+      to: 'jane@example.com',
+      subject: 'Re: Hi',
+      body: 'Hello',
+      inReplyTo: null,
+      references: null,
+      sendKey: 'k',
+    })
+    expect(sent).toEqual({ id: 'sent_1', threadId: 'thread_1' })
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(url).toBe('https://gmail.googleapis.com/gmail/v1/users/me/messages/send')
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(String(init.body))).toMatchObject({ threadId: 'thread_1' })
+    expect(init.headers).toMatchObject({ authorization: 'Bearer token:gmail.send' })
+  })
+
+  it('marks a 4xx refusal as rejected and a 5xx as unknown', async () => {
+    const reply = {
+      threadId: 't',
+      from: 'a',
+      to: 'b@example.com',
+      subject: 's',
+      body: 'b',
+      inReplyTo: null,
+      references: null,
+      sendKey: 'k',
+    }
+    fetchMock.mockResolvedValueOnce(json(400, { error: 'bad' }))
+    await expect(gmailClient(account).send(reply)).rejects.toBeInstanceOf(GmailSendRejected)
+    fetchMock.mockResolvedValueOnce(json(503, { error: 'down' }))
+    const error = await gmailClient(account)
+      .send(reply)
+      .catch((thrown: unknown) => thrown)
+    expect(error).toBeInstanceOf(Error)
+    expect(error).not.toBeInstanceOf(GmailSendRejected)
+  })
+
+  it('reads history without a label filter and with the read-only scope', async () => {
+    fetchMock.mockResolvedValueOnce(
+      json(200, {
+        historyId: '12',
+        history: [{ messagesAdded: [{ message: { id: 'm1', labelIds: ['SENT'] } }] }],
+      })
+    )
+    const history = await gmailClient(account).listHistorySince('10')
+    expect(history).toEqual({ expired: false, historyId: '12', messageIds: ['m1'] })
+    const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit]
+    expect(new URL(url).searchParams.get('labelId')).toBeNull()
+    expect(init.headers).toMatchObject({ authorization: 'Bearer token:gmail.readonly' })
+  })
+
+  it('reads every message of a thread', async () => {
+    fetchMock.mockResolvedValueOnce(
+      json(200, {
+        messages: [
+          {
+            id: 'a',
+            threadId: 'thread_1',
+            internalDate: '1796467200000',
+            payload: { headers: [{ name: 'From', value: 'jane@example.com' }] },
+          },
+        ],
+      })
+    )
+    const thread = await gmailClient(account).getThread('thread_1')
+    expect(thread.map((email) => [email.id, email.fromAddress])).toEqual([
+      ['a', 'jane@example.com'],
+    ])
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      'https://gmail.googleapis.com/gmail/v1/users/me/threads/thread_1?format=full'
+    )
   })
 })

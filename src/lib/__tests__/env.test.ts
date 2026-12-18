@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   env,
+  gmailAgentMailbox,
   gmailPollMailbox,
   googleAdsAccount,
   serverEnvProblems,
@@ -172,6 +173,38 @@ describe('server env', () => {
     vi.stubEnv('GMAIL_SERVICE_ACCOUNT_KEY', JSON.stringify({ client_email: 'poller@example.test' }))
     expect(() => env.GMAIL_SERVICE_ACCOUNT_KEY).toThrow(
       'Environment variable GMAIL_SERVICE_ACCOUNT_KEY is invalid'
+    )
+  })
+
+  it('keeps the Gmail agent off until GMAIL_AGENT_ENABLED, then needs the mailbox and model key', () => {
+    const key = JSON.stringify({
+      type: 'service_account',
+      client_email: 'poller@example.test',
+      private_key: 'KEY',
+    })
+    vi.stubEnv('GMAIL_POLL_MAILBOX', 'demo@example.test')
+    vi.stubEnv('GMAIL_SERVICE_ACCOUNT_KEY', key)
+    expect(gmailAgentMailbox()).toBeNull()
+
+    vi.stubEnv('GMAIL_AGENT_ENABLED', 'true')
+    expect(() => gmailAgentMailbox()).toThrow(
+      'GMAIL_AGENT_ENABLED needs TELNYX_INFERENCE_API_KEY for the agent models'
+    )
+    expect(serverEnvProblems()).toEqual([
+      'GMAIL_AGENT_ENABLED needs TELNYX_INFERENCE_API_KEY for the agent models',
+    ])
+
+    vi.stubEnv('TELNYX_INFERENCE_API_KEY', 'telnyx_placeholder')
+    expect(gmailAgentMailbox()).toEqual({
+      mailbox: 'demo@example.test',
+      clientEmail: 'poller@example.test',
+      privateKey: 'KEY',
+    })
+
+    vi.stubEnv('GMAIL_POLL_MAILBOX', '')
+    vi.stubEnv('GMAIL_SERVICE_ACCOUNT_KEY', '')
+    expect(() => gmailAgentMailbox()).toThrow(
+      'GMAIL_AGENT_ENABLED needs GMAIL_POLL_MAILBOX and GMAIL_SERVICE_ACCOUNT_KEY'
     )
   })
 

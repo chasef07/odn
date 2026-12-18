@@ -2,7 +2,7 @@ import { NextRequest } from 'next/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GmailEmail } from '@/lib/gmail'
 
-const { gmail, mockGmailClient, mockFind, mockSave, mockStore } = vi.hoisted(() => {
+const { gmail, mockGmailClient, mockFind, mockSave, mockStore, mockImport } = vi.hoisted(() => {
   const gmail = {
     currentHistoryId: vi.fn(),
     listHistorySince: vi.fn(),
@@ -14,10 +14,19 @@ const { gmail, mockGmailClient, mockFind, mockSave, mockStore } = vi.hoisted(() 
     mockFind: vi.fn(),
     mockSave: vi.fn(),
     mockStore: vi.fn(),
+    mockImport: vi.fn(),
   }
 })
 
-vi.mock('@/lib/gmail', () => ({ gmailClient: mockGmailClient }))
+vi.mock('@/lib/gmail', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/gmail')>()),
+  gmailClient: mockGmailClient,
+}))
+
+vi.mock('@/lib/email-agent/gmail/import', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/email-agent/gmail/import')>()),
+  importPendingEmails: mockImport,
+}))
 
 vi.mock('@/db/support-email', () => ({
   findGmailHistoryId: mockFind,
@@ -54,15 +63,22 @@ function email(id: string, change: Partial<GmailEmail> = {}): GmailEmail {
   }
 }
 
-function stored(message: GmailEmail) {
+function stored(message: GmailEmail, status = 'SKIPPED') {
   return {
     gmailMessageId: message.id,
     gmailThreadId: message.threadId,
+    kind: 'PATIENT',
     fromAddress: message.fromAddress,
+    fromHeader: message.fromAddress,
     toAddress: message.toAddress,
     subject: message.subject,
     bodyText: message.bodyText,
+    rfcMessageId: null,
+    referencesHeader: null,
+    replyTo: null,
+    dmarc: 'none',
     receivedAt: message.receivedAt,
+    status,
   }
 }
 
@@ -158,7 +174,10 @@ describe('GET /api/cron/poll-gmail', () => {
       duplicates: 0,
       gone: 1,
       skipped: { bounce: 1, 'own-domain': 1 },
+      agent: false,
+      imported: null,
     })
+    expect(mockImport).not.toHaveBeenCalled()
     expect(gmail.listHistorySince).toHaveBeenCalledWith('5000')
     expect(mockStore.mock.calls).toEqual([[stored(customer)], [stored(second)]])
     expect(mockSave).toHaveBeenCalledExactlyOnceWith(mailbox, '5100')
@@ -223,5 +242,45 @@ describe('GET /api/cron/poll-gmail', () => {
     )
     expect(mockSave).toHaveBeenCalledExactlyOnceWith(mailbox, '9000')
     expect(gmail.getMessage).not.toHaveBeenCalled()
+  })
+
+  it('queues new emails and imports them into cases when the agent is on', async () => {
+    vi.stubEnv('GMAIL_AGENT_ENABLED', 'true')
+    vi.stubEnv('TELNYX_INFERENCE_API_KEY', 'telnyx_placeholder')
+    const summary = { imported: 1, skipped: 0, parked: 0, retrying: 0, sent: 1, sendFailures: 0 }
+    mockImport.mockResolvedValue(summary)
+    mockFind.mockResolvedValue('5000')
+    gmail.listHistorySince.mockResolvedValue({
+      expired: false,
+      historyId: '5100',
+      messageIds: ['m1'],
+    })
+    gmail.getMessage.mockResolvedValue(email('m1'))
+
+    const response = await poll()
+
+    await expect(response.json()).resolves.toMatchObject({
+      agent: true,
+      stored: 1,
+      imported: summary,
+    })
+    expect(mockStore).toHaveBeenCalledWith(stored(email('m1'), 'PENDING'))
+    expect(mockImport).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ gmail, mailbox, mail: expect.objectContaining({ mailbox }) })
+    )
+    expect(mockImport.mock.invocationCallOrder[0]).toBeGreaterThan(
+      mockSave.mock.invocationCallOrder[0]
+    )
+  })
+
+  it('fails the poll when the agent is on without its model key', async () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.stubEnv('GMAIL_AGENT_ENABLED', 'true')
+
+    const response = await poll()
+
+    expect(response.status).toBe(500)
+    expect(mockImport).not.toHaveBeenCalled()
+    expect(consoleError).toHaveBeenCalled()
   })
 })

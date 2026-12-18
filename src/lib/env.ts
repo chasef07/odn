@@ -74,6 +74,7 @@ const schema = {
   GOOGLE_ADS_QUOTA_PROJECT: nonEmpty.optional(),
   GMAIL_POLL_MAILBOX: z.email().optional(),
   GMAIL_SERVICE_ACCOUNT_KEY: serviceAccountKey.optional(),
+  GMAIL_AGENT_ENABLED: switchFlag.default(false),
   TELNYX_WEBHOOK_ENABLED: switchFlag.default(true),
   INTAKE_VALIDATION_ENFORCED: switchFlag.default(false),
 } satisfies Record<string, z.ZodType>
@@ -130,11 +131,24 @@ export function gmailPollMailbox(): GmailMailbox | null {
   return { mailbox, ...key }
 }
 
+export function gmailAgentMailbox(): GmailMailbox | null {
+  if (!env.GMAIL_AGENT_ENABLED) return null
+  const account = gmailPollMailbox()
+  if (!account) {
+    throw new Error('GMAIL_AGENT_ENABLED needs GMAIL_POLL_MAILBOX and GMAIL_SERVICE_ACCOUNT_KEY')
+  }
+  if (!env.TELNYX_INFERENCE_API_KEY) {
+    throw new Error('GMAIL_AGENT_ENABLED needs TELNYX_INFERENCE_API_KEY for the agent models')
+  }
+  return account
+}
+
 const checks: (() => unknown)[] = [
   ...names.filter((name) => name !== 'TELNYX_SMS_ENABLED').map((name) => () => read(name)),
   telnyxSmsSender,
   googleAdsAccount,
   gmailPollMailbox,
+  gmailAgentMailbox,
 ]
 
 export function serverEnvProblems(): string[] {
