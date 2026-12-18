@@ -87,9 +87,9 @@ export default async function InboxPage({ searchParams }: { searchParams: Search
 
   return (
     <AdminPageShell email={admin.email} back={{ href: '/admin', label: 'Back to Dashboard' }}>
-      <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-foreground text-2xl font-bold">Inbox</h1>
-        <div className="flex gap-4 text-sm">
+        <div className="flex items-center gap-4 text-sm">
           <Link href="/admin/changes" className="underline">
             Changes for Review
           </Link>
@@ -99,17 +99,16 @@ export default async function InboxPage({ searchParams }: { searchParams: Search
           <Link href="/admin/inbox/knowledge" className="underline">
             Knowledge base
           </Link>
+          <AgentPauseSwitch
+            paused={pause?.paused === true}
+            byline={
+              pause
+                ? `${pause.paused ? 'Paused' : 'Resumed'} by ${pause.setBy}, ${formatInstantET(instantOf(pause.setAt))}.`
+                : null
+            }
+          />
         </div>
       </div>
-
-      <AgentPauseSwitch
-        paused={pause?.paused === true}
-        byline={
-          pause
-            ? `${pause.paused ? 'Paused' : 'Resumed'} by ${pause.setBy}, ${formatInstantET(instantOf(pause.setAt))}.`
-            : null
-        }
-      />
 
       <InboxMetricsStrip
         window={window}
