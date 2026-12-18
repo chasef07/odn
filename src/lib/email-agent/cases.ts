@@ -1,4 +1,5 @@
 import { AGENT_SENDER, isTeamSender } from './senders'
+import { agentPause } from '@/db/email-agent-pause'
 import { recordCaseTurn, type CaseTransition, type RecordedTurn } from '@/db/support-case-lifecycle'
 import { findSupportCase, listCaseChangeRequests, listCaseMessages } from '@/db/support-cases'
 import type {
@@ -13,7 +14,7 @@ import { parseInstant } from '@/lib/dates'
 import { INTENT_TAGS, type GateConfig, type IntentTag } from '@/lib/email-agent/classify'
 import { autoSends } from './auto-send'
 import { processEmail } from './pipeline'
-import { REPLY_EFFECT, stepAfterReply } from './reply-effects'
+import { stepAfterReply } from './reply-effects'
 import { TEMPLATES, type TemplateId } from './templates'
 import type {
   CaseRequest,
@@ -69,10 +70,18 @@ export async function handleCaseMessage(
   const requests = existing ? toRequests(await listCaseChangeRequests(existing.id)) : []
   const caseState = existing ? toCaseState(existing, messages) : undefined
   const sentAt = receivedAt(message)
+  const hold: Hold = {
+    paused: (await agentPause())?.paused === true,
+    humanReplied: humanReplied(messages),
+  }
   const outcome = await processEmail(
     { ...message, history, requests, ...(caseState && { caseState }) },
     deps,
-    opts
+    {
+      ...opts,
+      acts: async (tag) =>
+        !hold.paused && (opts.drafts === false || (!hold.humanReplied && (await autoSends(tag)))),
+    }
   )
 
   if (opts.mode === 'dry-run') {
@@ -80,7 +89,7 @@ export async function handleCaseMessage(
   }
 
   const at = deps.now()
-  const draft = await draftsReply(outcome, existing, opts.drafts !== false)
+  const draft = await draftsReply(outcome, existing, opts.drafts !== false, hold)
   const recorded = await recordCaseTurn(
     existing
       ? { caseId: existing.id }
@@ -94,6 +103,7 @@ export async function handleCaseMessage(
         subject: replySubject(message.subject),
         body: outcome.reply.text,
         sentAt: at,
+        templateId: outcome.reply.templateId,
       },
       request: outcome.queue && { ...outcome.queue, proposed: asJson(outcome.queue.proposed) },
       step: caseStep(outcome, draft),
@@ -123,23 +133,33 @@ export function caseStep(outcome: Outcome, drafted: boolean): CaseTransition {
   return STEP_FOR[outcome.patientCase.status]
 }
 
-export function stepAfterDraft(messages: SupportCaseMessage[]): CaseTransition | null {
-  const last = messages.findLast((message) => message.outcome !== null)?.outcome
-  const outcome = isRecord(last) ? last : {}
-  if (outcome.queue) return null
-  const reply = isRecord(outcome.reply) ? outcome.reply.templateId : null
-  return isTemplateId(reply) ? stepAfterReply(reply) : null
+export function stepAfterDraft(
+  templateId: string | null,
+  requests: Pick<ChangeRequest, 'status'>[]
+): CaseTransition | null {
+  if (requests.some((request) => request.status === 'PENDING')) return null
+  return isTemplateId(templateId) ? stepAfterReply(templateId) : null
+}
+
+export type Hold = { paused: boolean; humanReplied: boolean }
+
+export function humanReplied(messages: SupportCaseMessage[]): boolean {
+  return messages.some((message) => message.direction === 'OUTBOUND' && isTeamSender(message.from))
 }
 
 export async function draftsReply(
   outcome: Outcome,
   existing: SupportCase | null,
-  drafts: boolean
+  drafts: boolean,
+  hold: Hold
 ): Promise<boolean> {
-  if (!outcome.reply || !drafts || outcome.toJason?.reason === 'emergency') return false
-  if (existing?.status === 'NEEDS_HUMAN') return true
-  if (outcome.queue || outcome.toJason) return true
-  if (REPLY_EFFECT[outcome.reply.templateId] === 'queues') return true
+  if (!outcome.reply) return false
+  if (hold.paused) return true
+  if (!drafts) return false
+  if (outcome.toJason?.reason === 'emergency') return false
+  if (hold.humanReplied || existing?.status === 'NEEDS_HUMAN') return true
+  if (outcome.toJason || outcome.queue?.kind === 'REVIEW') return true
+  if (outcome.actions.some((action) => action.executed === false)) return true
   const tag = outcome.workflow?.tag ?? null
   return tag === null || !(await autoSends(tag))
 }
@@ -170,12 +190,17 @@ export function toCaseState(found: SupportCase, messages: SupportCaseMessage[]):
   const last = messages.findLast((message) => message.outcome !== null)?.outcome
   const outcome = isRecord(last) ? last : {}
   const workflow = isRecord(outcome.workflow) ? outcome.workflow.tag : null
-  const reply = isRecord(outcome.reply) ? outcome.reply.templateId : null
+  const reply = replyTemplate(outcome)
   return {
     status: found.status,
     tag: INTENT_TAGS.find((tag): tag is IntentTag => tag === workflow) ?? null,
     lastReply: isTemplateId(reply) ? reply : null,
+    clarified: messages.some((message) => replyTemplate(message.outcome) === 'clarify'),
   }
+}
+
+function replyTemplate(outcome: unknown): unknown {
+  return isRecord(outcome) && isRecord(outcome.reply) ? outcome.reply.templateId : null
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

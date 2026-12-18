@@ -3,12 +3,13 @@ import type { InboxCase } from '@/db/support-inbox'
 import type { SupportCaseMessage } from '@/db/types'
 import {
   bucketActive,
+  caseLine,
   caseTag,
   flaggedReply,
   handOffLabel,
   handOffReason,
-  lastAgentAction,
   parseTab,
+  plannedActions,
   requestChanges,
   storedOutcome,
   waitingOnJason,
@@ -28,6 +29,7 @@ function found(id: string, change: Partial<InboxCase> = {}): InboxCase {
     draftSubject: null,
     draftBody: null,
     draftedAt: null,
+    draftTemplateId: null,
     closedAt: null,
     createdAt: t(0),
     updatedAt: t(1),
@@ -119,12 +121,14 @@ describe('handOffLabel', () => {
     expect(handOffLabel(reason)).toBe(label)
   })
 
-  it('never shows the raw reason in the last agent action', () => {
+  it('never shows the raw reason in the case line', () => {
     expect(
-      lastAgentAction(found('a', { lastOutcome: { actions: [], ...handedOff('knowledge gap') } }))
-    ).toBe('handed off: Not in knowledge base')
+      caseLine(found('a', { lastOutcome: { actions: [], ...handedOff('knowledge gap') } }))
+    ).toBe('Needs a look: Not in knowledge base')
   })
 })
+
+const NO_DRAFT = { draftBody: null, draftTemplateId: null }
 
 describe('flaggedReply', () => {
   const message = (id: string, change: Partial<SupportCaseMessage>): SupportCaseMessage => ({
@@ -137,6 +141,7 @@ describe('flaggedReply', () => {
     sentAt: t(0),
     outcome: null,
     writtenBy: null,
+    templateId: null,
     createdAt: t(0),
     ...change,
   })
@@ -149,7 +154,7 @@ describe('flaggedReply', () => {
   ]
 
   it('reads a sent agent reply with the turn that wrote it', () => {
-    expect(flaggedReply({ draftBody: null }, messages, 'sent')).toEqual({
+    expect(flaggedReply(NO_DRAFT, messages, 'sent')).toEqual({
       messageId: 'sent',
       replyBody: 'sent',
       tag: 'note_status',
@@ -158,7 +163,9 @@ describe('flaggedReply', () => {
   })
 
   it('reads the draft with the latest turn', () => {
-    expect(flaggedReply({ draftBody: 'Draft text' }, messages, null)).toEqual({
+    expect(
+      flaggedReply({ draftBody: 'Draft text', draftTemplateId: null }, messages, null)
+    ).toEqual({
       messageId: null,
       replyBody: 'Draft text',
       tag: 'note_status',
@@ -166,12 +173,19 @@ describe('flaggedReply', () => {
     })
   })
 
+  it('prefers the template stored on the draft or the sent message', () => {
+    const draft = { draftBody: 'Draft text', draftTemplateId: 'decision_note_updated' }
+    expect(flaggedReply(draft, messages, null)?.templateId).toBe('decision_note_updated')
+    const stored = [...messages, message('decided', { templateId: 'decision_refund_issued' })]
+    expect(flaggedReply(NO_DRAFT, stored, 'decided')?.templateId).toBe('decision_refund_issued')
+  })
+
   it('refuses a team reply, a patient message, an unknown id and a missing draft', () => {
-    expect(flaggedReply({ draftBody: null }, messages, 'team')).toBeNull()
-    expect(flaggedReply({ draftBody: null }, messages, 'in')).toBeNull()
-    expect(flaggedReply({ draftBody: null }, messages, 'nope')).toBeNull()
-    expect(flaggedReply({ draftBody: null }, messages, 'edited')).toBeNull()
-    expect(flaggedReply({ draftBody: null }, messages, null)).toBeNull()
+    expect(flaggedReply(NO_DRAFT, messages, 'team')).toBeNull()
+    expect(flaggedReply(NO_DRAFT, messages, 'in')).toBeNull()
+    expect(flaggedReply(NO_DRAFT, messages, 'nope')).toBeNull()
+    expect(flaggedReply(NO_DRAFT, messages, 'edited')).toBeNull()
+    expect(flaggedReply(NO_DRAFT, messages, null)).toBeNull()
   })
 })
 
@@ -193,16 +207,54 @@ describe('reading the last agent turn', () => {
     expect(caseTag(found('a'))).toBeNull()
   })
 
-  it('summarises the actions, queue item, reply or draft and hand-off', () => {
-    expect(lastAgentAction(found('a', { lastOutcome: outcome }))).toBe(
-      'resend_note · queued DATES · replied note_resent · handed off: Order status needs a look'
+  it('says in plain words what waits on the team or what the agent did', () => {
+    expect(caseLine(found('a', { lastOutcome: outcome, decisions: 1 }))).toBe(
+      'Waiting on your decision: date change'
     )
-    expect(lastAgentAction(found('a', { lastOutcome: outcome, draftedAt: t(1) }))).toContain(
-      'drafted note_resent'
+    expect(caseLine(found('a', { lastOutcome: { queue: { kind: 'REVIEW' } }, decisions: 1 }))).toBe(
+      'Waiting on your decision'
     )
-    expect(lastAgentAction(found('a', { lastOutcome: { actions: [] } }))).toBe('No action')
-    expect(lastAgentAction(found('a'))).toBe('No agent turn yet')
+    expect(caseLine(found('a', { lastOutcome: outcome }))).toBe(
+      'Needs a look: Order status needs a look'
+    )
+    expect(
+      caseLine(found('a', { lastOutcome: outcome, status: 'WAITING_PATIENT', draftedAt: t(1) }))
+    ).toBe('Draft ready')
+    expect(
+      caseLine(found('a', { draftedAt: t(1), draftTemplateId: 'ask_reference', lastOutcome: null }))
+    ).toBe('Draft ready: asked for the reference number')
+    const sent = {
+      actions: [
+        { name: 'resendNote', executed: true },
+        { name: 'reissueNote', executed: false },
+        { name: 'resendNote', executed: true, error: 'failed' },
+      ],
+      reply: { templateId: 'note_resent' },
+    }
+    expect(caseLine(found('a', { lastOutcome: sent }))).toBe('Resent the note · Sent: note resent')
+    expect(caseLine(found('a', { lastOutcome: { actions: [] } }))).toBe(
+      'No reply from the agent yet'
+    )
+    expect(caseLine(found('a'))).toBe('No reply from the agent yet')
     expect(handOffReason(found('a', { lastOutcome: { toJason: null } }))).toBeNull()
+  })
+
+  it('warns about each action the reply promises but the agent did not run', () => {
+    expect(
+      plannedActions({
+        actions: [
+          { name: 'resendNote', executed: false },
+          { name: 'reissueNote', executed: true },
+          { name: 'unknown', executed: false },
+        ],
+      })
+    ).toEqual([
+      {
+        name: 'resendNote',
+        warning: 'This reply says the note was resent, but the agent did not resend it.',
+      },
+    ])
+    expect(plannedActions(null)).toEqual([])
   })
 
   it('accepts only a stored outcome with a safety score, an intent verdict and actions', () => {

@@ -67,6 +67,13 @@ const EQUIVALENT = [
       'run_after is compared with a Date taken while the query is built, so no stored row can equal it and <= selects the same rows as <.',
   },
   {
+    module: 'support-case-lifecycle',
+    function: 'requests',
+    mutation: 'add PENDING to status list: [NEEDS_INFO]',
+    reason:
+      'answered writes PENDING with decided_by and decided_at null, which a PENDING request already holds: every decision that leaves PENDING sets them, and only answered returns to PENDING.',
+  },
+  {
     module: 'submissions',
     function: 'findSmsSupportSubmissionCandidatesForPhone',
     mutation:

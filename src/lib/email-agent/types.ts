@@ -32,6 +32,7 @@ export type CaseState = {
   status: SupportCaseStatus
   tag: IntentTag | null
   lastReply: TemplateId | null
+  clarified: boolean
 }
 
 export type EmailAttachment = { id: string; filename: string; contentType: string }

@@ -10,6 +10,7 @@ const db = vi.hoisted(() => ({
   tagVolume: vi.fn(),
   listKnowledgeGaps: vi.fn(),
   listAgentReplyFlags: vi.fn(),
+  agentPause: vi.fn(),
 }))
 
 vi.mock('@/lib/admin-session', () => ({
@@ -17,7 +18,12 @@ vi.mock('@/lib/admin-session', () => ({
 }))
 vi.mock('@/components/admin/LogoutButton', () => ({ LogoutButton: () => null }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
-vi.mock('@/app/admin/cases/actions', () => ({ resolveGap: vi.fn(), answerGap: vi.fn() }))
+vi.mock('@/app/admin/cases/actions', () => ({
+  resolveGap: vi.fn(),
+  answerGap: vi.fn(),
+  setAgentPaused: vi.fn(),
+}))
+vi.mock('@/db/email-agent-pause', () => ({ agentPause: db.agentPause }))
 vi.mock('@/db/support-inbox', () => db)
 vi.mock('@/db/knowledge-gaps', () => ({ listKnowledgeGaps: db.listKnowledgeGaps }))
 vi.mock('@/db/agent-reply-flags', () => ({ listAgentReplyFlags: db.listAgentReplyFlags }))
@@ -36,6 +42,7 @@ function found(id: string, change: Partial<InboxCase> = {}): InboxCase {
     draftSubject: null,
     draftBody: null,
     draftedAt: null,
+    draftTemplateId: null,
     closedAt: null,
     createdAt: at,
     updatedAt: at,
@@ -63,13 +70,17 @@ beforeEach(() => {
     found('doctor', {
       status: 'WAITING_DOCTOR',
       decisions: 1,
-      lastOutcome: { workflow: { tag: 'date_change' }, queue: { kind: 'DATES' }, actions: [] },
+      lastOutcome: { workflow: { tag: 'dates_wrong' }, queue: { kind: 'DATES' }, actions: [] },
     }),
     found('urgent', {
       status: 'WAITING_DOCTOR',
       lastOutcome: { toJason: { reason: 'emergency' }, actions: [] },
     }),
-    found('drafted', { status: 'WAITING_PATIENT', draftedAt: at }),
+    found('drafted', {
+      status: 'WAITING_PATIENT',
+      draftedAt: at,
+      draftTemplateId: 'ask_reference',
+    }),
     found('patient', { status: 'WAITING_PATIENT' }),
     found('open'),
   ])
@@ -87,10 +98,25 @@ beforeEach(() => {
       templateId: 'note_resent',
       reason: 'WRONG_TONE',
       note: 'Too stiff for a worried patient',
+      suggestedBody: null,
+      flaggedBy: 'doctor@example.test',
+      createdAt: at,
+    },
+    {
+      id: 'flag_2',
+      caseId: 'open',
+      messageId: 'm2',
+      replyBody: 'We have resent your note.',
+      tag: 'note_status',
+      templateId: 'note_resent',
+      reason: 'WORDING',
+      note: '',
+      suggestedBody: 'We just sent your note again.',
       flaggedBy: 'doctor@example.test',
       createdAt: at,
     },
   ])
+  db.agentPause.mockResolvedValue(null)
   db.listKnowledgeGaps.mockResolvedValue([
     { id: 'gap_1', caseId: 'open', question: 'Can I pay by PayPal?', createdAt: at },
   ])
@@ -100,6 +126,16 @@ const rows = (page: HTMLElement) =>
   [...page.querySelectorAll('ul a[href^="/admin/cases/"]')].map((a) => a.getAttribute('href'))
 
 describe('inbox page', () => {
+  it('shows the pause switch with who paused the agent and when', async () => {
+    expect((await render()).textContent).toContain('The agent is running.')
+    db.agentPause.mockResolvedValue({ paused: true, setBy: 'doctor@example.test', setAt: at })
+    const page = await render()
+    const pause = page.querySelector('section[aria-label="Agent pause"]')?.textContent
+    expect(pause).toContain('The agent is paused.')
+    expect(pause).toContain('doctor@example.test')
+    expect(pause).toContain('Resume the agent')
+  })
+
   it('opens on Decisions with counts on every tab, and splits what needs Jason', async () => {
     const page = await render()
 
@@ -114,22 +150,24 @@ describe('inbox page', () => {
       'Open (1)',
       'Closed (1)',
       'Knowledge gaps (1)',
-      'Agent feedback (1)',
+      'Agent feedback (2)',
     ])
     expect(rows(page)).toEqual(['/admin/cases/doctor'])
-    expect(page.textContent).toContain('1 decision')
-    expect(page.textContent).toContain('queued DATES')
-    expect(page.textContent).toContain('date_change')
+    expect(page.textContent).toContain('Waiting on your decision: date change')
+    expect(page.textContent).not.toContain('queued DATES')
+    expect(page.textContent).not.toContain('dates_wrong')
     expect(page.textContent).toContain('Patient: latest from doctor')
   })
 
   it('shows drafts and flagged hand-offs on their own tabs, with a human reason', async () => {
-    expect(rows(await render({ tab: 'drafts' }))).toEqual(['/admin/cases/drafted'])
+    const drafts = await render({ tab: 'drafts' })
+    expect(rows(drafts)).toEqual(['/admin/cases/drafted'])
+    expect(drafts.textContent).toContain('Draft ready: asked for the reference number')
     const flagged = await render({ tab: 'flagged' })
     expect(rows(flagged)).toEqual(['/admin/cases/urgent'])
     expect(flagged.textContent).toContain('URGENT')
     expect(flagged.textContent).toContain('Emergency')
-    expect(flagged.textContent).not.toContain('emergency')
+    expect(flagged.querySelector('ul')?.textContent).not.toContain('emergency')
   })
 
   it('lists flagged agent replies with the reply, tag and Jason’s note', async () => {
@@ -138,8 +176,11 @@ describe('inbox page', () => {
     expect(page.textContent).toContain('Wrong tone')
     expect(page.textContent).toContain('Too stiff for a worried patient')
     expect(page.textContent).toContain('We have resent your note.')
-    expect(page.textContent).toContain('note_resent')
-    expect(rows(page)).toEqual(['/admin/cases/open'])
+    expect(page.textContent).toContain('note resent')
+    expect(page.textContent).not.toContain('note_resent')
+    expect(page.textContent).toContain('Suggested wording')
+    expect(page.textContent).toContain('We just sent your note again.')
+    expect(rows(page)).toEqual(['/admin/cases/open', '/admin/cases/open'])
   })
 
   it('shows the metrics strip for the chosen window', async () => {
@@ -151,7 +192,7 @@ describe('inbox page', () => {
     expect(strip).toContain('Open cases5')
     expect(strip).toContain('Waiting on Jason3')
     expect(strip).toContain('1h 30m')
-    expect(strip).toContain('note_status 7')
+    expect(strip).toContain('Where is my note 7')
     expect(db.closedMetrics).toHaveBeenCalledWith(db.tagVolume.mock.calls[0][0])
   })
 

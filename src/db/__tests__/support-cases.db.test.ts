@@ -2,14 +2,16 @@ import { describe, expect, it } from 'vitest'
 import { db } from '../pool'
 import { sql } from '../sql'
 import { insert, selectAll, set } from '../table'
-import { changeRequests, supportCaseMessages } from '../tables'
+import { changeRequests, replacedDrafts, supportCaseMessages } from '../tables'
 import {
   addCaseMessage,
+  findChangeRequest,
   findSupportCase,
   listCaseChangeRequests,
   listCaseMessages,
   listChangeRequests,
   listDecidedChangeRequests,
+  listReplacedDrafts,
 } from '../support-cases'
 import { openSupportCase } from '../support-case-lifecycle'
 import type { ChangeRequest, ChangeRequestStatus } from '../types'
@@ -86,6 +88,7 @@ describe('addCaseMessage and listCaseMessages', () => {
       sentAt: new Date('2026-12-01T15:00:00.000Z'),
       outcome: null,
       writtenBy: null,
+      templateId: null,
       createdAt: expect.any(Date),
     })
     expect(await listCaseMessages(one.id)).toEqual([earlier, later])
@@ -180,5 +183,43 @@ describe('listDecidedChangeRequests', () => {
 
     expect(await listDecidedChangeRequests(10)).toEqual([declined, approved, oldest])
     expect(await listDecidedChangeRequests(2)).toEqual([declined, approved])
+  })
+})
+
+describe('findChangeRequest', () => {
+  it('finds one request by id', async () => {
+    const opened = await openCase()
+    const wanted = await request(opened.id, 'PENDING', at)
+    await request(opened.id, 'PENDING', at)
+
+    expect(await findChangeRequest(wanted.id)).toEqual(wanted)
+    expect(await findChangeRequest('missing')).toBeNull()
+  })
+})
+
+describe('listReplacedDrafts', () => {
+  it("lists one case's replaced drafts, oldest replacement first", async () => {
+    const opened = await openCase()
+    const other = await openCase()
+    const draft = (caseId: string, body: string, minute: number, draftMinute = 0) =>
+      db.one(
+        sql`${insert(replacedDrafts, {
+          caseId,
+          subject: 'Re: Note',
+          body,
+          templateId: null,
+          draftedAt: new Date(at.getTime() + draftMinute * 60_000),
+          replacedAt: new Date(at.getTime() + minute * 60_000),
+          reason: 'REDRAFTED',
+          replacedBy: null,
+        })} RETURNING ${selectAll(replacedDrafts)}`
+      )
+    const second = await draft(opened.id, 'second', 2)
+    const first = await draft(opened.id, 'first', 1)
+    const tieLate = await draft(opened.id, 'tie late', 3, 2)
+    const tieEarly = await draft(opened.id, 'tie early', 3, 1)
+    await draft(other.id, 'elsewhere', 0)
+
+    expect(await listReplacedDrafts(opened.id)).toEqual([first, second, tieEarly, tieLate])
   })
 })

@@ -70,7 +70,7 @@ export async function runConversation(
   const turns: TurnCheck[] = []
   let caseId: string | null = null
   const today = todayET(now())
-  for (const [index, scripted] of conversation.turns.entries()) {
+  for (const scripted of conversation.turns) {
     const turn = renderTurn(scripted, today)
     if (turn.decideBefore && caseId) await decidePending(caseId, turn.decideBefore, opts.adminId)
     if (turn.teamReplyBefore && caseId)
@@ -85,7 +85,7 @@ export async function runConversation(
     const result = await runPlaygroundTurn(caseId, message, {
       mode: opts.mode ?? 'live',
       models: opts.modelsFor?.(turn),
-      drafts: index === conversation.turns.length - 1,
+      drafts: false,
     })
     const actual = result.ok ? actualOf(result) : null
     turns.push({

@@ -377,6 +377,7 @@ export type SupportCase = {
   draftSubject: string | null
   draftBody: string | null
   draftedAt: Date | null
+  draftTemplateId: string | null
   closedAt: Date | null
   createdAt: Date
   updatedAt: Date
@@ -397,6 +398,7 @@ export type SupportCaseMessage = {
   sentAt: Date
   outcome: JsonValue | null
   writtenBy: string | null
+  templateId: string | null
   createdAt: Date
 }
 
@@ -467,7 +469,16 @@ export const AGENT_REPLY_FLAG_REASONS = [
   'WRONG_TONE',
   'SHOULD_HAND_OFF',
   'OTHER',
+  'WORDING',
+  'EDITED',
 ] as const
+
+export const ADMIN_FLAG_REASONS = [
+  'WRONG_INFO',
+  'WRONG_TONE',
+  'SHOULD_HAND_OFF',
+  'OTHER',
+] as const satisfies readonly AgentReplyFlagReason[]
 
 export type AgentReplyFlagReason = (typeof AGENT_REPLY_FLAG_REASONS)[number]
 
@@ -480,6 +491,36 @@ export type AgentReplyFlag = {
   templateId: string | null
   reason: AgentReplyFlagReason
   note: string
+  suggestedBody: string | null
   flaggedBy: string
   createdAt: Date
+}
+
+export type EmailAgentPause = {
+  id: boolean
+  paused: boolean
+  setBy: string
+  setAt: Date
+}
+
+export const REPLACED_DRAFT_REASONS = [
+  'REDRAFTED',
+  'AGENT_SENT',
+  'TEAM_REPLIED',
+  'DISCARDED',
+  'CLOSED',
+] as const
+
+export type ReplacedDraftReason = (typeof REPLACED_DRAFT_REASONS)[number]
+
+export type ReplacedDraft = {
+  id: string
+  caseId: string
+  subject: string
+  body: string
+  templateId: string | null
+  draftedAt: Date
+  replacedAt: Date
+  reason: ReplacedDraftReason
+  replacedBy: string | null
 }

@@ -3,6 +3,7 @@ import { BANNED_PROMISES } from '../banned-promises'
 import { DRAFT, TEMPLATES, renderTemplate, type TemplateId } from '../templates'
 
 const MENTIONS_REFUND: TemplateId[] = [
+  'decision_refund_issued',
   'ask_refund_reason',
   'queued_refund',
   'queued_refund_duplicate',

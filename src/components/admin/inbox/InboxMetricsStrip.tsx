@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import type { ClosedMetrics, TagVolume } from '@/db/support-inbox'
 import { formatSeconds } from '@/lib/dates'
+import { tagLabel } from '@/lib/email-agent/labels'
 
 export type InboxWindow = 'today' | '7d'
 
@@ -69,10 +70,10 @@ export function InboxMetricsStrip({
         />
       </div>
       <p className="text-muted-foreground mt-2 text-xs">
-        Emails by tag:{' '}
+        Emails by topic:{' '}
         {volume.length === 0
           ? 'none'
-          : volume.map((entry) => `${entry.tag} ${entry.turns}`).join(' · ')}
+          : volume.map((entry) => `${tagLabel(entry.tag) ?? 'Other'} ${entry.turns}`).join(' · ')}
       </p>
     </section>
   )

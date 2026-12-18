@@ -1,11 +1,10 @@
 import Link from 'next/link'
-import { ClipboardCheck, Inbox, Mail, MessageSquare, Search, Sparkles } from 'lucide-react'
+import { ClipboardCheck, Inbox, MessageSquare, Search, Sparkles } from 'lucide-react'
 import { AdminStats } from '@/components/admin/AdminStats'
 import { Button } from '@/components/ui/button'
 import { LogoutButton } from '@/components/admin/LogoutButton'
 import { getDashboardStats } from '@/app/admin/_actions/queues'
 import { requireAdminSession } from '@/lib/admin-session'
-import { env } from '@/lib/env'
 
 export default async function AdminDashboardPage() {
   const admin = await requireAdminSession()
@@ -80,14 +79,6 @@ export default async function AdminDashboardPage() {
                   Ask
                 </Button>
               </Link>
-              {env.EMAIL_AGENT_PLAYGROUND && (
-                <Link href="/admin/email-agent">
-                  <Button variant="outline" className="w-full gap-2 sm:w-auto">
-                    <Mail data-icon="inline-start" />
-                    Email agent playground
-                  </Button>
-                </Link>
-              )}
               <Link href="/admin/inbox">
                 <Button variant="outline" className="w-full gap-2 sm:w-auto">
                   <Inbox data-icon="inline-start" />

@@ -7,6 +7,8 @@ import {
   type AgentThread,
   type ChangeRequest,
   type AgentReplyFlag,
+  type EmailAgentPause,
+  type ReplacedDraft,
   type EmailAgentAutoSend,
   type KnowledgeEntryRow,
   type FunnelStepRecord,
@@ -336,6 +338,7 @@ export const supportCases = defineTable<SupportCase>('support_cases', {
   draftSubject: nullable('draft_subject', 'text'),
   draftBody: nullable('draft_body', 'text'),
   draftedAt: nullable('drafted_at', 'timestamp'),
+  draftTemplateId: nullable('draft_template_id', 'text'),
   closedAt: nullable('closed_at', 'timestamp'),
   createdAt: col('created_at', 'timestamp'),
   updatedAt: col('updated_at', 'timestamp'),
@@ -351,6 +354,7 @@ export const supportCaseMessages = defineTable<SupportCaseMessage>('support_case
   sentAt: col('sent_at', 'timestamp'),
   outcome: nullableJson('outcome'),
   writtenBy: nullable('written_by', 'text'),
+  templateId: nullable('template_id', 'text'),
   createdAt: col('created_at', 'timestamp'),
 })
 
@@ -404,8 +408,28 @@ export const agentReplyFlags = defineTable<AgentReplyFlag>('agent_reply_flags', 
   templateId: nullable('template_id', 'text'),
   reason: col('reason', 'text'),
   note: col('note', 'text'),
+  suggestedBody: nullable('suggested_body', 'text'),
   flaggedBy: col('flagged_by', 'text'),
   createdAt: col('created_at', 'timestamp'),
+})
+
+export const emailAgentPause = defineTable<EmailAgentPause>('email_agent_pause', {
+  id: col('id', 'bool'),
+  paused: col('paused', 'bool'),
+  setBy: col('set_by', 'text'),
+  setAt: col('set_at', 'timestamp'),
+})
+
+export const replacedDrafts = defineTable<ReplacedDraft>('replaced_drafts', {
+  id: uuid('id'),
+  caseId: col('case_id', 'text'),
+  subject: col('subject', 'text'),
+  body: col('body', 'text'),
+  templateId: nullable('template_id', 'text'),
+  draftedAt: col('drafted_at', 'timestamp'),
+  replacedAt: col('replaced_at', 'timestamp'),
+  reason: col('reason', 'text'),
+  replacedBy: nullable('replaced_by', 'text'),
 })
 
 export const tables = {
@@ -436,4 +460,6 @@ export const tables = {
   emailAgentAutoSend,
   knowledgeEntries,
   agentReplyFlags,
+  emailAgentPause,
+  replacedDrafts,
 }

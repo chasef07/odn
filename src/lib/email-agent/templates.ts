@@ -16,7 +16,7 @@ export const SIGN_OFFS: Record<Language, string> = {
 
 export const TEMPLATES = {
   emergency: {
-    body: "We're concerned about what you shared. If you or someone else is in danger, please call 911 right away. If you're having thoughts of harming yourself or are in a mental-health crisis, call or text 988 to reach the Suicide and Crisis Lifeline, any time of day.\n\nA member of our team will follow up with you as soon as possible.",
+    body: "We're concerned about what you shared. If you or someone else is in danger, please go to the closest Emergency Room or call 911 right away. If you're having thoughts of harming yourself, here is an excellent resource: Dial 988 from your phone or visit https://988lifeline.org.\n\nA member of our team will follow up with you as soon as possible.",
     status: DRAFT,
   },
   note_resent: {
@@ -147,6 +147,10 @@ export const TEMPLATES = {
     body: 'We are not able to include accommodations or restrictions as requested. Please let us know if you would still like a note or prefer a refund.',
     status: DRAFT,
   },
+  note_kept: {
+    body: "Thank you for letting us know. We'll keep your note as it is, without accommodations or restrictions.",
+    status: DRAFT,
+  },
   denied_restate: {
     body: "Thank you for following up. We're sorry, but the doctor was not able to issue a note for this request. {reason}\n\nWe understand this isn't the answer you were hoping for, and we appreciate your understanding.",
     status: DRAFT,
@@ -189,6 +193,26 @@ export const TEMPLATES = {
   },
   request_approved: {
     body: "We already have this request, and our team has reviewed and approved it. We'll email you with the next steps.",
+    status: DRAFT,
+  },
+  info_received: {
+    body: "Thank you for your answer. We've passed it to the doctor, who will continue reviewing your request. We'll email you once the doctor has reviewed it.",
+    status: DRAFT,
+  },
+  decision_needs_info: {
+    body: 'The doctor reviewed your request and needs additional information.\n\n{question}\n\nPlease let us know.',
+    status: DRAFT,
+  },
+  decision_note_updated: {
+    body: 'The doctor is sending an updated note now.',
+    status: DRAFT,
+  },
+  decision_dates_declined: {
+    body: 'Unfortunately the doctor is not able to change the dates on your note at this time. We apologize for any inconvenience.',
+    status: DRAFT,
+  },
+  decision_refund_issued: {
+    body: 'We have issued your refund and voided the note.',
     status: DRAFT,
   },
   request_declined: {

@@ -1,5 +1,6 @@
 import type { InboxCase } from '@/db/support-inbox'
 import type { AgentReplyFlagReason, SupportCase, SupportCaseMessage } from '@/db/types'
+import { ACTION_LABELS, REQUEST_KIND_LABELS, templateLabel } from './labels'
 import { AGENT_SENDER } from './senders'
 import type { Outcome } from './types'
 
@@ -66,6 +67,8 @@ export const FLAG_REASON_LABELS: Record<AgentReplyFlagReason, string> = {
   WRONG_TONE: 'Wrong tone',
   SHOULD_HAND_OFF: 'Should have handed off',
   OTHER: 'Other',
+  WORDING: 'Suggested wording',
+  EDITED: 'Edited before sending',
 }
 
 export function handOffLabel(reason: string): string {
@@ -87,23 +90,52 @@ export function caseTag(found: { lastOutcome: unknown }): string | null {
   return typeof tag === 'string' ? tag : null
 }
 
-export function lastAgentAction(found: Pick<InboxCase, 'lastOutcome' | 'draftedAt'>): string {
+function kindLabel(kind: unknown): string | null {
+  return typeof kind === 'string' && Object.hasOwn(REQUEST_KIND_LABELS, kind)
+    ? REQUEST_KIND_LABELS[kind as keyof typeof REQUEST_KIND_LABELS]
+    : null
+}
+
+export function caseLine(
+  found: Pick<InboxCase, 'lastOutcome' | 'draftedAt' | 'draftTemplateId' | 'decisions' | 'status'>
+): string {
   const outcome = record(found.lastOutcome)
-  if (!outcome) return 'No agent turn yet'
-  const parts: string[] = []
-  const actions = Array.isArray(outcome.actions) ? outcome.actions : []
-  for (const action of actions) {
-    const name = record(action)?.name
-    if (typeof name === 'string') parts.push(name)
+  if (found.decisions > 0) {
+    const kind = kindLabel(record(outcome?.queue)?.kind)
+    return kind && kind !== REQUEST_KIND_LABELS.REVIEW
+      ? `Waiting on your decision: ${kind}`
+      : 'Waiting on your decision'
   }
-  const queued = record(outcome.queue)?.kind
-  if (typeof queued === 'string') parts.push(`queued ${queued}`)
-  const reply = record(outcome.reply)?.templateId
-  if (typeof reply === 'string')
-    parts.push(found.draftedAt ? `drafted ${reply}` : `replied ${reply}`)
   const reason = handOffReason(found)
-  if (reason) parts.push(`handed off: ${handOffLabel(reason)}`)
-  return parts.length > 0 ? parts.join(' · ') : 'No action'
+  if (reason && found.status !== 'WAITING_PATIENT') return `Needs a look: ${handOffLabel(reason)}`
+  if (found.draftedAt) {
+    const label = templateLabel(found.draftTemplateId)
+    return label ? `Draft ready: ${label}` : 'Draft ready'
+  }
+  if (!outcome) return 'No reply from the agent yet'
+  const done = (Array.isArray(outcome.actions) ? outcome.actions : []).flatMap((action) => {
+    const ran = record(action)
+    const label = typeof ran?.name === 'string' ? ACTION_LABELS[ran.name] : undefined
+    return label && ran?.executed === true && !ran.error ? [label.done] : []
+  })
+  const templateId = record(outcome.reply)?.templateId
+  const label = templateLabel(typeof templateId === 'string' ? templateId : null)
+  const sent = label ? [`Sent: ${label}`] : []
+  const parts = [...done, ...sent]
+  return parts.length > 0 ? parts.join(' · ') : 'No reply from the agent yet'
+}
+
+export type PlannedAction = { name: string; warning: string }
+
+export function plannedActions(outcome: unknown): PlannedAction[] {
+  const actions = record(outcome)?.actions
+  return (Array.isArray(actions) ? actions : []).flatMap((action) => {
+    const found = record(action)
+    const name = found?.name
+    if (typeof name !== 'string' || found?.executed !== false) return []
+    const label = ACTION_LABELS[name]
+    return label ? [{ name, warning: label.planned }] : []
+  })
 }
 
 export function waitingSince(found: InboxCase): Date {
@@ -158,7 +190,7 @@ export type FlaggedReply = {
 }
 
 export function flaggedReply(
-  supportCase: Pick<SupportCase, 'draftBody'>,
+  supportCase: Pick<SupportCase, 'draftBody' | 'draftTemplateId'>,
   messages: SupportCaseMessage[],
   messageId: string | null
 ): FlaggedReply | null {
@@ -175,12 +207,13 @@ export function flaggedReply(
   const body = messageId === null ? supportCase.draftBody : messages[index]?.body
   if (body === null || body === undefined || (messageId !== null && index < 0)) return null
   const outcome = outcomeAtOrBefore(messages, index)
-  const templateId = record(outcome?.reply)?.templateId
+  const fromOutcome = record(outcome?.reply)?.templateId
+  const stored = messageId === null ? supportCase.draftTemplateId : messages[index].templateId
   return {
     messageId,
     replyBody: body,
     tag: caseTag({ lastOutcome: outcome }),
-    templateId: typeof templateId === 'string' ? templateId : null,
+    templateId: stored ?? (typeof fromOutcome === 'string' ? fromOutcome : null),
   }
 }
 

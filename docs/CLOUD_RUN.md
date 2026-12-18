@@ -90,13 +90,6 @@ Staging never uses live credentials:
   `Intake failed validation rules` and the payment proceeds. Set the substitution to
   `true` to reject them with a 400 instead.
 
-- The email agent playground, `/admin/email-agent`, is on
-  (`EMAIL_AGENT_PLAYGROUND=true`, `EMAIL_AGENT_PLAYGROUND_LIVE=true`, the
-  `_EMAIL_AGENT_PLAYGROUND` and `_EMAIL_AGENT_PLAYGROUND_LIVE` substitutions set
-  by the staging job in `.github/workflows/deploy.yml`). Its `live` mode really
-  resends a note through Resend. Production leaves both empty, which reads as
-  `false`.
-
 `/verify/staging-smoke-test-slug` reads a fake record (submission
 `staging-smoke-submission`) seeded in the staging database; use it to check
 that a deploy can read the database.

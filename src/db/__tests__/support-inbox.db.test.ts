@@ -126,14 +126,17 @@ describe('listActiveCases', () => {
     expect(rows[0].lastOutcome).toEqual({ turn: 2 })
   })
 
-  it('counts only the undecided decisions of that case, not hand-offs, and dates the oldest', async () => {
+  it('counts only the pending decisions of that case, not hand-offs or ones waiting on the patient, and dates the oldest', async () => {
     const found = await caseOf('a@example.com')
     const other = await caseOf('b@example.com')
     await request(found.id, 'APPROVED', minutes(1))
     await request(found.id, 'NEEDS_INFO', minutes(3))
     await request(found.id, 'PENDING', minutes(5))
+    await request(found.id, 'PENDING', minutes(4))
     await request(found.id, 'DECLINED', minutes(2))
     await request(found.id, 'PENDING', minutes(0), 'REVIEW')
+    await request(found.id, 'PENDING', minutes(1), 'REVIEW')
+    await request(found.id, 'PENDING', minutes(2), 'REVIEW')
     await request(found.id, 'APPROVED', minutes(0), 'REVIEW')
     await request(other.id, 'PENDING', minutes(0), 'REVIEW')
     await request(other.id, 'NEEDS_INFO', minutes(0), 'REVIEW')
@@ -141,7 +144,7 @@ describe('listActiveCases', () => {
 
     const [row] = (await listActiveCases()).filter((listed) => listed.id === found.id)
 
-    expect(row).toMatchObject({ decisions: 2, oldestDecisionAt: minutes(3), handOffs: 1 })
+    expect(row).toMatchObject({ decisions: 2, oldestDecisionAt: minutes(4), handOffs: 3 })
   })
 
   it('finds a case by part of the email in any case, by case id or by order reference', async () => {

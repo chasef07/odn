@@ -1,7 +1,8 @@
 import { db, type Db } from './pool'
 import { and, array, sql, type Sql } from './sql'
 import { insert, select, selectAll, set, type Patch } from './table'
-import { changeRequests, supportCases } from './tables'
+import { addAgentReplyFlag } from './agent-reply-flags'
+import { changeRequests, replacedDrafts, supportCases } from './tables'
 import { addCaseMessage, type NewCaseMessage } from './support-cases'
 import {
   CHANGE_REQUEST_STATUS,
@@ -11,6 +12,7 @@ import {
   type ChangeRequestStatus,
   type JsonObject,
   type JsonValue,
+  type ReplacedDraftReason,
   type SupportCase,
   type SupportCaseChannel,
   type SupportCaseMessage,
@@ -42,7 +44,7 @@ type Rule<S extends string, I extends Stamped, W> = {
 
 type CaseWritten = Pick<
   SupportCase,
-  'status' | 'closedAt' | 'draftSubject' | 'draftBody' | 'draftedAt'
+  'status' | 'closedAt' | 'draftSubject' | 'draftBody' | 'draftedAt' | 'draftTemplateId'
 >
 type RequestWritten = Pick<ChangeRequest, 'status' | 'decidedBy' | 'decidedAt'>
 
@@ -71,6 +73,7 @@ function closed(input: Stamped): Patch<CaseWritten> {
     draftSubject: null,
     draftBody: null,
     draftedAt: null,
+    draftTemplateId: null,
   }
 }
 
@@ -99,7 +102,12 @@ function decided(status: ChangeRequestStatus) {
   })
 }
 
+function answered(_input: Stamped): Patch<RequestWritten> {
+  return { status: CHANGE_REQUEST_STATUS.PENDING, decidedBy: null, decidedAt: null }
+}
+
 const requests = {
+  answered: { from: [CHANGE_REQUEST_STATUS.NEEDS_INFO], write: answered },
   approve: { from: UNDECIDED_REQUEST_STATUSES, write: decided(CHANGE_REQUEST_STATUS.APPROVED) },
   decline: { from: UNDECIDED_REQUEST_STATUSES, write: decided(CHANGE_REQUEST_STATUS.DECLINED) },
   needInfo: {
@@ -161,20 +169,35 @@ export async function transitionCase(
   return refusalFor(rule, live)
 }
 
+export type DecisionDraft = DraftFields & { readonly templateId: string }
+
 export async function decideChangeRequest(
-  name: RequestTransition,
+  name: Exclude<RequestTransition, 'answered'>,
   requestId: string,
-  input: Decision
+  input: Decision,
+  draft: DecisionDraft | null = null
 ): Promise<Outcome<ChangeRequest, ChangeRequestStatus>> {
   const rule = requestRules[name]
-  const row = await db.one(
-    sql`UPDATE change_requests SET ${set<ChangeRequest>(changeRequests, rule.write(input))} WHERE ${and(sql`id = ${requestId}`, admitting(rule))} RETURNING ${selectAll(changeRequests)}`
-  )
-  if (row) return { ok: true, value: row }
-  const live = await db.one(
-    sql`SELECT ${select(changeRequests, ['status'])} FROM change_requests WHERE id = ${requestId}`
-  )
-  return refusalFor(rule, live)
+  return db.transaction(async (tx) => {
+    const row = await tx.one(
+      sql`UPDATE change_requests SET ${set<ChangeRequest>(changeRequests, rule.write(input))} WHERE ${and(sql`id = ${requestId}`, admitting(rule))} RETURNING ${selectAll(changeRequests)}`
+    )
+    if (!row) {
+      const live = await tx.one(
+        sql`SELECT ${select(changeRequests, ['status'])} FROM change_requests WHERE id = ${requestId}`
+      )
+      return refusalFor(rule, live)
+    }
+    if (draft) {
+      await replaceDraft(row.caseId, draft, {
+        at: input.at,
+        reason: 'REDRAFTED',
+        by: input.decidedBy,
+        tx,
+      })
+    }
+    return { ok: true, value: row }
+  })
 }
 
 export type NewCase = {
@@ -203,11 +226,12 @@ export type NewChangeRequest = Pick<
 > & { readonly proposed: JsonObject }
 
 type MessageFields = Omit<NewCaseMessage, 'caseId' | 'direction' | 'outcome' | 'writtenBy'>
+type ReplyFields = MessageFields & { readonly templateId: string }
 
 export type CaseTurn = Stamped & {
   readonly inbound: MessageFields
   readonly outcome: JsonValue
-  readonly reply: MessageFields | null
+  readonly reply: ReplyFields | null
   readonly request: NewChangeRequest | null
   readonly step: CaseTransition
   readonly draft: boolean
@@ -276,6 +300,9 @@ export async function recordCaseTurn(target: TurnTarget, turn: CaseTurn): Promis
       outcome: sent ? null : turn.outcome,
       writtenBy: null,
     })
+    await tx.affected(
+      sql`UPDATE change_requests SET ${set<ChangeRequest>(changeRequests, answered(turn))} WHERE ${and(sql`case_id = ${caseId}`, admitting(requests.answered))}`
+    )
     const reply = sent
       ? await addCaseMessage({
           ...sent,
@@ -287,9 +314,14 @@ export async function recordCaseTurn(target: TurnTarget, turn: CaseTurn): Promis
       : null
     const current =
       drafted && turn.reply
-        ? await writeDraft(caseId, turn.reply, turn.at, tx)
-        : sent && supportCase.draftedAt
-          ? await writeDraft(caseId, null, turn.at, tx)
+        ? await replaceDraft(caseId, turn.reply, { at: turn.at, reason: 'REDRAFTED', by: null, tx })
+        : supportCase.draftedAt
+          ? await replaceDraft(caseId, null, {
+              at: turn.at,
+              reason: sent ? 'AGENT_SENT' : 'REDRAFTED',
+              by: null,
+              tx,
+            })
           : supportCase
 
     const wanted = held
@@ -333,18 +365,53 @@ export async function recordCaseTurn(target: TurnTarget, turn: CaseTurn): Promis
 }
 
 type DraftFields = Pick<SupportCaseMessage, 'subject' | 'body'>
+type NextDraft = DraftFields & { readonly templateId: string }
 
-async function writeDraft(
+type Replacement = Stamped & {
+  readonly reason: ReplacedDraftReason
+  readonly by: string | null
+  readonly tx: Db
+}
+
+type Lockable = Pick<
+  SupportCase,
+  'status' | 'draftSubject' | 'draftBody' | 'draftedAt' | 'draftTemplateId'
+>
+
+async function lockCase(caseId: string, tx: Db): Promise<Lockable | null> {
+  return tx.one(
+    sql`SELECT ${select(supportCases, ['status', 'draftSubject', 'draftBody', 'draftedAt', 'draftTemplateId'])} FROM support_cases WHERE id = ${caseId} FOR UPDATE`
+  )
+}
+
+async function replaceDraft(
   caseId: string,
-  draft: DraftFields | null,
-  at: Date,
-  on: Db
+  next: NextDraft | null,
+  replacement: Replacement
 ): Promise<SupportCase> {
-  const row = await on.one(
+  const { at, tx } = replacement
+  const live = await lockCase(caseId, tx)
+  if (!live) throw new Error(`Support case ${caseId} does not exist`)
+  if (live.draftedAt && live.draftSubject !== null && live.draftBody !== null) {
+    await tx.affected(
+      sql`${insert(replacedDrafts, {
+        caseId,
+        subject: live.draftSubject,
+        body: live.draftBody,
+        templateId: live.draftTemplateId,
+        draftedAt: live.draftedAt,
+        replacedAt: at,
+        reason: replacement.reason,
+        replacedBy: replacement.by,
+      })}`
+    )
+  }
+  const row = await tx.one(
     sql`UPDATE support_cases SET ${set(supportCases, {
-      draftSubject: draft?.subject ?? null,
-      draftBody: draft?.body ?? null,
-      draftedAt: draft ? at : null,
+      draftSubject: next?.subject ?? null,
+      draftBody: next?.body ?? null,
+      draftedAt: next ? at : null,
+      draftTemplateId: next?.templateId ?? null,
       updatedAt: at,
     })} WHERE id = ${caseId} RETURNING ${selectAll(supportCases)}`
   )
@@ -352,12 +419,19 @@ async function writeDraft(
   return row
 }
 
-type Lockable = Pick<SupportCase, 'status' | 'draftSubject' | 'draftBody' | 'draftedAt'>
-
-async function lockCase(caseId: string, tx: Db): Promise<Lockable | null> {
-  return tx.one(
-    sql`SELECT ${select(supportCases, ['status', 'draftSubject', 'draftBody', 'draftedAt'])} FROM support_cases WHERE id = ${caseId} FOR UPDATE`
-  )
+export async function closeCase(
+  caseId: string,
+  input: Stamped & { readonly by: string }
+): Promise<Outcome<SupportCase, SupportCaseStatus>> {
+  return db.transaction(async (tx) => {
+    const live = await lockCase(caseId, tx)
+    if (!live) return { ok: false, refusal: { reason: 'missing' } }
+    if (!cases.close.from.some((status) => status === live.status)) {
+      return { ok: false, refusal: { reason: 'status', status: live.status } }
+    }
+    await replaceDraft(caseId, null, { at: input.at, reason: 'CLOSED', by: input.by, tx })
+    return transitionCase('close', caseId, { at: input.at }, tx)
+  })
 }
 
 function unwritable(live: Pick<SupportCase, 'status'> | null): Refusal<SupportCaseStatus> | null {
@@ -371,6 +445,7 @@ export type SentDraft = Stamped & {
   readonly from: string
   readonly body: string
   readonly sentBy: string
+  readonly tag: string | null
   readonly step: CaseTransition | null
 }
 
@@ -390,9 +465,11 @@ export async function sendDraft(
         draftSubject: null,
         draftBody: null,
         draftedAt: null,
+        draftTemplateId: null,
         updatedAt: input.at,
       })} WHERE id = ${caseId}`
     )
+    const edited = input.body !== live.draftBody
     const message = await addCaseMessage({
       caseId,
       direction: SUPPORT_MESSAGE_DIRECTION.OUTBOUND,
@@ -401,8 +478,23 @@ export async function sendDraft(
       body: input.body,
       sentAt: input.at,
       outcome: null,
-      writtenBy: input.body === live.draftBody ? null : input.sentBy,
+      writtenBy: edited ? input.sentBy : null,
+      templateId: live.draftTemplateId,
     })
+    if (edited && live.draftBody !== null) {
+      await addAgentReplyFlag({
+        caseId,
+        messageId: message.id,
+        replyBody: live.draftBody,
+        tag: input.tag,
+        templateId: live.draftTemplateId,
+        reason: 'EDITED',
+        note: '',
+        suggestedBody: input.body,
+        flaggedBy: input.sentBy,
+        at: input.at,
+      })
+    }
     if (input.step && live.status !== SUPPORT_CASE_STATUS.NEEDS_HUMAN) {
       const moved = await transitionCase(input.step, caseId, { at: input.at }, tx)
       if (!moved.ok) throw new Error(`sendDraft could not ${input.step} case ${caseId}`)
@@ -413,23 +505,22 @@ export async function sendDraft(
 
 export async function discardDraft(
   caseId: string,
-  input: Stamped & { readonly draftedAt: Date }
+  input: Stamped & { readonly draftedAt: Date; readonly by: string }
 ): Promise<Outcome<SupportCase, SupportCaseStatus>> {
-  const row = await db.one(
-    sql`UPDATE support_cases SET ${set(supportCases, {
-      draftSubject: null,
-      draftBody: null,
-      draftedAt: null,
-      updatedAt: input.at,
-    })} WHERE ${and(sql`id = ${caseId}`, sql`drafted_at = ${input.draftedAt}`)} RETURNING ${selectAll(supportCases)}`
-  )
-  if (row) return { ok: true, value: row }
-  const live = await db.one(
-    sql`SELECT ${select(supportCases, ['status'])} FROM support_cases WHERE id = ${caseId}`
-  )
-  return live
-    ? { ok: false, refusal: { reason: 'stale' } }
-    : { ok: false, refusal: { reason: 'missing' } }
+  return db.transaction(async (tx) => {
+    const live = await lockCase(caseId, tx)
+    if (!live) return { ok: false, refusal: { reason: 'missing' } }
+    if (live.draftedAt?.getTime() !== input.draftedAt.getTime()) {
+      return { ok: false, refusal: { reason: 'stale' } }
+    }
+    const row = await replaceDraft(caseId, null, {
+      at: input.at,
+      reason: 'DISCARDED',
+      by: input.by,
+      tx,
+    })
+    return { ok: true, value: row }
+  })
 }
 
 export type TeamReply = Stamped & {
@@ -443,21 +534,28 @@ export async function recordTeamReply(
   caseId: string,
   reply: TeamReply
 ): Promise<Outcome<SupportCaseMessage, SupportCaseStatus>> {
-  const refusal = unwritable(
-    await db.one(
-      sql`SELECT ${select(supportCases, ['status'])} FROM support_cases WHERE id = ${caseId}`
-    )
-  )
-  if (refusal) return { ok: false, refusal }
-  const message = await addCaseMessage({
-    caseId,
-    direction: SUPPORT_MESSAGE_DIRECTION.OUTBOUND,
-    from: reply.from,
-    subject: reply.subject,
-    body: reply.body,
-    sentAt: reply.at,
-    outcome: null,
-    writtenBy: reply.writtenBy,
+  return db.transaction(async (tx) => {
+    const live = await lockCase(caseId, tx)
+    const refusal = unwritable(live)
+    if (refusal) return { ok: false, refusal }
+    if (live?.draftedAt) {
+      await replaceDraft(caseId, null, {
+        at: reply.at,
+        reason: 'TEAM_REPLIED',
+        by: reply.writtenBy,
+        tx,
+      })
+    }
+    const message = await addCaseMessage({
+      caseId,
+      direction: SUPPORT_MESSAGE_DIRECTION.OUTBOUND,
+      from: reply.from,
+      subject: reply.subject,
+      body: reply.body,
+      sentAt: reply.at,
+      outcome: null,
+      writtenBy: reply.writtenBy,
+    })
+    return { ok: true, value: message }
   })
-  return { ok: true, value: message }
 }

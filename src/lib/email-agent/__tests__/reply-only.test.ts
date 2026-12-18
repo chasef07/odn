@@ -294,6 +294,7 @@ describe('date_over_7_days', () => {
           status: 'WAITING_PATIENT',
           tag: 'date_over_7_days',
           lastReply: 'ask_reference',
+          clarified: false,
         },
       },
       fakeDeps('accommodations', { request: { firstDay: day('2026-11-23') }, rows: found }),
@@ -459,9 +460,24 @@ describe('duplicate_submission', () => {
     expect(outcome.toJason).toEqual({ reason: 'duplicate not on record' })
   })
 
-  it('asks for the reference when the sender has none', async () => {
-    const outcome = await processEmail(EMAIL, fakeDeps('duplicate_submission'), dryRun)
+  it('asks for the reference when the sender has none and gave none', async () => {
+    const deps = {
+      ...fakeDeps('duplicate_submission'),
+      extract: vi.fn(async () => ({
+        reference: null,
+        firstName: null,
+        lastName: null,
+        dateOfBirth: null,
+      })),
+    }
+    const outcome = await processEmail(EMAIL, deps, dryRun)
     expect(outcome.reply?.templateId).toBe('ask_reference')
+  })
+
+  it('says the reference did not match instead of asking for it again', async () => {
+    const outcome = await processEmail(EMAIL, fakeDeps('duplicate_submission'), dryRun)
+    expect(outcome.reply?.templateId).toBe('reference_not_found')
+    expect(outcome.reply?.text).toContain('#914645E0')
   })
 })
 
