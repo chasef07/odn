@@ -429,3 +429,10 @@ export type ChangeRequest = {
   decidedAt: Date | null
   createdAt: Date
 }
+
+export type KnowledgeGap = {
+  id: string
+  caseId: string
+  question: string
+  createdAt: Date
+}

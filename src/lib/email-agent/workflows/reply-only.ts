@@ -1,10 +1,14 @@
 import type { EmailAgentSubmission } from '@/db/email-agent'
 import { SubmissionStatus, type DenialReason } from '@/db/types'
-import { formatDateOnly, inclusiveDayCount, instantOf, todayET } from '@/lib/dates'
-import { faqAnswerText } from '../faq'
-import type { InboundEmail, WorkflowDeps, WorkflowResult } from '../types'
+import { inclusiveDayCount, instantOf, todayET, type DateOnly } from '@/lib/dates'
+import { ANSWERED_THRESHOLD, chartSummary, chosenEntries, refuseAnswer } from '../knowledge'
+import { renderTemplate } from '../templates'
+import type { InboundEmail, KnowledgeGap, WorkflowDeps, WorkflowResult } from '../types'
 import type { ReplyDetails } from '../extract-reply'
 import { listSubmissions, replyOnly, senderAddress, toJason, verifySender } from './note-status'
+
+export const NO_RESTRICTIONS =
+  /\b(no|without|free of|not have|n't have)( any)?( (work|work-related|physical|medical|activity|duty))? (restrictions?|limitations?|limits)\b|\bunrestricted\b|\brestriction[- ]free\b|\bfull duty\b|\bsin restricciones\b/i
 
 export const REPLY_ONLY_TAGS = [
   'issue_or_eval_date',
@@ -31,7 +35,7 @@ export const DENIAL_EXPLANATIONS: Partial<Record<DenialReason, string>> = {
 type ReplyOnlyResult = WorkflowResult & { extracted: Record<string, unknown> }
 
 export async function runReplyOnly(
-  tag: ReplyOnlyTag,
+  tag: Exclude<ReplyOnlyTag, 'date_over_7_days'>,
   email: InboundEmail,
   deps: WorkflowDeps
 ): Promise<ReplyOnlyResult> {
@@ -44,15 +48,31 @@ export async function runReplyOnly(
     case 'issue_or_eval_date':
       return { extracted: { ...details }, ...replyOnly('cannot_modify') }
     case 'accommodations':
+      if (NO_RESTRICTIONS.test(email.bodyText)) {
+        return withSubmission(email, deps, details, askNoRestrictions)
+      }
       return { extracted: { ...details }, ...replyOnly('not_able_to_include') }
     case 'general_question':
-      return answerFromFaq(email, deps)
-    case 'date_over_7_days':
-      return withSubmission(email, deps, details, (submission) => excuseWindow(details, submission))
+      return writeFromKnowledge(email, deps)
     case 'denied_followup':
       return withSubmission(email, deps, details, restateDenial)
     case 'duplicate_submission':
       return checkDuplicate(email, deps, details)
+  }
+}
+
+function askNoRestrictions(submission: EmailAgentSubmission): WorkflowResult {
+  return {
+    actions: [],
+    reply: renderTemplate('queued_review'),
+    toJason: null,
+    queue: {
+      kind: 'REVIEW',
+      submissionId: submission.id,
+      proposed: { noRestrictions: true },
+      summary: 'Note should state no restrictions',
+      reason: 'patient asks the note to state there are no restrictions',
+    },
   }
 }
 
@@ -69,15 +89,8 @@ async function withSubmission(
   return { extracted, ...run(verification.submission) }
 }
 
-function excuseWindow(details: ReplyDetails, submission: EmailAgentSubmission): WorkflowResult {
-  if (details.firstDay === null) return toJason('first day not given')
-  const submittedOn = todayET(instantOf(submission.createdAt))
-  const daysBefore = inclusiveDayCount(details.firstDay, submittedOn) - 1
-  if (daysBefore <= PAST_DAYS_LIMIT) return toJason(`first day within ${PAST_DAYS_LIMIT} days`)
-  return replyOnly('cannot_excuse', {
-    submittedOn: formatDateOnly(submittedOn),
-    firstDay: formatDateOnly(details.firstDay),
-  })
+export function daysBeforeSubmission(day: DateOnly, submission: EmailAgentSubmission): number {
+  return inclusiveDayCount(day, todayET(instantOf(submission.createdAt))) - 1
 }
 
 function restateDenial(submission: EmailAgentSubmission): WorkflowResult {
@@ -102,8 +115,42 @@ async function checkDuplicate(
   return { extracted, ...replyOnly('duplicate_check', { submissions: listSubmissions(byEmail) }) }
 }
 
-async function answerFromFaq(email: InboundEmail, deps: WorkflowDeps): Promise<ReplyOnlyResult> {
-  const faqIds = await deps.selectFaqEntries(email)
-  if (faqIds.length === 0) return { extracted: { faqIds }, ...toJason('faq no match') }
-  return { extracted: { faqIds }, ...replyOnly('faq_answer', { answer: faqAnswerText(faqIds) }) }
+const MAX_GAP_LENGTH = 2000
+
+function gapOf(email: InboundEmail): KnowledgeGap {
+  return { question: email.bodyText.trim().slice(0, MAX_GAP_LENGTH) }
+}
+
+export async function writeFromKnowledge(
+  email: InboundEmail,
+  deps: WorkflowDeps
+): Promise<ReplyOnlyResult> {
+  const chart = email.snapshot ? chartSummary(email.snapshot) : null
+  const answer = await deps.answerFromKnowledge(email, chart)
+  const entries = answer.answerable ? chosenEntries(answer.entryIds) : null
+  const extracted = { answerable: answer.answerable, entryIds: answer.entryIds }
+  if (entries === null) {
+    return { extracted, ...toJason('knowledge base cannot answer'), knowledgeGap: gapOf(email) }
+  }
+  const answered = await deps.judgeKnowledge(email, { entries, chart })
+  if (answered < ANSWERED_THRESHOLD) {
+    return {
+      extracted: { ...extracted, answered, draft: answer.reply },
+      ...toJason('knowledge gap'),
+      knowledgeGap: gapOf(email),
+    }
+  }
+  const refused = refuseAnswer(answer.reply, chart, entries)
+  if (refused) {
+    return {
+      extracted: { ...extracted, answered },
+      ...toJason(`generated reply refused: ${refused}`),
+    }
+  }
+  return {
+    extracted: { ...extracted, answered },
+    actions: [],
+    reply: renderTemplate('kb_answer', { answer: answer.reply.trim() }, answer.language),
+    toJason: null,
+  }
 }

@@ -1,7 +1,6 @@
 import { describe, expect, it, vi } from 'vitest'
-import { NO_DETAILS as NO_REQUEST_DETAILS } from '../extract-request'
+import { NO_DETAILS as NO_REQUEST_DETAILS, type RequestDetails } from '../extract-request'
 import type { EmailAgentSubmission } from '@/db/email-agent'
-import { FAQ_ENTRIES } from '@/lib/faq'
 import { instantOf, parseDateOnly, parseInstant, type DateOnly } from '@/lib/dates'
 import {
   INTENT_TAGS,
@@ -10,15 +9,16 @@ import {
   type IntentVerdict,
 } from '@/lib/email-agent/classify'
 import type { ReplyDetails } from '../extract-reply'
-import type { FaqId } from '../faq'
+import type { KnowledgeAnswer } from '../knowledge'
 import {
   processEmail,
   type InboundEmail,
   type SubmissionQuery,
   type WorkflowDeps,
 } from '../pipeline'
+import type { DateTag } from '../workflows/dates'
 import { REPLY_ONLY_TAGS, type ReplyOnlyTag } from '../workflows/reply-only'
-import { reissueFakes } from './reissue-fakes'
+import { knowledgeFakes, reissueFakes } from './reissue-fakes'
 
 const SENDER = 'pat.example@example.com'
 const SUBMISSION_ID = '914645e0-0000-4000-8000-000000000001'
@@ -40,7 +40,7 @@ const EMAIL: InboundEmail = {
   lastSystemEmail: 'approval',
 }
 
-const NO_DETAILS: ReplyDetails = { firstDay: null, followUp: null }
+const NO_DETAILS: ReplyDetails = { followUp: null }
 
 function day(value: string): DateOnly {
   const parsed = parseDateOnly(value)
@@ -73,6 +73,8 @@ function submission(overrides: Partial<EmailAgentSubmission> = {}): EmailAgentSu
     maybeApprovedDays: null,
     maybeEmailSentAt: null,
     denialReason: null,
+    state: 'CA',
+    notePurpose: 'work',
     firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
     lastDayOff: new Date('2026-12-03T00:00:00.000Z'),
     createdAt: createdAt('2026-12-01T15:00:00.000Z'),
@@ -81,13 +83,17 @@ function submission(overrides: Partial<EmailAgentSubmission> = {}): EmailAgentSu
 }
 
 function fakeDeps(
-  tag: ReplyOnlyTag,
+  tag: ReplyOnlyTag | DateTag,
   options: {
     details?: Partial<ReplyDetails>
+    request?: Partial<RequestDetails>
     rows?: Partial<Record<SubmissionQuery['by'], EmailAgentSubmission[]>>
-    faq?: FaqId[]
+    answered?: number
+    answer?: KnowledgeAnswer
+    orders?: EmailAgentSubmission[]
   } = {}
 ) {
+  const knowledge = knowledgeFakes()
   return {
     checkSafety: vi.fn(async () => ({ emergency: 0.01, model: 'telnyx/decision-flash' })),
     classifyIntent: vi.fn(async () => verdict(tag)),
@@ -98,13 +104,26 @@ function fakeDeps(
       dateOfBirth: null,
     })),
     extractReplyDetails: vi.fn(async () => ({ ...NO_DETAILS, ...options.details })),
-    selectFaqEntries: vi.fn(async () => options.faq ?? []),
-    extractRequest: vi.fn(async () => NO_REQUEST_DETAILS),
+    extractRequest: vi.fn(async () => ({ ...NO_REQUEST_DETAILS, ...options.request })),
     findSubmissions: vi.fn(async (query: SubmissionQuery) => options.rows?.[query.by] ?? []),
     getActiveVerification: vi.fn(async () => null),
     resendNote: vi.fn(async (input: { submissionId: string; verificationId: string }) => input),
     now: vi.fn(() => createdAt(EMAIL.receivedAt)),
     ...reissueFakes(),
+    ...knowledge,
+    loadSnapshot: vi.fn(async (email: string) => ({
+      email,
+      orders: (options.orders ?? []).map((order) => ({
+        ...order,
+        reviewedAt: null,
+        approvalEmailSentAt: null,
+        denialEmailSentAt: null,
+        refundedAt: null,
+      })),
+      openCases: [],
+    })),
+    judgeKnowledge: vi.fn(async () => options.answered ?? 0.9),
+    ...(options.answer && { answerFromKnowledge: vi.fn(async () => options.answer!) }),
   } satisfies WorkflowDeps
 }
 
@@ -112,15 +131,20 @@ const dryRun = { mode: 'dry-run' as const, gate: GATE }
 const live = { mode: 'live' as const, gate: GATE }
 
 describe('reply-only intents: follow-ups', () => {
-  it.each(REPLY_ONLY_TAGS)('%s hands a refund asked in the same email to review', async (tag) => {
-    const deps = fakeDeps(tag, { details: { followUp: 'refund' } })
+  const askingFollowUps = REPLY_ONLY_TAGS.filter((tag) => tag !== 'date_over_7_days')
+
+  it.each(askingFollowUps)('%s hands a refund asked in the same email to review', async (tag) => {
+    const deps = fakeDeps(tag, {
+      details: { followUp: 'refund' },
+      request: { aboutIssueDate: true },
+    })
     const outcome = await processEmail(EMAIL, deps, live)
     expect(outcome.reply).toBeNull()
     expect(outcome.toJason).toEqual({ reason: 'also asks for a refund' })
     expect(outcome.queue).toMatchObject({ kind: 'REVIEW', reason: 'also asks for a refund' })
     expect(outcome.patientCase.status).toBe('WAITING_DOCTOR')
     expect(deps.findSubmissions).not.toHaveBeenCalled()
-    expect(deps.selectFaqEntries).not.toHaveBeenCalled()
+    expect(deps.judgeKnowledge).not.toHaveBeenCalled()
   })
 
   it('hands a change asked in the same email to review', async () => {
@@ -135,8 +159,42 @@ describe('reply-only intents: follow-ups', () => {
 })
 
 describe('issue_or_eval_date', () => {
+  it('asks for the right days when the patient means the excused days, not the issue date', async () => {
+    const deps = fakeDeps('issue_or_eval_date', {
+      request: { aboutIssueDate: false },
+      rows: { reference: [submission()] },
+    })
+    const outcome = await processEmail(EMAIL, deps, dryRun)
+    expect(outcome.workflow).toEqual({ tag: 'dates_wrong', by: 'dates' })
+    expect(outcome.reply?.templateId).toBe('ask_correct_dates')
+  })
+
+  it('explains the issue date when another date tag asks about it', async () => {
+    const deps = fakeDeps('dates_wrong', { request: { aboutIssueDate: true } })
+    const outcome = await processEmail(EMAIL, deps, dryRun)
+    expect(outcome.workflow).toEqual({ tag: 'issue_or_eval_date', by: 'dates' })
+    expect(outcome.reply?.templateId).toBe('cannot_modify')
+  })
+
+  it.each([
+    [
+      'explains the date when the email names the evaluation date',
+      'What is the evaluation date on my note?',
+      'cannot_modify',
+    ],
+    [
+      'asks for the days when the email only says the dates are wrong',
+      'The dates on my note are wrong.',
+      'ask_correct_dates',
+    ],
+  ])('%s and the extractor is silent', async (_, bodyText, templateId) => {
+    const deps = fakeDeps('issue_or_eval_date', { rows: { reference: [submission()] } })
+    const outcome = await processEmail({ ...EMAIL, bodyText }, deps, dryRun)
+    expect(outcome.reply?.templateId).toBe(templateId)
+  })
+
   it('sends the cannot modify template without looking up the submission', async () => {
-    const deps = fakeDeps('issue_or_eval_date')
+    const deps = fakeDeps('issue_or_eval_date', { request: { aboutIssueDate: true } })
     const outcome = await processEmail(EMAIL, deps, dryRun)
     expect(outcome.reply?.templateId).toBe('cannot_modify')
     expect(outcome.actions).toEqual([])
@@ -151,7 +209,7 @@ describe('accommodations', () => {
   it('sends the not able to include template and waits on the patient', async () => {
     const outcome = await processEmail(EMAIL, fakeDeps('accommodations'), dryRun)
     expect(outcome.reply?.templateId).toBe('not_able_to_include')
-    expect(outcome.reply?.text).toContain('Would you still like to keep your note')
+    expect(outcome.reply?.text).toContain('would still like a note or prefer a refund')
     expect(outcome.patientCase.status).toBe('WAITING_PATIENT')
   })
 })
@@ -162,7 +220,7 @@ describe('date_over_7_days', () => {
   it('sends cannot excuse when the first day is 8 days before the request', async () => {
     const outcome = await processEmail(
       EMAIL,
-      fakeDeps('date_over_7_days', { details: { firstDay: day('2026-11-23') }, rows: found }),
+      fakeDeps('date_over_7_days', { request: { firstDay: day('2026-11-23') }, rows: found }),
       dryRun
     )
     expect(outcome.reply?.templateId).toBe('cannot_excuse')
@@ -170,19 +228,20 @@ describe('date_over_7_days', () => {
       submittedOn: 'December 1, 2026',
       firstDay: 'November 23, 2026',
     })
+    expect(outcome.workflow).toEqual({ tag: 'date_over_7_days', by: 'model' })
     expect(outcome.toJason).toBeNull()
     expect(outcome.extracted).toMatchObject({ firstDay: '2026-11-23', reference: '914645E0' })
   })
 
-  it('goes to Jason when the first day is exactly 7 days before the request', async () => {
+  it('treats a first day exactly 7 days back as a date correction and asks for both days', async () => {
     const outcome = await processEmail(
       EMAIL,
-      fakeDeps('date_over_7_days', { details: { firstDay: day('2026-11-24') }, rows: found }),
+      fakeDeps('date_over_7_days', { request: { firstDay: day('2026-11-24') }, rows: found }),
       dryRun
     )
-    expect(outcome.reply).toBeNull()
-    expect(outcome.toJason).toEqual({ reason: 'first day within 7 days' })
-    expect(outcome.queue).toMatchObject({ kind: 'REVIEW', reason: 'first day within 7 days' })
+    expect(outcome.workflow).toEqual({ tag: 'dates_wrong', by: 'dates' })
+    expect(outcome.reply?.templateId).toBe('ask_correct_dates')
+    expect(outcome.patientCase.status).toBe('WAITING_PATIENT')
   })
 
   it('counts from the request day in New York, not UTC', async () => {
@@ -191,22 +250,23 @@ describe('date_over_7_days', () => {
     }
     const outcome = await processEmail(
       EMAIL,
-      fakeDeps('date_over_7_days', { details: { firstDay: day('2026-11-23') }, rows: lateEvening }),
+      fakeDeps('date_over_7_days', { request: { firstDay: day('2026-11-23') }, rows: lateEvening }),
       dryRun
     )
-    expect(outcome.toJason).toEqual({ reason: 'first day within 7 days' })
+    expect(outcome.workflow).toEqual({ tag: 'dates_wrong', by: 'dates' })
   })
 
-  it('goes to Jason when the email gives no first day', async () => {
+  it('asks for the correct days when the email gives no first day', async () => {
     const outcome = await processEmail(EMAIL, fakeDeps('date_over_7_days', { rows: found }), dryRun)
-    expect(outcome.toJason).toEqual({ reason: 'first day not given' })
+    expect(outcome.workflow).toEqual({ tag: 'dates_wrong', by: 'dates' })
+    expect(outcome.reply?.templateId).toBe('ask_correct_dates')
   })
 
   it('refuses a sender who is not the address on file', async () => {
     const outcome = await processEmail(
       EMAIL,
       fakeDeps('date_over_7_days', {
-        details: { firstDay: day('2026-11-01') },
+        request: { firstDay: day('2026-11-01') },
         rows: { reference: [submission({ email: 'someone.else@example.com' })] },
       }),
       dryRun
@@ -215,13 +275,87 @@ describe('date_over_7_days', () => {
     expect(outcome.toJason).toEqual({ reason: 'unverified sender' })
   })
 
-  it('asks for the reference when nothing matches the sender', async () => {
+  it('says the reference did not match when nothing matches the sender', async () => {
     const outcome = await processEmail(
       EMAIL,
-      fakeDeps('date_over_7_days', { details: { firstDay: day('2026-11-01') } }),
+      fakeDeps('date_over_7_days', { request: { firstDay: day('2026-11-01') } }),
       dryRun
     )
-    expect(outcome.reply?.templateId).toBe('ask_reference')
+    expect(outcome.reply?.templateId).toBe('reference_not_found')
+    expect(outcome.reply?.text).toContain('#914645E0')
+  })
+
+  it('compares the dates again when the patient answers our reference question', async () => {
+    const outcome = await processEmail(
+      {
+        ...EMAIL,
+        caseState: {
+          status: 'WAITING_PATIENT',
+          tag: 'date_over_7_days',
+          lastReply: 'ask_reference',
+        },
+      },
+      fakeDeps('accommodations', { request: { firstDay: day('2026-11-23') }, rows: found }),
+      dryRun
+    )
+    expect(outcome.reply?.templateId).toBe('cannot_excuse')
+    expect(outcome.toJason).toBeNull()
+  })
+})
+
+describe('the date tags as one family', () => {
+  const found = { reference: [submission()] }
+
+  it('turns a dates_wrong tag whose last day is after the note into an extension', async () => {
+    const outcome = await processEmail(
+      EMAIL,
+      fakeDeps('dates_wrong', { request: { lastDay: day('2026-12-05') }, rows: found }),
+      dryRun
+    )
+    expect(outcome.workflow).toEqual({ tag: 'extension', by: 'dates' })
+    expect(outcome.reply?.templateId).toBe('ask_extension_reason')
+  })
+
+  it('turns an extension tag with a new first day inside the window into a date change', async () => {
+    const outcome = await processEmail(
+      EMAIL,
+      fakeDeps('extension', { request: { firstDay: day('2026-11-28') }, rows: found }),
+      dryRun
+    )
+    expect(outcome.workflow).toEqual({ tag: 'dates_wrong', by: 'dates' })
+  })
+
+  it('turns an extension tag whose first day is 8 days back into cannot excuse', async () => {
+    const outcome = await processEmail(
+      EMAIL,
+      fakeDeps('extension', { request: { firstDay: day('2026-11-23') }, rows: found }),
+      dryRun
+    )
+    expect(outcome.workflow).toEqual({ tag: 'date_over_7_days', by: 'dates' })
+    expect(outcome.reply?.templateId).toBe('cannot_excuse')
+  })
+
+  it('queues new days inside the note window as a date change', async () => {
+    const outcome = await processEmail(
+      EMAIL,
+      fakeDeps('issue_or_eval_date', {
+        request: { firstDay: day('2026-11-30'), lastDay: day('2026-12-02') },
+        rows: found,
+      }),
+      dryRun
+    )
+    expect(outcome.workflow).toEqual({ tag: 'dates_wrong', by: 'dates' })
+    expect(outcome.reply?.templateId).toBe('queued_dates')
+    expect(outcome.queue).toMatchObject({
+      kind: 'DATES',
+      proposed: { firstDay: '2026-11-30', lastDay: '2026-12-02' },
+    })
+  })
+
+  it('keeps the model tag when the email names no days', async () => {
+    const outcome = await processEmail(EMAIL, fakeDeps('extension', { rows: found }), dryRun)
+    expect(outcome.workflow).toEqual({ tag: 'extension', by: 'model' })
+    expect(outcome.reply?.templateId).toBe('ask_extension_reason')
   })
 })
 
@@ -331,23 +465,131 @@ describe('duplicate_submission', () => {
 })
 
 describe('general_question', () => {
-  it('replies with the selected FAQ answers word for word and needs no submission', async () => {
-    const deps = fakeDeps('general_question', { faq: ['insurance', 'delivery_time'] })
+  it('replies with the answer written from the knowledge base and the chart', async () => {
+    const answer = {
+      answerable: true,
+      entryIds: ['licensing'],
+      language: 'en' as const,
+      reply: 'Your doctor is licensed in the state you were in.',
+    }
+    const deps = fakeDeps('general_question', { answer, orders: [submission()] })
     const outcome = await processEmail(EMAIL, deps, dryRun)
-    expect(outcome.reply?.templateId).toBe('faq_answer')
+    expect(outcome.reply?.templateId).toBe('kb_answer')
     expect(outcome.reply?.text).toBe(
-      `Hi there,\n\n${FAQ_ENTRIES[5].answer}\n\n${FAQ_ENTRIES[2].answer}\n\nThank you,\nThe OnlineDoctorNote Team`
+      'Hi there,\n\nYour doctor is licensed in the state you were in.\n\nThank you,\nThe OnlineDoctorNote Team'
     )
-    expect(outcome.extracted).toEqual({ faqIds: ['insurance', 'delivery_time'] })
+    expect(outcome.workflow).toEqual({ tag: 'general_question', by: 'model' })
     expect(outcome.toJason).toBeNull()
-    expect(deps.findSubmissions).not.toHaveBeenCalled()
-    expect(deps.extract).not.toHaveBeenCalled()
+    expect(outcome.knowledgeGap).toBeNull()
+    expect(deps.loadSnapshot).toHaveBeenCalledWith(SENDER)
+    expect(deps.answerFromKnowledge).toHaveBeenCalledWith(
+      expect.objectContaining({ bodyText: EMAIL.bodyText }),
+      'Request submitted December 1, 2026, note for work, patient was in CA when they made the request, note covers December 1, 2026 to December 3, 2026.'
+    )
   })
 
-  it('sends a question no FAQ entry answers to Jason as faq no match', async () => {
-    const outcome = await processEmail(EMAIL, fakeDeps('general_question'), dryRun)
+  it('gives the writer every order of the sender, without a status', async () => {
+    const deps = fakeDeps('general_question', {
+      orders: [submission(), submission({ id: OTHER_ID, status: 'DENIED' })],
+    })
+    await processEmail(EMAIL, deps, dryRun)
+    const chart = deps.answerFromKnowledge.mock.calls[0][1]
+    expect(chart?.split('\n')).toHaveLength(2)
+    expect(chart).not.toMatch(/APPROVED|DENIED|status/)
+  })
+
+  it('gives the writer no chart when the sender has no order', async () => {
+    const deps = fakeDeps('general_question')
+    await processEmail(EMAIL, deps, dryRun)
+    expect(deps.answerFromKnowledge).toHaveBeenCalledWith(expect.anything(), null)
+  })
+
+  it('judges only the entries the reply used', async () => {
+    const answer = {
+      answerable: true,
+      entryIds: ['local_clinic'],
+      language: 'en' as const,
+      reply: 'Everything is done online.',
+    }
+    const deps = fakeDeps('general_question', { answer })
+    await processEmail(EMAIL, deps, dryRun)
+    expect(deps.judgeKnowledge).toHaveBeenCalledWith(expect.anything(), {
+      entries: [expect.objectContaining({ id: 'local_clinic' })],
+      chart: null,
+    })
+  })
+
+  it.each([
+    ['no entry', []],
+    ['an entry that does not exist', ['made_up']],
+  ])('hands off and records a gap when the reply cites %s', async (_, entryIds) => {
+    const answer = { answerable: true, entryIds, language: 'en' as const, reply: 'Something.' }
+    const deps = fakeDeps('general_question', { answer })
+    const outcome = await processEmail(EMAIL, deps, dryRun)
     expect(outcome.reply).toBeNull()
-    expect(outcome.toJason).toEqual({ reason: 'faq no match' })
-    expect(outcome.queue).toMatchObject({ kind: 'REVIEW', reason: 'faq no match' })
+    expect(outcome.knowledgeGap).toEqual({ question: EMAIL.bodyText })
+    expect(deps.judgeKnowledge).not.toHaveBeenCalled()
+  })
+
+  it('hands off and records a knowledge gap when the judge says the entries do not answer', async () => {
+    const deps = fakeDeps('general_question', { answered: 0.49 })
+    const outcome = await processEmail(EMAIL, deps, dryRun)
+    expect(outcome.reply).toBeNull()
+    expect(outcome.toJason).toEqual({ reason: 'knowledge gap' })
+    expect(outcome.knowledgeGap).toEqual({ question: EMAIL.bodyText })
+    expect(outcome.queue).toMatchObject({ kind: 'REVIEW', reason: 'knowledge gap' })
+  })
+
+  it('refuses a reply whose number is only in an entry it did not use', async () => {
+    const answer = {
+      answerable: true,
+      entryIds: ['about_odn'],
+      language: 'en' as const,
+      reply: 'We can cover up to 7 days.',
+    }
+    const outcome = await processEmail(EMAIL, fakeDeps('general_question', { answer }), dryRun)
+    expect(outcome.toJason?.reason).toBe('generated reply refused: number 7 is not in the sources')
+  })
+
+  it('signs a Spanish answer in Spanish', async () => {
+    const answer = {
+      answerable: true,
+      entryIds: ['about_odn'],
+      language: 'es' as const,
+      reply: 'Todo se hace en línea.',
+    }
+    const outcome = await processEmail(EMAIL, fakeDeps('general_question', { answer }), dryRun)
+    expect(outcome.reply?.text).toBe(
+      'Hola,\n\nTodo se hace en línea.\n\nGracias,\nEl equipo de OnlineDoctorNote'
+    )
+  })
+
+  it('answers at exactly the judge threshold', async () => {
+    const outcome = await processEmail(
+      EMAIL,
+      fakeDeps('general_question', { answered: 0.5 }),
+      dryRun
+    )
+    expect(outcome.reply?.templateId).toBe('kb_answer')
+  })
+
+  it('hands off and records a gap when the writer says it cannot answer', async () => {
+    const answer = { answerable: false, entryIds: [], language: 'en' as const, reply: '' }
+    const outcome = await processEmail(EMAIL, fakeDeps('general_question', { answer }), dryRun)
+    expect(outcome.reply).toBeNull()
+    expect(outcome.toJason).toEqual({ reason: 'knowledge base cannot answer' })
+    expect(outcome.knowledgeGap).toEqual({ question: EMAIL.bodyText.trim() })
+  })
+
+  it.each([
+    ['a refund', 'We will refund you if it is not accepted.', 'banned promise'],
+    ['a timeline', 'Your note will arrive within 15 minutes.', 'number 15 is not in the sources'],
+    ['money back', 'You can ask for your money back.', 'forbidden phrase'],
+    ['an empty reply', '   ', 'empty reply'],
+  ])('refuses a generated reply that promises %s', async (_, reply, reason) => {
+    const answer = { answerable: true, entryIds: ['delivery_time'], language: 'en' as const, reply }
+    const outcome = await processEmail(EMAIL, fakeDeps('general_question', { answer }), dryRun)
+    expect(outcome.reply).toBeNull()
+    expect(outcome.toJason?.reason).toContain(`generated reply refused: ${reason}`)
   })
 })

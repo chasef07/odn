@@ -5,12 +5,13 @@ import {
   findSubmissionById,
   findSubmissionIdForPaymentIntent,
 } from '@/db/submissions'
+import { listKnowledgeGaps } from '@/db/knowledge-gaps'
 import { listCaseChangeRequests, listCaseMessages } from '@/db/support-cases'
 import { parseDateOnly } from '@/lib/dates'
 import type { ReissuePurpose } from '@/lib/email-agent/actions/reissue-note'
 import type { ReplyDetails } from '@/lib/email-agent/extract-reply'
 import { NO_DETAILS, type RequestDetails } from '@/lib/email-agent/extract-request'
-import { BANNED_PROMISES } from '@/lib/email-agent/__tests__/banned-promises'
+import { BANNED_PROMISES } from '@/lib/email-agent/banned-promises'
 import { INTENT_TAGS, type IntentTag } from '@/lib/email-agent/classify'
 import { CONVERSATIONS, type ConversationTurn } from '../conversations'
 import {
@@ -20,7 +21,8 @@ import {
 } from '../fixtures'
 import { seedPlaygroundPatients } from '../patients'
 import { runConversation } from '../run-conversation'
-import { RECORDED_SENDER, type ModelDeps } from '../turn'
+import { RECORDED_SENDER } from '../../cases'
+import type { ModelDeps } from '../turn'
 
 const resend = vi.hoisted(() => ({ constructed: vi.fn(), send: vi.fn() }))
 
@@ -41,10 +43,10 @@ vi.mock('@/lib/qr-code', () => ({
   generateQrCodeDataUrl: vi.fn(async () => 'data:image/png;base64,'),
 }))
 
-function verdict(tag: IntentTag) {
-  const rest = 0.05 / (INTENT_TAGS.length - 1)
+function verdict(tag: IntentTag, top = 0.95) {
+  const rest = (1 - top) / (INTENT_TAGS.length - 1)
   const probabilities = Object.fromEntries(
-    INTENT_TAGS.map((t) => [t, t === tag ? 0.95 : rest])
+    INTENT_TAGS.map((t) => [t, t === tag ? top : rest])
   ) as Record<IntentTag, number>
   return { tag, probabilities, model: 'fake-decision' }
 }
@@ -52,11 +54,11 @@ function verdict(tag: IntentTag) {
 function fakeModels(turn: ConversationTurn): ModelDeps {
   const { extracted = {} } = turn
   return {
-    checkSafety: async () => ({
-      emergency: turn.expect.tag === null ? 0.9 : 0.01,
-      model: 'fake-safety',
-    }),
-    classifyIntent: async () => verdict(turn.expect.tag ?? 'other'),
+    checkSafety: async () => ({ emergency: 0.01, model: 'fake-safety' }),
+    classifyIntent: async () =>
+      turn.classified
+        ? verdict(turn.classified.tag, turn.classified.probability)
+        : verdict(turn.expect.tag ?? 'other'),
     extract: async () => ({
       reference: extracted.reference ?? null,
       firstName: extracted.firstName ?? null,
@@ -64,10 +66,22 @@ function fakeModels(turn: ConversationTurn): ModelDeps {
       dateOfBirth: day(extracted.dateOfBirth),
     }),
     extractReplyDetails: async () => ({
-      firstDay: day(extracted.firstDay),
       followUp: (extracted.followUp ?? null) as ReplyDetails['followUp'],
     }),
-    selectFaqEntries: async () => turn.faqIds ?? [],
+    emptyReply: async () => (turn.extracted?.maybeAnswerSummary ? 0.1 : 0.9),
+    statesRefundReason: async () => (turn.extracted?.refundReason ? 0.9 : 0.1),
+    judgeKnowledge: async () => turn.knowledge?.answered ?? 0.9,
+    answerFromKnowledge: async () => ({
+      answerable: turn.knowledge?.answerable ?? true,
+      entryIds: turn.knowledge?.entryIds ?? ['about_odn'],
+      language: turn.knowledge?.language ?? 'en',
+      reply:
+        turn.knowledge?.reply ?? 'Everything is done virtually, so there is no office to visit.',
+    }),
+    clarify: async () => ({
+      question: turn.clarifyingQuestion ?? 'Could you tell us what you need help with?',
+      language: turn.knowledge?.language ?? 'en',
+    }),
     extractRequest: async () => {
       const text = (key: keyof RequestDetails) => extracted[key] ?? null
       const flag = (key: keyof RequestDetails) =>
@@ -79,6 +93,7 @@ function fakeModels(turn: ConversationTurn): ModelDeps {
         dayToChange: text('dayToChange') as RequestDetails['dayToChange'],
         firstDay: day(extracted.firstDay),
         lastDay: day(extracted.lastDay),
+        aboutIssueDate: flag('aboutIssueDate'),
         diagnosis: text('diagnosis'),
         diagnosisAuthorized: flag('diagnosisAuthorized'),
         authorizationQuote: text('authorizationQuote'),
@@ -180,6 +195,21 @@ describe('playground conversations with fake models', () => {
     expect((await findSubmissionById(submissionId))?.approvalEmailSentAt).toBeNull()
   })
 
+  it('loads the sender snapshot from the database onto every outcome', async () => {
+    const conversation = CONVERSATIONS.find((c) => c.id === 'team-reply-goes-to-team')!
+    const run = await runConversation(conversation, { adminId, modelsFor: fakeModels })
+    const second = run.turns[1].result
+    if (!second.ok) throw new Error(second.error)
+    const snapshot = second.outcome.snapshot!
+    expect(snapshot.email).toBe(PLAYGROUND_PATIENTS.approved.email)
+    expect(snapshot.orders.map((order) => order.status)).toEqual(['APPROVED'])
+    expect(snapshot.openCases.map((c) => c.id)).toEqual([run.caseId])
+    expect(snapshot.openCases[0].lastReplies.map((reply) => reply.from)).toEqual([
+      'Jason (OnlineDoctorNote)',
+      'OnlineDoctorNote Support',
+    ])
+  })
+
   it('reissues the under-18 note with the guardian and records the new note, never calling Resend', async () => {
     const conversation = CONVERSATIONS.find((c) => c.id === 'change-dob-under-18-guardian')!
     const run = await runConversation(conversation, { adminId, modelsFor: fakeModels })
@@ -210,6 +240,24 @@ describe('playground conversations with fake models', () => {
         for (const banned of BANNED_PROMISES) expect(text).not.toMatch(banned)
       }
     }
+  })
+
+  it('records the knowledge gap on the case it was asked in', async () => {
+    const conversation = CONVERSATIONS.find((c) => c.id === 'general-question-knowledge-gap')!
+    const run = await runConversation(conversation, { adminId, modelsFor: fakeModels })
+    expect(run.pass).toBe(true)
+    expect(await listKnowledgeGaps()).toEqual([
+      expect.objectContaining({
+        caseId: run.caseId,
+        question: 'Can I pay for a note with PayPal?',
+      }),
+    ])
+  })
+
+  it('records no knowledge gap for a question the base answers', async () => {
+    const conversation = CONVERSATIONS.find((c) => c.id === 'general-question-licensing')!
+    await runConversation(conversation, { adminId, modelsFor: fakeModels })
+    expect(await listKnowledgeGaps()).toEqual([])
   })
 
   it('answers "any update?" after a decision without a second request', async () => {

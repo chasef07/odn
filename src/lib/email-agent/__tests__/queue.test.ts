@@ -13,6 +13,7 @@ import {
   processEmail,
   type CaseRequest,
   type EmailAttachment,
+  type CaseState,
   type HistoryMessage,
   type InboundEmail,
   type Outcome,
@@ -21,8 +22,8 @@ import {
 } from '../pipeline'
 import { MAX_ASKS, QUEUE_TAGS, type QueueTag } from '../workflows/queue'
 import { renderTemplate } from '../templates'
-import { BANNED_PROMISES } from './banned-promises'
-import { reissueFakes } from './reissue-fakes'
+import { BANNED_PROMISES } from '../banned-promises'
+import { knowledgeFakes, reissueFakes } from './reissue-fakes'
 
 const SENDER = 'sam.sample@example.com'
 const SUBMISSION_ID = 'c0ffee00-0000-4000-8000-000000000001'
@@ -80,6 +81,8 @@ function submission(overrides: Partial<EmailAgentSubmission> = {}): EmailAgentSu
     firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
     lastDayOff: new Date('2026-12-03T00:00:00.000Z'),
     denialReason: null,
+    state: 'CA',
+    notePurpose: 'work',
     createdAt: instantOf(at('2026-12-01T15:00:00.000Z')),
     ...overrides,
   }
@@ -87,6 +90,7 @@ function submission(overrides: Partial<EmailAgentSubmission> = {}): EmailAgentSu
 
 type Turn = {
   body: string
+  empty?: number
   details?: Partial<RequestDetails>
   identity?: Partial<NoteStatusExtraction>
   attachments?: EmailAttachment[]
@@ -95,6 +99,7 @@ type Turn = {
 type World = {
   rows?: Partial<Record<SubmissionQuery['by'], EmailAgentSubmission[]>>
   requests?: CaseRequest[]
+  statesRefundReason?: number
 }
 
 function deps(tag: QueueTag, turn: Turn, world: World) {
@@ -108,8 +113,10 @@ function deps(tag: QueueTag, turn: Turn, world: World) {
     getActiveVerification: vi.fn(async () => null),
     resendNote: vi.fn(async (input: { submissionId: string; verificationId: string }) => input),
     now: vi.fn(() => at(NOW)),
-    extractReplyDetails: vi.fn(async () => ({ firstDay: null, followUp: null })),
-    selectFaqEntries: vi.fn(async () => []),
+    extractReplyDetails: vi.fn(async () => ({ followUp: null })),
+    ...knowledgeFakes(),
+    statesRefundReason: vi.fn(async () => world.statesRefundReason ?? 0.9),
+    emptyReply: vi.fn(async () => turn.empty ?? 0.1),
     ...reissueFakes(),
   } satisfies WorkflowDeps
 }
@@ -117,6 +124,7 @@ function deps(tag: QueueTag, turn: Turn, world: World) {
 async function converse(tag: QueueTag, turns: Turn[], world: World = {}): Promise<Outcome[]> {
   const history: HistoryMessage[] = []
   const outcomes: Outcome[] = []
+  let caseState: CaseState | undefined
   for (const [index, turn] of turns.entries()) {
     const email: InboundEmail = {
       gmailMessageId: `msg_${index}`,
@@ -129,6 +137,7 @@ async function converse(tag: QueueTag, turns: Turn[], world: World = {}): Promis
       history: [...history],
       attachments: turn.attachments,
       requests: world.requests,
+      ...(caseState && { caseState }),
     }
     const outcome = await processEmail(email, deps(tag, turn, world), {
       mode: 'dry-run',
@@ -143,6 +152,11 @@ async function converse(tag: QueueTag, turns: Turn[], world: World = {}): Promis
       sentAt: NOW,
     })
     if (outcome.reply) history.push({ from: 'us', text: outcome.reply.text, sentAt: NOW })
+    caseState = {
+      status: outcome.patientCase.status,
+      tag: outcome.workflow?.tag ?? null,
+      lastReply: outcome.reply?.templateId ?? null,
+    }
   }
   return outcomes
 }
@@ -206,12 +220,12 @@ describe('extension', () => {
     const both = { extensionReason: 'flu', symptomsContinue: true, dayToChange: 'both' as const }
     const [reversed, given] = await converse('extension', [
       {
-        body: 'From the 12th back to the 9th.',
-        details: { ...both, firstDay: day('2026-12-12'), lastDay: day('2026-12-09') },
+        body: 'From the 4th back to the 2nd.',
+        details: { ...both, firstDay: day('2026-12-04'), lastDay: day('2026-12-02') },
       },
       {
-        body: 'Sorry, the 9th to the 12th.',
-        details: { ...both, firstDay: day('2026-12-09'), lastDay: day('2026-12-12') },
+        body: 'Sorry, the 2nd to the 4th.',
+        details: { ...both, firstDay: day('2026-12-02'), lastDay: day('2026-12-04') },
       },
     ])
     asks(reversed, 'ask_extension_dates')
@@ -220,8 +234,8 @@ describe('extension', () => {
       reason: 'flu',
       symptomsContinue: true,
       dayToChange: 'both',
-      firstDay: '2026-12-09',
-      lastDay: '2026-12-12',
+      firstDay: '2026-12-02',
+      lastDay: '2026-12-04',
     })
   })
 
@@ -250,28 +264,76 @@ describe('extension', () => {
     })
   })
 
-  it('hands an extension on a note that is not approved to Jason', async () => {
+  it('queues an extension on a request still under review with a reviewing reply', async () => {
     const pending = submission({ status: 'PENDING_REVIEW' })
     const [outcome] = await converse('extension', [{ body: 'Extend please' }], {
       rows: { email: [pending] },
     })
-    expect(outcome.toJason).toEqual({ reason: 'extension on a PENDING_REVIEW submission' })
-    expect(outcome.queue?.kind).toBe('REVIEW')
-    expect(outcome.reply).toBeNull()
+    expect(queued(outcome, 'queued_while_reviewing')).toMatchObject({
+      kind: 'REVIEW',
+      summary: 'extension while the request is under review',
+    })
   })
 })
 
 describe('dates_wrong', () => {
+  it('answers dates after a gap past the note end as a new request, not a change', async () => {
+    const [outcome] = await converse('dates_wrong', [
+      {
+        body: 'I need it for December 8 to December 10.',
+        details: { firstDay: day('2026-12-08'), lastDay: day('2026-12-10') },
+      },
+    ])
+    expect(outcome.reply?.templateId).toBe('kb_answer')
+    expect(outcome.reply?.text).toContain('You will need to create a new request.')
+    expect(outcome.queue).toBeNull()
+  })
+
+  it('still queues dates that start the day after the note ends', async () => {
+    const [outcome] = await converse('dates_wrong', [
+      {
+        body: 'It should be December 4 to December 6.',
+        details: { firstDay: day('2026-12-04'), lastDay: day('2026-12-06') },
+      },
+    ])
+    expect(queued(outcome, 'queued_dates')?.proposed).toEqual({
+      firstDay: '2026-12-04',
+      lastDay: '2026-12-06',
+    })
+  })
+
+  it('queues new dates with a reviewing reply when the MAYBE email only said the doctor needs time', async () => {
+    const reviewing = submission({
+      status: 'MAYBE',
+      maybeReason: 'OTHER_REVIEW',
+      maybeEmailSentAt: new Date(0),
+    })
+    const [outcome] = await converse(
+      'dates_wrong',
+      [
+        {
+          body: 'Can you change it to December 12 to 15?',
+          details: { firstDay: day('2026-12-12'), lastDay: day('2026-12-15') },
+        },
+      ],
+      { rows: { email: [reviewing] } }
+    )
+    expect(queued(outcome, 'queued_while_reviewing')).toMatchObject({
+      kind: 'DATES',
+      proposed: { firstDay: '2026-12-12', lastDay: '2026-12-15' },
+    })
+  })
+
   it('asks for both days with the void warning, then queues DATES', async () => {
     const outcomes = await converse('dates_wrong', [
       { body: 'The dates on my note are wrong.' },
       {
-        body: 'It should be the 8th to the 6th.',
-        details: { firstDay: day('2026-12-08'), lastDay: day('2026-12-06') },
+        body: 'It should be the 4th to the 2nd.',
+        details: { firstDay: day('2026-12-04'), lastDay: day('2026-12-02') },
       },
       {
-        body: 'Sorry, December 6 to December 8.',
-        details: { firstDay: day('2026-12-06'), lastDay: day('2026-12-08') },
+        body: 'Sorry, December 2 to December 4.',
+        details: { firstDay: day('2026-12-02'), lastDay: day('2026-12-04') },
       },
     ])
     asks(outcomes[0], 'ask_correct_dates')
@@ -280,8 +342,8 @@ describe('dates_wrong', () => {
     expect(queued(outcomes[2], 'queued_dates')).toEqual({
       kind: 'DATES',
       submissionId: SUBMISSION_ID,
-      proposed: { firstDay: '2026-12-06', lastDay: '2026-12-08' },
-      summary: 'Change the dates to 2026-12-06 through 2026-12-08',
+      proposed: { firstDay: '2026-12-02', lastDay: '2026-12-04' },
+      summary: 'Change the dates to 2026-12-02 through 2026-12-04',
       reason: 'patient says the dates on the note are wrong',
     })
     expect(outcomes[2].reply?.text).toContain('your original note is voided')
@@ -356,7 +418,7 @@ describe('refund', () => {
     ])
     asks(outcomes[0], 'ask_refund_reason')
     expect(outcomes[0].reply?.text).toContain('if a refund is made, your note is voided')
-    expect(queued(outcomes[1], 'queued_refund')).toEqual({
+    expect(queued(outcomes[1], 'queued_refund_duplicate')).toEqual({
       kind: 'REFUND',
       submissionId: SUBMISSION_ID,
       proposed: { reason: 'duplicate_charge', details: 'two charges on Dec 1' },
@@ -367,6 +429,55 @@ describe('refund', () => {
     expect(outcomes[1].reply?.text).not.toMatch(
       /will be refunded|refund (is|has been) (issued|approved)/i
     )
+  })
+
+  it('asks the reason when the judge says the patient gave none, whatever the extractor guessed', async () => {
+    const [outcome] = await converse(
+      'refund',
+      [{ body: 'I want a refund.', details: { refundReason: 'no_longer_needed' } }],
+      { statesRefundReason: 0.49 }
+    )
+    asks(outcome, 'ask_refund_reason')
+  })
+
+  it('keeps a denial reason on a denied request without asking the judge', async () => {
+    const [outcome] = await converse(
+      'refund',
+      [{ body: 'Denied, money back.', details: { refundReason: 'denied_wants_money_back' } }],
+      { rows: { email: [submission({ status: 'DENIED' })] }, statesRefundReason: 0.1 }
+    )
+    expect(queued(outcome, 'queued_refund')?.kind).toBe('REFUND')
+  })
+
+  it('asks the judge about a denial reason on a request that is not denied', async () => {
+    const [outcome] = await converse(
+      'refund',
+      [{ body: 'Money back.', details: { refundReason: 'denied_wants_money_back' } }],
+      { statesRefundReason: 0.1 }
+    )
+    asks(outcome, 'ask_refund_reason')
+  })
+
+  it('keeps the reason given after we asked for it without asking the judge', async () => {
+    const outcomes = await converse(
+      'refund',
+      [
+        { body: 'I want a refund.' },
+        { body: 'Went back to work early.', details: { refundReason: 'no_longer_needed' } },
+      ],
+      { statesRefundReason: 0.1 }
+    )
+    asks(outcomes[0], 'ask_refund_reason')
+    expect(queued(outcomes[1], 'queued_refund')?.kind).toBe('REFUND')
+  })
+
+  it('keeps the extracted reason at the judge threshold', async () => {
+    const [outcome] = await converse(
+      'refund',
+      [{ body: 'I was charged twice.', details: { refundReason: 'duplicate_charge' } }],
+      { statesRefundReason: 0.5 }
+    )
+    expect(queued(outcome, 'queued_refund_duplicate')?.kind).toBe('REFUND')
   })
 
   it('queues a refund on a denied request too', async () => {
@@ -398,7 +509,7 @@ describe('maybe_reply', () => {
     const outcomes = await converse(
       'maybe_reply',
       [
-        { body: 'Hi, got your email.' },
+        { body: 'Hi, got your email.', empty: 0.9 },
         {
           body: 'Fever since Monday.',
           details: { maybeAnswerSummary: 'Fever since Monday, 101F.' },
@@ -416,6 +527,19 @@ describe('maybe_reply', () => {
     })
   })
 
+  it("queues the patient's own words when they reply to the repeated question with no summary", async () => {
+    const outcomes = await converse(
+      'maybe_reply',
+      [{ body: 'Hi, got your email.', empty: 0.9 }, { body: 'One note, for work.' }],
+      { rows: { email: [maybe] } }
+    )
+    asks(outcomes[0], 'maybe_repeat')
+    expect(queued(outcomes[1], 'queued_maybe_reply')).toMatchObject({
+      kind: 'MAYBE_REPLY',
+      summary: 'Patient replied: One note, for work.',
+    })
+  })
+
   it('hands an answer on a request that is not in MAYBE to Jason', async () => {
     const [outcome] = await converse('maybe_reply', [
       { body: 'Here is my answer.', details: { maybeAnswerSummary: 'Cough.' } },
@@ -425,16 +549,115 @@ describe('maybe_reply', () => {
 })
 
 describe('employer_declined', () => {
-  it('asks for feedback first, then queues DATES for a date change', async () => {
-    const dates = { firstDay: day('2026-12-06'), lastDay: day('2026-12-07') }
+  it('takes an employer asking for the condition down the diagnosis path without asking why', async () => {
+    const [outcome] = await converse('employer_declined', [
+      {
+        body: 'My employer rejected the note because it has to state my condition.',
+        details: { employerNextStep: 'other_change', requestedChange: 'Add the condition' },
+      },
+    ])
+    asks(outcome, 'diagnosis_privacy')
+  })
+
+  it('reads dates that repeat the note as no date change when the job wants the condition', async () => {
+    const [outcome] = await converse('employer_declined', [
+      {
+        body: "My job denied the note because it didn't state the reason/condition for my absence.",
+        details: {
+          employerNextStep: 'change_dates',
+          firstDay: day('2026-12-01'),
+          lastDay: day('2026-12-03'),
+        },
+      },
+    ])
+    asks(outcome, 'diagnosis_privacy')
+  })
+
+  it('ignores an extracted refund step when the patient never asked for a refund', async () => {
+    const [outcome] = await converse('employer_declined', [
+      {
+        body: "My job denied the note because it didn't state the condition. Please add it.",
+        details: { employerNextStep: 'refund', refundReason: 'denied_wants_money_back' },
+      },
+    ])
+    asks(outcome, 'diagnosis_privacy')
+  })
+
+  it('reads an extracted diagnosis step as another change when no condition was named', async () => {
+    const outcomes = await converse('employer_declined', [
+      { body: 'My school did not accept my note.' },
+      {
+        body: 'They want it to say I cannot do gym class.',
+        details: { employerNextStep: 'add_diagnosis', requestedChange: 'No gym class' },
+      },
+    ])
+    expect(queued(outcomes[1], 'queued_review')?.kind).toBe('REVIEW')
+  })
+
+  it('asks the school, not the employer, when the note is for school', async () => {
+    const [outcome] = await converse(
+      'employer_declined',
+      [{ body: 'My school did not accept the note.' }],
+      { rows: { email: [submission({ notePurpose: 'school' })] } }
+    )
+    asks(outcome, 'school_feedback')
+  })
+
+  it('takes new dates after the privacy question when the patient now asks for dates', async () => {
     const outcomes = await converse('employer_declined', [
       {
-        body: 'My employer did not accept the note.',
-        details: { employerNextStep: 'change_dates', ...dates },
+        body: 'My employer wants my condition on the note.',
+        details: { employerNextStep: 'other_change' },
       },
+      {
+        body: 'Actually no diagnosis, they need December 2 to 4.',
+        details: {
+          employerNextStep: 'change_dates',
+          firstDay: day('2026-12-02'),
+          lastDay: day('2026-12-04'),
+        },
+      },
+    ])
+    asks(outcomes[0], 'diagnosis_privacy')
+    expect(queued(outcomes[1], 'queued_dates')?.kind).toBe('DATES')
+  })
+
+  it('keeps an employer diagnosis request on the diagnosis path after the privacy question', async () => {
+    const outcomes = await converse('employer_declined', [
+      {
+        body: 'My employer wants the diagnosis on the note.',
+        details: { employerNextStep: 'add_diagnosis' },
+      },
+      {
+        body: 'Yes, I authorize adding it. It was the flu.',
+        details: {
+          diagnosis: 'Influenza',
+          diagnosisAuthorized: true,
+          authorizationQuote: 'Yes, I authorize adding it.',
+        },
+      },
+    ])
+    asks(outcomes[0], 'diagnosis_privacy')
+    expect(queued(outcomes[1], 'queued_diagnosis')?.kind).toBe('DIAGNOSIS')
+  })
+
+  it('does not ask for feedback when the patient already says which dates they need', async () => {
+    const [outcome] = await converse('employer_declined', [
+      {
+        body: 'Work rejected it, they need December 2 to 4.',
+        details: { firstDay: day('2026-12-02'), lastDay: day('2026-12-04') },
+      },
+    ])
+    expect(queued(outcome, 'queued_dates')?.kind).toBe('DATES')
+  })
+
+  it('asks for feedback first, then queues DATES for a date change', async () => {
+    const dates = { firstDay: day('2026-12-02'), lastDay: day('2026-12-04') }
+    const outcomes = await converse('employer_declined', [
+      { body: 'My employer did not accept the note.' },
       { body: 'They said nothing useful.' },
       {
-        body: 'They need it to cover Dec 6 to 7.',
+        body: 'They need it to cover Dec 2 to 4.',
         details: {
           employerFeedback: 'dates did not match the shift',
           employerNextStep: 'change_dates',
@@ -447,8 +670,8 @@ describe('employer_declined', () => {
     expect(queued(outcomes[2], 'queued_dates')).toMatchObject({
       kind: 'DATES',
       proposed: {
-        firstDay: '2026-12-06',
-        lastDay: '2026-12-07',
+        firstDay: '2026-12-02',
+        lastDay: '2026-12-04',
         employerFeedback: 'dates did not match the shift',
       },
     })
@@ -479,7 +702,21 @@ describe('employer_declined', () => {
     })
   })
 
-  it('turns money back into a REFUND request without having offered one', async () => {
+  it('reads a requested change after the feedback question as another change', async () => {
+    const outcomes = await converse('employer_declined', [
+      { body: 'School rejected it.' },
+      {
+        body: 'They want it to say I cannot do gym class.',
+        details: { requestedChange: 'say the patient cannot do gym class' },
+      },
+    ])
+    expect(queued(outcomes[1], 'queued_review')).toMatchObject({
+      kind: 'REVIEW',
+      proposed: { requestedChange: 'say the patient cannot do gym class' },
+    })
+  })
+
+  it('turns money back into a REFUND request after the feedback question', async () => {
     const outcomes = await converse('employer_declined', [
       { body: 'Work did not accept it.' },
       { body: 'I just want my money back.', details: { employerNextStep: 'refund' } },
@@ -488,7 +725,7 @@ describe('employer_declined', () => {
         details: { employerNextStep: 'refund', refundReason: 'no_longer_needed' },
       },
     ])
-    expect(outcomes[0].reply?.text).not.toMatch(/refund|money back/i)
+    expect(outcomes[0].reply?.templateId).toBe('employer_feedback')
     asks(outcomes[1], 'ask_refund_reason')
     expect(queued(outcomes[2], 'queued_refund')?.kind).toBe('REFUND')
   })
@@ -631,6 +868,31 @@ describe('requests already on the case', () => {
     }
   )
 
+  it('answers a follow-up that gives no details with the status of the latest request of its kind', async () => {
+    const [outcome] = await converse('extension', [{ body: 'Any update on extending my note?' }], {
+      requests: [
+        { kind: 'EXTENSION', proposed: {}, status: 'PENDING' },
+        { kind: 'EXTENSION', proposed: {}, status: 'APPROVED' },
+      ],
+    })
+    expect(outcome.reply?.templateId).toBe('request_approved')
+    expect(outcome.queue).toBeNull()
+  })
+
+  it('answers a follow-up whose details would only lead to a question with the latest status', async () => {
+    const [outcome] = await converse(
+      'extension',
+      [
+        {
+          body: 'Any update on extending my note?',
+          details: { extensionReason: 'flu', symptomsContinue: true },
+        },
+      ],
+      { requests: [{ kind: 'EXTENSION', proposed: {}, status: 'DECLINED' }] }
+    )
+    expect(outcome.reply?.templateId).toBe('request_declined')
+  })
+
   it('queues a new request when the values differ', async () => {
     const [outcome] = await converse(
       'refund',
@@ -656,12 +918,12 @@ describe('requests already on the case', () => {
       [day('2026-12-06'), day('2026-12-09')].map(async (lastDay) => {
         const [outcome] = await converse(
           'dates_wrong',
-          [{ body: 'Dates', details: { firstDay: day('2026-12-05'), lastDay } }],
+          [{ body: 'Dates', details: { firstDay: day('2026-12-04'), lastDay } }],
           {
             requests: [
               {
                 kind: 'DATES',
-                proposed: { firstDay: '2026-12-05', lastDay: '2026-12-06' },
+                proposed: { firstDay: '2026-12-04', lastDay: '2026-12-06' },
                 status: 'APPROVED',
               },
             ],
@@ -672,7 +934,7 @@ describe('requests already on the case', () => {
     )
     expect(same.reply?.templateId).toBe('request_approved')
     expect(queued(other, 'queued_dates')?.proposed).toEqual({
-      firstDay: '2026-12-05',
+      firstDay: '2026-12-04',
       lastDay: '2026-12-09',
     })
   })

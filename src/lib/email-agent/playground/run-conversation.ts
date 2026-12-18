@@ -1,5 +1,6 @@
 import { decideChangeRequest } from '@/db/support-case-lifecycle'
-import { listCaseChangeRequests } from '@/db/support-cases'
+import { addCaseMessage, listCaseChangeRequests } from '@/db/support-cases'
+import { SUPPORT_MESSAGE_DIRECTION } from '@/db/types'
 import { addDays, formatDateOnly, now, todayET, type DateOnly } from '@/lib/dates'
 import type { Mode } from '../types'
 import {
@@ -35,9 +36,29 @@ export type ConversationRun = {
 export function patientFor(
   conversation: Conversation
 ): Pick<PlaygroundMessage, 'from' | 'lastSystemEmail'> {
-  if (conversation.patient === 'stranger') return { from: STRANGER_EMAIL, lastSystemEmail: null }
-  const patient = PLAYGROUND_PATIENTS[conversation.patient]
-  return { from: patient.email, lastSystemEmail: patient.lastSystemEmail }
+  const patient =
+    conversation.patient === 'stranger'
+      ? { from: STRANGER_EMAIL, lastSystemEmail: null }
+      : {
+          from: PLAYGROUND_PATIENTS[conversation.patient].email,
+          lastSystemEmail: PLAYGROUND_PATIENTS[conversation.patient].lastSystemEmail,
+        }
+  if (conversation.lastSystemEmail === undefined) return patient
+  return { ...patient, lastSystemEmail: conversation.lastSystemEmail }
+}
+
+export const TEAM_SENDER = 'Jason (OnlineDoctorNote)'
+
+async function addTeamReply(caseId: string, body: string) {
+  await addCaseMessage({
+    caseId,
+    direction: SUPPORT_MESSAGE_DIRECTION.OUTBOUND,
+    from: TEAM_SENDER,
+    subject: 'Re: your request',
+    body,
+    sentAt: now(),
+    outcome: null,
+  })
 }
 
 export async function runConversation(
@@ -52,6 +73,8 @@ export async function runConversation(
   for (const scripted of conversation.turns) {
     const turn = renderTurn(scripted, today)
     if (turn.decideBefore && caseId) await decidePending(caseId, turn.decideBefore, opts.adminId)
+    if (turn.teamReplyBefore && caseId) await addTeamReply(caseId, turn.teamReplyBefore)
+    if (turn.newThread) caseId = null
     const message = {
       ...patient,
       subject: turn.subject,
@@ -102,7 +125,7 @@ export function renderTurn(turn: ConversationTurn, today: DateOnly): Conversatio
 function actualOf(result: Extract<PlaygroundTurn, { ok: true }>): TurnExpectation {
   const { outcome } = result
   return {
-    tag: outcome.intent?.tag ?? null,
+    tag: outcome.workflow?.tag ?? null,
     actions: outcome.actions.map((action) => action.name),
     reply: outcome.reply?.templateId ?? null,
     queue: result.recorded
@@ -129,6 +152,16 @@ function compare(
   }
   for (const action of result.outcome.actions) {
     if (action.error) mismatches.push(`${action.name} failed: ${action.error}`)
+  }
+  const gap = result.outcome.knowledgeGap !== null
+  if (expected.knowledgeGap !== undefined && expected.knowledgeGap !== gap) {
+    mismatches.push(`knowledgeGap: expected ${expected.knowledgeGap}, got ${gap}`)
+  }
+  const text = result.outcome.reply?.text ?? ''
+  if (expected.replyStartsWith !== undefined && !text.startsWith(expected.replyStartsWith)) {
+    mismatches.push(
+      `reply: expected to start with ${shown(expected.replyStartsWith)}, got ${shown(text)}`
+    )
   }
   return mismatches
 }

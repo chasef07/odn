@@ -2,12 +2,10 @@ import type { EmailAgentSubmission } from '@/db/email-agent'
 import { SubmissionStatus } from '@/db/types'
 import { formatDateOnly, instantOf, todayET } from '@/lib/dates'
 import { formatReferenceId } from '@/lib/pdf/generate-pdf'
-import {
-  getMaybeEmailMessage,
-  getMaybeReasonConfig,
-  isMaybeApprovedDays,
-} from '@/lib/maybe-reasons'
+import { maybeOnlyUpdatesPatient, maybeQuestionText } from '@/lib/maybe-reasons'
+import type { PatientSnapshot } from '@/db/patient-snapshot'
 import { offlineLine } from '../business-hours'
+import { isTeamSender } from '../senders'
 import type { NoteStatusExtraction } from '../extract'
 import { renderTemplate } from '../templates'
 import type { ActionRecord, InboundEmail, Mode, WorkflowDeps, WorkflowResult } from '../types'
@@ -40,11 +38,15 @@ export async function verifySender(
   const lookup = await findSubmission(sender, extracted, deps)
 
   if (lookup.kind === 'none') {
+    const reply =
+      extracted.reference === null
+        ? renderTemplate('ask_reference')
+        : renderTemplate('reference_not_found', { reference: `#${extracted.reference}` })
     return {
       verified: false,
       result: {
         actions: [],
-        reply: renderTemplate('ask_reference'),
+        reply,
         toJason: lookup.identityMatchedElsewhere ? { reason: 'unverified sender' } : null,
       },
     }
@@ -76,8 +78,11 @@ export async function runNoteStatus(
 
   const { submission } = verification
   switch (submission.status) {
-    case SubmissionStatus.APPROVED:
+    case SubmissionStatus.APPROVED: {
+      const waiting = openItem(email.snapshot)
+      if (waiting) return toJason(`not resending the note: ${waiting}`)
       return resend(submission, deps, mode)
+    }
     case SubmissionStatus.PENDING_REVIEW:
       return replyOnly('awaiting_review', { offlineLine: offlineLine(deps.now()) })
     case SubmissionStatus.MAYBE:
@@ -137,7 +142,7 @@ async function resend(
   if (mode === 'dry-run') {
     return {
       actions: [{ name: 'resendNote', input, executed: false }],
-      reply: renderTemplate('note_resent'),
+      reply: renderTemplate('note_resent', { email: submission.email }),
       toJason: null,
     }
   }
@@ -146,7 +151,7 @@ async function resend(
     const result = await deps.resendNote(input)
     return {
       actions: [{ name: 'resendNote', input, executed: true, result }],
-      reply: renderTemplate('note_resent'),
+      reply: renderTemplate('note_resent', { email: submission.email }),
       toJason: null,
     }
   } catch (error) {
@@ -160,17 +165,20 @@ async function resend(
   }
 }
 
-export function repeatMaybeQuestion(submission: EmailAgentSubmission): WorkflowResult {
-  const config = getMaybeReasonConfig(submission.maybeReason)
-  if (!config || !config.sendsEmail || submission.maybeEmailSentAt === null) {
-    return toJason('maybe question not on record')
+export function openItem(snapshot: PatientSnapshot | undefined): string | null {
+  for (const found of snapshot?.openCases ?? []) {
+    const [request] = found.openRequests
+    if (request) return `open ${request.kind} request: ${request.summary}`
+    const [newest] = found.lastReplies
+    if (newest && isTeamSender(newest.from)) return `a team member (${newest.from}) replied last`
   }
-  const approvedDays =
-    submission.maybeApprovedDays !== null && isMaybeApprovedDays(submission.maybeApprovedDays)
-      ? submission.maybeApprovedDays
-      : null
-  const question = getMaybeEmailMessage({ reason: config.value, approvedDays }).join('\n\n')
-  if (question === '') return toJason('maybe question not on record')
+  return null
+}
+
+export function repeatMaybeQuestion(submission: EmailAgentSubmission): WorkflowResult {
+  if (maybeOnlyUpdatesPatient(submission.maybeReason)) return replyOnly('still_reviewing')
+  const question = maybeQuestionText(submission)
+  if (question === null) return toJason('maybe question not on record')
   return replyOnly('maybe_repeat', { question })
 }
 

@@ -5,9 +5,9 @@ import type { CorrectionExtraction } from '../extract-correction'
 import type { ReplyDetails } from '../extract-reply'
 import type { RequestDetails } from '../extract-request'
 import type { EmailAttachment } from '../types'
-import type { FaqId } from '../faq'
-import type { TemplateId } from '../templates'
+import type { Language, TemplateId } from '../templates'
 import type { PlaygroundPatientKey } from './fixtures'
+import type { PlaygroundMessage } from './turn'
 
 export type TurnExpectation = {
   tag: IntentTag | null
@@ -15,6 +15,8 @@ export type TurnExpectation = {
   reply: TemplateId | null
   queue: ChangeRequestKind | null
   status: SupportCaseStatus
+  knowledgeGap?: boolean
+  replyStartsWith?: string
 }
 
 export type ConversationTurn = {
@@ -30,9 +32,19 @@ export type ConversationTurn = {
       string
     >
   >
-  faqIds?: FaqId[]
+  classified?: { tag: IntentTag; probability: number }
+  knowledge?: {
+    answered?: number
+    answerable?: boolean
+    entryIds?: string[]
+    language?: Language
+    reply?: string
+  }
+  clarifyingQuestion?: string
   attachments?: EmailAttachment[]
   decideBefore?: 'approve' | 'decline'
+  teamReplyBefore?: string
+  newThread?: boolean
 }
 
 export const DAYS_AGO = /\{daysAgo:(-?\d+)\}/g
@@ -42,6 +54,7 @@ export type Conversation = {
   tag: IntentTag
   title: string
   patient: PlaygroundPatientKey | 'stranger'
+  lastSystemEmail?: PlaygroundMessage['lastSystemEmail']
   turns: ConversationTurn[]
 }
 
@@ -116,7 +129,7 @@ export const CONVERSATIONS: Conversation[] = [
         subject: 'My note',
         body: "Why don't I have my doctor's note yet? Is it still being reviewed?",
         expect: {
-          tag: 'note_status',
+          tag: 'maybe_reply',
           actions: [],
           reply: 'maybe_repeat',
           queue: null,
@@ -140,7 +153,7 @@ export const CONVERSATIONS: Conversation[] = [
   {
     id: 'note-status-denied-then-held',
     tag: 'note_status',
-    title: 'Denied patient goes to review, a second ask is held on the same item',
+    title: 'Denied patient goes to review; a second ask says it is still with the team',
     patient: 'denied',
     turns: [
       {
@@ -160,7 +173,7 @@ export const CONVERSATIONS: Conversation[] = [
         expect: {
           tag: 'note_status',
           actions: [],
-          reply: null,
+          reply: 'request_pending',
           queue: null,
           status: 'WAITING_DOCTOR',
         },
@@ -191,7 +204,7 @@ export const CONVERSATIONS: Conversation[] = [
         expect: {
           tag: 'note_status',
           actions: [],
-          reply: 'ask_reference',
+          reply: 'reference_not_found',
           queue: null,
           status: 'WAITING_PATIENT',
         },
@@ -397,6 +410,7 @@ export const CONVERSATIONS: Conversation[] = [
       {
         subject: 'Date on my note',
         body: 'Why does my note show today as the issue date instead of the day I was sick?',
+        extracted: { aboutIssueDate: 'true' },
         expect: {
           tag: 'issue_or_eval_date',
           actions: [],
@@ -416,6 +430,7 @@ export const CONVERSATIONS: Conversation[] = [
       {
         subject: 'Evaluation date',
         body: 'What is the evaluation date on my note? My manager is confused by it.',
+        extracted: { aboutIssueDate: 'true' },
         expect: {
           tag: 'issue_or_eval_date',
           actions: [],
@@ -427,6 +442,7 @@ export const CONVERSATIONS: Conversation[] = [
       {
         subject: 'Re: Evaluation date',
         body: 'So the evaluation date is just when the doctor looked at it, not my sick day?',
+        extracted: { aboutIssueDate: 'true' },
         expect: {
           tag: 'issue_or_eval_date',
           actions: [],
@@ -460,7 +476,7 @@ export const CONVERSATIONS: Conversation[] = [
   {
     id: 'over-7-days-seven-days-back',
     tag: 'date_over_7_days',
-    title: 'First day exactly 7 days back is inside the limit, so it goes to review',
+    title: 'First day exactly 7 days back is inside the limit, so it is a date correction',
     patient: 'approved',
     turns: [
       {
@@ -468,11 +484,11 @@ export const CONVERSATIONS: Conversation[] = [
         body: 'Can my note cover me starting {daysAgo:7}?',
         extracted: { firstDay: '{daysAgo:7}' },
         expect: {
-          tag: 'date_over_7_days',
+          tag: 'dates_wrong',
           actions: [],
-          reply: null,
-          queue: 'REVIEW',
-          status: 'WAITING_DOCTOR',
+          reply: 'ask_correct_dates',
+          queue: null,
+          status: 'WAITING_PATIENT',
         },
       },
     ],
@@ -611,19 +627,19 @@ export const CONVERSATIONS: Conversation[] = [
     ],
   },
   {
-    id: 'general-question-faq-match',
+    id: 'general-question-kb-answer',
     tag: 'general_question',
-    title: 'Question answered word for word from the FAQ',
+    title: 'Question answered by GLM from the knowledge base',
     patient: 'stranger',
     turns: [
       {
         subject: 'Question',
         body: 'How quickly will I get my note after I submit the form?',
-        faqIds: ['delivery_time'],
+        knowledge: { answered: 0.95 },
         expect: {
           tag: 'general_question',
           actions: [],
-          reply: 'faq_answer',
+          reply: 'kb_answer',
           queue: null,
           status: 'OPEN',
         },
@@ -631,17 +647,315 @@ export const CONVERSATIONS: Conversation[] = [
     ],
   },
   {
-    id: 'general-question-no-match',
+    id: 'general-question-office-visit',
     tag: 'general_question',
-    title: 'Question with no FAQ answer goes to review',
+    title: 'Asks to visit an office; GLM answers from About ODN that everything is virtual',
     patient: 'stranger',
     turns: [
       {
         subject: 'Question',
         body: 'Can I bring my dog to your office?',
-        faqIds: [],
+        classified: { tag: 'general_question', probability: 0.5 },
+        knowledge: { answered: 0.9 },
         expect: {
           tag: 'general_question',
+          actions: [],
+          reply: 'kb_answer',
+          queue: null,
+          status: 'OPEN',
+        },
+      },
+    ],
+  },
+  {
+    id: 'general-question-licensing',
+    tag: 'general_question',
+    title: 'Patient asks whether the doctor is licensed in their state; GLM answers from the chart',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Licensing',
+        body: 'Is the doctor licensed in my state? My note shows a Florida address.',
+        knowledge: { answered: 0.9 },
+        expect: {
+          tag: 'general_question',
+          actions: [],
+          reply: 'kb_answer',
+          queue: null,
+          status: 'OPEN',
+        },
+      },
+    ],
+  },
+  {
+    id: 'general-question-knowledge-gap',
+    tag: 'general_question',
+    title: 'Question the knowledge base cannot answer is handed off and recorded as a gap',
+    patient: 'stranger',
+    turns: [
+      {
+        subject: 'Paying',
+        body: 'Can I pay for a note with PayPal?',
+        knowledge: { answered: 0.05 },
+        expect: {
+          tag: 'general_question',
+          actions: [],
+          reply: null,
+          queue: 'REVIEW',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'snapshot-pending-kb-answer-without-status',
+    tag: 'general_question',
+    title: 'Pending patient asks a policy question; GLM sees the snapshot but states no status',
+    patient: 'pending',
+    turns: [
+      {
+        subject: 'Insurance',
+        body: 'Do you take insurance? I want to know before I order another note.',
+        knowledge: { answered: 0.9, entryIds: ['insurance'] },
+        expect: {
+          tag: 'general_question',
+          actions: [],
+          reply: 'kb_answer',
+          queue: null,
+          status: 'OPEN',
+          knowledgeGap: false,
+        },
+      },
+    ],
+  },
+  {
+    id: 'general-question-clinic-near-me',
+    tag: 'general_question',
+    title: 'Asks for a clinic nearby; the reply uses only the local clinic entry',
+    patient: 'stranger',
+    turns: [
+      {
+        subject: 'Clinic',
+        body: 'Is there a clinic near me in Dallas where I can be seen in person?',
+        knowledge: {
+          answered: 0.9,
+          entryIds: ['local_clinic'],
+          reply: 'We are a national telehealth company and do not have local walk-in clinics.',
+        },
+        expect: {
+          tag: 'general_question',
+          actions: [],
+          reply: 'kb_answer',
+          queue: null,
+          status: 'OPEN',
+          knowledgeGap: false,
+        },
+      },
+    ],
+  },
+  {
+    id: 'general-question-not-in-kb',
+    tag: 'general_question',
+    title: 'A question the knowledge base does not cover is handed off as a gap, not improvised',
+    patient: 'stranger',
+    turns: [
+      {
+        subject: 'Your doctors',
+        body: 'What are the names of the doctors who work for you, and where did they go to medical school?',
+        knowledge: { answerable: false },
+        expect: {
+          tag: 'general_question',
+          actions: [],
+          reply: null,
+          queue: 'REVIEW',
+          status: 'WAITING_DOCTOR',
+          knowledgeGap: true,
+        },
+      },
+    ],
+  },
+  {
+    id: 'spanish-question-spanish-greeting',
+    tag: 'general_question',
+    title: 'A Spanish question gets a Spanish greeting and sign-off',
+    patient: 'stranger',
+    turns: [
+      {
+        subject: 'Pregunta',
+        body: 'Hola, ¿tienen una clínica cerca de mí en Miami donde me puedan atender en persona?',
+        knowledge: {
+          answered: 0.9,
+          entryIds: ['local_clinic'],
+          language: 'es',
+          reply: 'Somos una empresa nacional de telemedicina y no tenemos clínicas locales.',
+        },
+        expect: {
+          tag: 'general_question',
+          actions: [],
+          reply: 'kb_answer',
+          queue: null,
+          status: 'OPEN',
+          replyStartsWith: 'Hola,',
+        },
+      },
+    ],
+  },
+  {
+    id: 'accommodations-no-restrictions',
+    tag: 'accommodations',
+    title: 'Asks for a note saying no restrictions; the doctor decides, not the refusal',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Return to work',
+        body: 'My employer needs the note to say I can return to work with no restrictions. Can you add that?',
+        expect: {
+          tag: 'accommodations',
+          actions: [],
+          reply: 'queued_review',
+          queue: 'REVIEW',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'team-reply-goes-to-team',
+    tag: 'general_question',
+    title: 'A reply to a message a team member wrote goes to the team, not a workflow',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Insurance',
+        body: 'Do you take insurance?',
+        knowledge: { answered: 0.9, entryIds: ['insurance'] },
+        expect: {
+          tag: 'general_question',
+          actions: [],
+          reply: 'kb_answer',
+          queue: null,
+          status: 'OPEN',
+        },
+      },
+      {
+        subject: 'Re: Insurance',
+        body: 'It was the 3rd and the 4th. Thanks!',
+        teamReplyBefore:
+          'Hi, this is Jason from OnlineDoctorNote. Which dates did your employer ask about?',
+        expect: {
+          tag: null,
+          actions: [],
+          reply: null,
+          queue: 'REVIEW',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'maybe-answer-without-maybe-email-flag',
+    tag: 'maybe_reply',
+    title:
+      'MAYBE patient answers the question; the snapshot routes it with no MAYBE email on the thread',
+    patient: 'maybe',
+    lastSystemEmail: null,
+    turns: [
+      {
+        subject: 'Re: Your request',
+        body: 'Both please, one for me and one for my son.',
+        extracted: {
+          maybeAnswerSummary: 'Both: a caregiver note for work and a school note for the child',
+        },
+        expect: {
+          tag: 'maybe_reply',
+          actions: [],
+          reply: 'queued_maybe_reply',
+          queue: 'MAYBE_REPLY',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'note-status-wrong-reference',
+    tag: 'note_status',
+    title: 'Known patient gives a reference that is not theirs; we say it did not match',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Order #FFFF0000',
+        body: 'Where is my note for order #FFFF0000?',
+        extracted: { reference: 'FFFF0000' },
+        expect: {
+          tag: 'note_status',
+          actions: [],
+          reply: 'reference_not_found',
+          queue: null,
+          status: 'WAITING_PATIENT',
+        },
+      },
+    ],
+  },
+  {
+    id: 'clarify-then-clear',
+    tag: 'note_status',
+    title: 'Unclear email gets one clarifying question, then a clear answer runs its workflow',
+    patient: 'pending',
+    turns: [
+      {
+        subject: 'Hello',
+        body: 'Hi, quick thing about what I sent you.',
+        classified: { tag: 'other', probability: 0.99 },
+        knowledge: { answerable: false },
+        clarifyingQuestion: 'Could you tell us a little more about what you need help with?',
+        expect: {
+          tag: null,
+          actions: [],
+          reply: 'clarify',
+          queue: null,
+          status: 'WAITING_PATIENT',
+        },
+      },
+      {
+        subject: 'Re: Hello',
+        body: 'Sorry! I wanted to know if the doctor has reviewed my note request yet.',
+        expect: {
+          tag: 'note_status',
+          actions: [],
+          reply: 'awaiting_review',
+          queue: null,
+          status: 'OPEN',
+        },
+      },
+    ],
+  },
+  {
+    id: 'clarify-then-still-unclear',
+    tag: 'note_status',
+    title: 'Still unclear after the clarifying question, so it goes to Jason',
+    patient: 'pending',
+    turns: [
+      {
+        subject: 'Hello',
+        body: 'Hi, quick thing about what I sent you.',
+        classified: { tag: 'other', probability: 0.99 },
+        knowledge: { answerable: false },
+        clarifyingQuestion: 'Could you tell us a little more about what you need help with?',
+        expect: {
+          tag: null,
+          actions: [],
+          reply: 'clarify',
+          queue: null,
+          status: 'WAITING_PATIENT',
+        },
+      },
+      {
+        subject: 'Re: Hello',
+        body: 'You know, the thing from before.',
+        classified: { tag: 'other', probability: 0.99 },
+        knowledge: { answerable: false },
+        expect: {
+          tag: null,
           actions: [],
           reply: null,
           queue: 'REVIEW',
@@ -951,8 +1265,8 @@ export const CONVERSATIONS: Conversation[] = [
     turns: [
       {
         subject: 'Answer',
-        body: 'Here is my answer: I need the note for work only.',
-        extracted: { maybeAnswerSummary: 'Needs the note for work only' },
+        body: 'Here is my answer to your question: my symptoms started on Monday.',
+        extracted: { maybeAnswerSummary: 'Symptoms started on Monday' },
         expect: {
           tag: 'maybe_reply',
           actions: [],
@@ -1136,6 +1450,280 @@ export const CONVERSATIONS: Conversation[] = [
           actions: [],
           reply: 'request_pending',
           queue: null,
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'maybe-visit-medical-history',
+    tag: 'maybe_reply',
+    title:
+      'MAYBE question about a multi-day visit gets medical history, which is queued as the answer',
+    patient: 'maybeVisit',
+    turns: [
+      {
+        subject: 'Re: Your doctor note request',
+        body: 'It was a check up on my LEEP procedure. I was still cramping and bleeding the next day so I stayed home.',
+        extracted: {
+          maybeAnswerSummary: 'Check-up after a LEEP procedure; cramping and bleeding the next day',
+        },
+        expect: {
+          tag: 'maybe_reply',
+          actions: [],
+          reply: 'queued_maybe_reply',
+          queue: 'MAYBE_REPLY',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'maybe-one-day-short-answer',
+    tag: 'maybe_reply',
+    title: 'MAYBE allowed one day; a bare date is queued as the answer',
+    patient: 'maybeOneDay',
+    turns: [
+      {
+        subject: 'Re: Your doctor note request',
+        body: 'just today {daysAgo:0}',
+        extracted: { maybeAnswerSummary: 'Just today, {daysAgo:0}' },
+        expect: {
+          tag: 'maybe_reply',
+          actions: [],
+          reply: 'queued_maybe_reply',
+          queue: 'MAYBE_REPLY',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'maybe-reviewing-status',
+    tag: 'note_status',
+    title: 'MAYBE email only said the doctor needs more time; a status ask gets a reviewing reply',
+    patient: 'maybeReviewing',
+    turns: [
+      {
+        subject: 'My note',
+        body: 'Any update on my doctor note?',
+        expect: {
+          tag: 'note_status',
+          actions: [],
+          reply: 'still_reviewing',
+          queue: null,
+          status: 'OPEN',
+        },
+      },
+    ],
+  },
+  {
+    id: 'maybe-reviewing-date-change',
+    tag: 'dates_wrong',
+    title: 'MAYBE email only said the doctor needs more time; a date change is still queued',
+    patient: 'maybeReviewing',
+    turns: [
+      {
+        subject: 'Change my dates',
+        body: 'Can you change my dates to {daysAgo:3} through {daysAgo:2}?',
+        extracted: { firstDay: '{daysAgo:3}', lastDay: '{daysAgo:2}' },
+        expect: {
+          tag: 'dates_wrong',
+          actions: [],
+          reply: 'queued_while_reviewing',
+          queue: 'DATES',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'note-status-waiting-on-team-form',
+    tag: 'note_status',
+    title: 'A team member promised a form; a resend ask in a new thread goes to the team',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'FMLA form',
+        body: 'Can the doctor fill out my FMLA form?',
+        extracted: { formType: 'FMLA' },
+        expect: {
+          tag: 'form',
+          actions: [],
+          reply: 'ask_form_pdf',
+          queue: null,
+          status: 'WAITING_PATIENT',
+        },
+      },
+      {
+        subject: 'Doctor note',
+        body: "Can you send me my doctor's note again?",
+        teamReplyBefore:
+          'Hi, this is Jason. We got your FMLA form by fax and the doctor will complete it this week.',
+        newThread: true,
+        expect: {
+          tag: 'note_status',
+          actions: [],
+          reply: null,
+          queue: 'REVIEW',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'dates-new-absence',
+    tag: 'dates_wrong',
+    title: 'Dates after a gap past the note end are a new absence: the new-request answer',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Sick again',
+        body: 'I got sick again. Can my note also cover {daysAgo:-3} through {daysAgo:-5}?',
+        extracted: { firstDay: '{daysAgo:-3}', lastDay: '{daysAgo:-5}' },
+        classified: { tag: 'dates_wrong', probability: 0.9 },
+        expect: {
+          tag: 'general_question',
+          actions: [],
+          reply: 'kb_answer',
+          queue: null,
+          status: 'OPEN',
+          replyStartsWith: 'Hi there,\n\nYou will need to create a new request.',
+        },
+      },
+    ],
+  },
+  {
+    id: 'employer-declined-wants-condition',
+    tag: 'employer_declined',
+    title: 'Employer wants the condition stated: the diagnosis path, no feedback question',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Note not accepted',
+        body: "My employer won't accept my note. They said it has to state my medical condition.",
+        extracted: {
+          employerFeedback: 'The note has to state the medical condition.',
+          employerNextStep: 'add_diagnosis',
+        },
+        expect: {
+          tag: 'employer_declined',
+          actions: [],
+          reply: 'diagnosis_privacy',
+          queue: null,
+          status: 'WAITING_PATIENT',
+        },
+      },
+    ],
+  },
+  {
+    id: 'employer-declined-condition-same-dates',
+    tag: 'employer_declined',
+    title:
+      'Job denied the note for not stating the condition; the dates it restates are the note dates',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Note denied by my job',
+        body: "My job denied my note from {daysAgo:1} to {daysAgo:0} because it didn't state the reason/condition for my absence. Can you send an updated note that states the condition?",
+        extracted: {
+          employerFeedback: 'The note did not state the reason or condition for the absence.',
+          employerNextStep: 'change_dates',
+          firstDay: '{daysAgo:1}',
+          lastDay: '{daysAgo:0}',
+        },
+        expect: {
+          tag: 'employer_declined',
+          actions: [],
+          reply: 'diagnosis_privacy',
+          queue: null,
+          status: 'WAITING_PATIENT',
+        },
+      },
+      {
+        subject: 'Re: Note denied by my job',
+        body: 'Yes, I authorize you to add it. Please put influenza on the note.',
+        extracted: {
+          diagnosis: 'influenza',
+          diagnosisAuthorized: 'true',
+          authorizationQuote: 'I authorize you to add it',
+        },
+        expect: {
+          tag: 'employer_declined',
+          actions: [],
+          reply: 'queued_diagnosis',
+          queue: 'DIAGNOSIS',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'refund-note-never-arrived',
+    tag: 'note_status',
+    title: 'A refund because the note never arrived resends the note instead',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Refund',
+        body: "I'd like a refund. I paid but I never received my doctor's note.",
+        classified: { tag: 'refund', probability: 0.9 },
+        expect: {
+          tag: 'note_status',
+          actions: ['resendNote'],
+          reply: 'note_resent',
+          queue: null,
+          status: 'OPEN',
+        },
+      },
+    ],
+  },
+  {
+    id: 'accommodations-employer-no-work-restrictions',
+    tag: 'accommodations',
+    title: 'Employer wording for no work restrictions goes to the doctor, not the refusal',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Return to work note',
+        body: 'My employer says the note must state that I am cleared to return with no work restrictions. Please update it.',
+        expect: {
+          tag: 'accommodations',
+          actions: [],
+          reply: 'queued_review',
+          queue: 'REVIEW',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'team-question-date-answer',
+    tag: 'dates_wrong',
+    title: "Dates that answer a team member's question go to the team, not the dates workflow",
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Wrong dates',
+        body: 'My note has the wrong dates.',
+        expect: {
+          tag: 'dates_wrong',
+          actions: [],
+          reply: 'ask_correct_dates',
+          queue: null,
+          status: 'WAITING_PATIENT',
+        },
+      },
+      {
+        subject: 'Re: Wrong dates',
+        body: '{daysAgo:2} and {daysAgo:1}.',
+        teamReplyBefore: 'Hi, this is Jason. Which days were you actually out of work?',
+        extracted: { firstDay: '{daysAgo:2}', lastDay: '{daysAgo:1}' },
+        expect: {
+          tag: null,
+          actions: [],
+          reply: null,
+          queue: 'REVIEW',
           status: 'WAITING_DOCTOR',
         },
       },

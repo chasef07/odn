@@ -5,8 +5,14 @@ export type TemplateDefinition = {
   status: typeof DRAFT
 }
 
-export const GREETING = 'Hi there,'
-export const SIGN_OFF = 'Thank you,\nThe OnlineDoctorNote Team'
+export const LANGUAGES = ['en', 'es'] as const
+export type Language = (typeof LANGUAGES)[number]
+
+export const GREETINGS: Record<Language, string> = { en: 'Hi there,', es: 'Hola,' }
+export const SIGN_OFFS: Record<Language, string> = {
+  en: 'Thank you,\nThe OnlineDoctorNote Team',
+  es: 'Gracias,\nEl equipo de OnlineDoctorNote',
+}
 
 export const TEMPLATES = {
   emergency: {
@@ -14,7 +20,7 @@ export const TEMPLATES = {
     status: DRAFT,
   },
   note_resent: {
-    body: "We've resent your doctor's note to the email address on your request. Please check your inbox, and your spam or junk folder just in case.\n\nThis is the same note we issued before, so any copy you already shared is still valid.",
+    body: "We've resent your doctor's note to the email address on your request ({email}). Please check your inbox, and your spam or junk folder just in case.\n\nThis is the same note we issued before, so any copy you already shared is still valid.",
     status: DRAFT,
   },
   awaiting_review: {
@@ -23,6 +29,10 @@ export const TEMPLATES = {
   },
   maybe_repeat: {
     body: "The doctor is reviewing your request and needs a bit more information before your note can be issued. Here's what we asked:\n\n{question}\n\nJust reply to this email with your answer and we'll add it to your chart.",
+    status: DRAFT,
+  },
+  reference_not_found: {
+    body: "We couldn't find a request with the reference {reference} for this email address. Could you check the reference, or reply from the email address you used when you ordered? You'll find your reference in your payment confirmation email.",
     status: DRAFT,
   },
   ask_reference: {
@@ -38,7 +48,7 @@ export const TEMPLATES = {
     status: DRAFT,
   },
   ask_symptoms_continue: {
-    body: 'Are your symptoms still continuing? Please reply yes or no, with a short description of how you feel now.',
+    body: 'Please confirm if you are still experiencing symptoms.',
     status: DRAFT,
   },
   ask_extension_day: {
@@ -54,7 +64,7 @@ export const TEMPLATES = {
     status: DRAFT,
   },
   diagnosis_privacy: {
-    body: "To protect your privacy under HIPAA, we recommend that a doctor's note does not include a diagnosis. Your employer or school does not need it for the note to be valid.\n\nIf you would still like the diagnosis included, please reply confirming that you want it on your note and that you authorize us to include it.",
+    body: 'It is best practice to not include any details of a medical condition as it is protected health information under HIPAA guidelines.\nWe can add it with your authorization, but do recommend waiting for your employer or school to request it. Please let us know how you would like to proceed.',
     status: DRAFT,
   },
   ask_diagnosis: {
@@ -70,11 +80,19 @@ export const TEMPLATES = {
     status: DRAFT,
   },
   employer_feedback: {
-    body: "We're sorry the note wasn't accepted. Did they give you any feedback on why? If you tell us what they said, we'll see whether the note can be corrected.",
+    body: 'We are sorry to hear that. Did your employer provide feedback explaining why? Or do they need specific additional information?\nWe can certainly issue a refund, but we also want to assist you in getting your note approved, if possible.',
+    status: DRAFT,
+  },
+  school_feedback: {
+    body: 'We are sorry to hear that. Did your school provide feedback explaining why? Or do they need additional information?\nWe can certainly issue a refund, but we also want to assist you in getting your note approved, if possible.',
+    status: DRAFT,
+  },
+  queued_refund_duplicate: {
+    body: 'Thank you for bringing this to our attention, we will confirm your refund shortly.\n\nPlease note: if a refund is made, your note is voided and can no longer be used or verified.',
     status: DRAFT,
   },
   ask_employer_change: {
-    body: 'Thanks for letting us know. What would you like changed on your note?',
+    body: 'Thank you for letting us know. Please confirm exactly what you need changed and the doctor will review your request.',
     status: DRAFT,
   },
   ask_form_pdf: {
@@ -94,7 +112,7 @@ export const TEMPLATES = {
     status: DRAFT,
   },
   queued_refund: {
-    body: "Thank you. We've passed your request to our team for review. We'll email you once it has been reviewed.\n\nPlease note: if a refund is made, your note is voided and can no longer be used or verified.",
+    body: 'Thank you for letting us know, your refund request is being reviewed.\n\nPlease note: if a refund is made, your note is voided and can no longer be used or verified.',
     status: DRAFT,
   },
   queued_maybe_reply: {
@@ -102,7 +120,15 @@ export const TEMPLATES = {
     status: DRAFT,
   },
   queued_form: {
-    body: "Thank you, we've received your form and passed it to the doctor for review. We'll email you once the doctor has reviewed it.",
+    body: 'The doctor will review your form and get back to you shortly.',
+    status: DRAFT,
+  },
+  still_reviewing: {
+    body: "The doctor is still reviewing your request. We'll email you as soon as the review is complete.",
+    status: DRAFT,
+  },
+  queued_while_reviewing: {
+    body: "The doctor is still reviewing your request. We've passed your message to them, and we'll email you as soon as the review is complete.",
     status: DRAFT,
   },
   queued_review: {
@@ -110,15 +136,15 @@ export const TEMPLATES = {
     status: DRAFT,
   },
   cannot_modify: {
-    body: "The issue date and the evaluation date on your note record when the doctor reviewed your request and issued the note, so we're not able to modify them. The days your note covers are listed on the note itself.",
+    body: 'Unfortunately, the doctor cannot modify the date of evaluation or the issue date because the note is based on when the request was made and when the medical chart was created.\n\nPatients often delay seeking medical attention until symptoms worsen, so issuing a note afterward is not unusual, especially with 24/7 Telehealth options. Just so you know, we have not had issues with employers and schools based on the date of evaluation or issue date. We also will gladly verify the note with your employer or school if they contact us.\n\nWe hope this information is helpful.',
     status: DRAFT,
   },
   cannot_excuse: {
-    body: "Our doctors can only excuse absences within the 7 days before a request is submitted. Your request was submitted on {submittedOn}, so we're not able to excuse {firstDay}.",
+    body: 'Unfortunately, we cannot excuse dates further than 7 days in the past. We apologize for any inconvenience.',
     status: DRAFT,
   },
   not_able_to_include: {
-    body: "We're not able to include accommodations, restrictions or limits on duties, such as light duty, no lifting or working from home, on our notes.\n\nWould you still like to keep your note as it is? Just reply to this email to let us know.",
+    body: 'We are not able to include accommodations or restrictions as requested. Please let us know if you would still like a note or prefer a refund.',
     status: DRAFT,
   },
   denied_restate: {
@@ -129,16 +155,20 @@ export const TEMPLATES = {
     body: 'We received more than one request from you:\n\n{submissions}\n\nWere both of these intentional? Just reply to this email to let us know.',
     status: DRAFT,
   },
-  faq_answer: {
+  kb_answer: {
     body: '{answer}',
     status: DRAFT,
   },
+  clarify: {
+    body: '{question}',
+    status: DRAFT,
+  },
   ask_new_dob: {
-    body: 'We can correct the date of birth on your note. Could you reply with the correct date of birth, written as MM/DD/YYYY?',
+    body: 'Thank you for bringing this to our attention. Please let us know your correct date of birth and we will send an updated note shortly.',
     status: DRAFT,
   },
   ask_guardian: {
-    body: "Thank you. The corrected date of birth shows the patient is under 18, so the note needs to list a parent or guardian. Could you reply with the parent or guardian's full name and date of birth (MM/DD/YYYY)?",
+    body: 'We will need a parent or guardian to authorize the note as you are under 18. Please have them email us their full name and date of birth as well.',
     status: DRAFT,
   },
   ask_new_purpose: {
@@ -150,7 +180,7 @@ export const TEMPLATES = {
     status: DRAFT,
   },
   note_reissued: {
-    body: "We've updated your doctor's note and emailed the new version to the address on your request. Please check your inbox, and your spam or junk folder just in case.\n\nThe new note has a new verification code. The old note can no longer be verified, so please share only the new one.",
+    body: 'Thank you for bringing this to our attention. We are sending an updated note now.\n\nThe new note has a new verification code. The old note can no longer be verified, so please share only the new one.',
     status: DRAFT,
   },
   request_pending: {
@@ -162,7 +192,7 @@ export const TEMPLATES = {
     status: DRAFT,
   },
   request_declined: {
-    body: "We already have this request, and our team has reviewed it. Unfortunately they weren't able to approve it. If you no longer need the note, please let us know.",
+    body: 'Unfortunately we are not able to assist you with your request. We apologize for any inconvenience. If you no longer need the note, please let us know. We can issue you a refund and void the note.',
     status: DRAFT,
   },
 } as const satisfies Record<string, TemplateDefinition>
@@ -171,11 +201,19 @@ export type TemplateId = keyof typeof TEMPLATES
 
 export type Reply = { templateId: TemplateId; slots: Record<string, string>; text: string }
 
-export function renderTemplate(templateId: TemplateId, slots: Record<string, string> = {}): Reply {
+export function renderTemplate(
+  templateId: TemplateId,
+  slots: Record<string, string> = {},
+  language: Language = 'en'
+): Reply {
   const body = TEMPLATES[templateId].body.replace(/\{(\w+)\}/g, (_, name: string) => {
     const value = slots[name]
     if (value === undefined) throw new Error(`Template ${templateId} needs the slot ${name}`)
     return value
   })
-  return { templateId, slots, text: `${GREETING}\n\n${body}\n\n${SIGN_OFF}` }
+  return {
+    templateId,
+    slots,
+    text: `${GREETINGS[language]}\n\n${body}\n\n${SIGN_OFFS[language]}`,
+  }
 }

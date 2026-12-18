@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import type { PlaygroundMessage, PlaygroundTurn } from '@/lib/email-agent/playground/turn'
+import { PatientSnapshotCard } from './PatientSnapshotCard'
 
 export type OkTurn = Extract<PlaygroundTurn, { ok: true }>
 
@@ -29,6 +30,7 @@ export function AgentTurn({ turn }: { turn: PlaygroundTurn }) {
   }
   return (
     <div className="max-w-[85%] space-y-2">
+      {turn.outcome.snapshot && <PatientSnapshotCard snapshot={turn.outcome.snapshot} />}
       {turn.emails.map((email, index) => (
         <div key={index} className="rounded-xl border border-dashed bg-amber-50 p-3 text-sm">
           <p className="text-xs text-amber-900">

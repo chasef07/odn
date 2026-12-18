@@ -8,6 +8,7 @@ import {
   type ChangeRequest,
   type FunnelStepRecord,
   type GmailSync,
+  type KnowledgeGap,
   type NoteVerification,
   type PatientFlag,
   type ResendWebhookEvent,
@@ -359,6 +360,13 @@ export const changeRequests = defineTable<ChangeRequest>('change_requests', {
   createdAt: col('created_at', 'timestamp'),
 })
 
+export const knowledgeGaps = defineTable<KnowledgeGap>('knowledge_gaps', {
+  id: uuid('id'),
+  caseId: col('case_id', 'text'),
+  question: col('question', 'text'),
+  createdAt: col('created_at', 'timestamp'),
+})
+
 export const tables = {
   users,
   accounts,
@@ -383,4 +391,5 @@ export const tables = {
   supportCases,
   supportCaseMessages,
   changeRequests,
+  knowledgeGaps,
 }

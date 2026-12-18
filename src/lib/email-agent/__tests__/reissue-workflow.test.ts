@@ -11,7 +11,7 @@ import type { CorrectionExtraction } from '../extract-correction'
 import { NO_DETAILS } from '../extract-request'
 import type { CorrectionSubmission } from '../workflows/reissue'
 import { processEmail, type InboundEmail, type WorkflowDeps } from '../pipeline'
-import { noCorrection, reissueFakes } from './reissue-fakes'
+import { noCorrection, knowledgeFakes, reissueFakes } from './reissue-fakes'
 
 const SENDER = 'pat.example@example.com'
 const SUBMISSION_ID = '914645e0-0000-4000-8000-000000000001'
@@ -69,6 +69,8 @@ function row(overrides: Partial<EmailAgentSubmission> = {}): EmailAgentSubmissio
     firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
     lastDayOff: new Date('2026-12-03T00:00:00.000Z'),
     denialReason: null,
+    state: 'CA',
+    notePurpose: 'work',
     createdAt: instantOf(at('2026-12-01T15:00:00.000Z')),
     ...overrides,
   }
@@ -110,8 +112,8 @@ function fakeDeps(
       lastName: null,
       dateOfBirth: null,
     })),
-    extractReplyDetails: vi.fn(async () => ({ firstDay: null, followUp: null })),
-    selectFaqEntries: vi.fn(async () => []),
+    extractReplyDetails: vi.fn(async () => ({ followUp: null })),
+    ...knowledgeFakes(),
     findSubmissions: vi.fn(async () => options.rows ?? [row()]),
     getActiveVerification: vi.fn(async () => null),
     resendNote: vi.fn(async (input: { submissionId: string; verificationId: string }) => input),
@@ -210,7 +212,7 @@ describe('reissue workflows', () => {
 
     const outcome = await processEmail(next, deps, live)
 
-    expect(deps.extractCorrection).toHaveBeenCalledWith(next)
+    expect(deps.extractCorrection).toHaveBeenCalledWith({ ...next, snapshot: expect.anything() })
     expect(deps.classifyIntent.mock.calls[0]).toEqual([
       expect.objectContaining({
         messages: [...history, expect.objectContaining({ from: 'patient' })],

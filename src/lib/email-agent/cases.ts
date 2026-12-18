@@ -1,3 +1,4 @@
+import { AGENT_SENDER, isTeamSender } from './senders'
 import { recordCaseTurn, type CaseTransition, type RecordedTurn } from '@/db/support-case-lifecycle'
 import { findSupportCase, listCaseChangeRequests, listCaseMessages } from '@/db/support-cases'
 import type {
@@ -7,11 +8,14 @@ import type {
   SupportCaseChannel,
   SupportCaseMessage,
 } from '@/db/types'
+import { recordKnowledgeGap } from '@/db/knowledge-gaps'
 import { parseInstant } from '@/lib/dates'
-import type { GateConfig } from '@/lib/email-agent/classify'
+import { INTENT_TAGS, type GateConfig, type IntentTag } from '@/lib/email-agent/classify'
 import { processEmail } from './pipeline'
+import { TEMPLATES, type TemplateId } from './templates'
 import type {
   CaseRequest,
+  CaseState,
   HistoryMessage,
   InboundEmail,
   Mode,
@@ -21,7 +25,7 @@ import type {
 } from './types'
 import { senderAddress } from './workflows/note-status'
 
-export const AGENT_SENDER = 'OnlineDoctorNote Support'
+export { AGENT_SENDER, RECORDED_SENDER } from './senders'
 
 export type CaseMessage = Omit<InboundEmail, 'history' | 'requests'>
 
@@ -60,10 +64,16 @@ export async function handleCaseMessage(
     const refusal = refuse(caseId, existing, sender)
     if (refusal) return { ok: false, refusal }
   }
-  const history = existing ? toHistory(await listCaseMessages(existing.id)) : []
+  const messages = existing ? await listCaseMessages(existing.id) : []
+  const history = toHistory(messages)
   const requests = existing ? toRequests(await listCaseChangeRequests(existing.id)) : []
+  const caseState = existing ? toCaseState(existing, messages) : undefined
   const sentAt = receivedAt(message)
-  const outcome = await processEmail({ ...message, history, requests }, deps, opts)
+  const outcome = await processEmail(
+    { ...message, history, requests, ...(caseState && { caseState }) },
+    deps,
+    opts
+  )
 
   if (opts.mode === 'dry-run') {
     return { ok: true, mode: opts.mode, caseId, history, outcome, recorded: null }
@@ -88,6 +98,13 @@ export async function handleCaseMessage(
       step: STEP_FOR[outcome.patientCase.status],
     }
   )
+  if (outcome.knowledgeGap) {
+    await recordKnowledgeGap({
+      caseId: recorded.supportCase.id,
+      question: outcome.knowledgeGap.question,
+      at,
+    })
+  }
   return {
     ok: true,
     mode: opts.mode,
@@ -113,8 +130,32 @@ export function toHistory(messages: SupportCaseMessage[]): HistoryMessage[] {
           text: `Subject: ${message.subject}\n\n${message.body}`,
           sentAt: message.sentAt.toISOString(),
         }
-      : { from: 'us', text: message.body, sentAt: message.sentAt.toISOString() }
+      : {
+          from: isTeamSender(message.from) ? 'team' : 'us',
+          text: message.body,
+          sentAt: message.sentAt.toISOString(),
+        }
   )
+}
+
+export function toCaseState(found: SupportCase, messages: SupportCaseMessage[]): CaseState {
+  const last = messages.findLast((message) => message.outcome !== null)?.outcome
+  const outcome = isRecord(last) ? last : {}
+  const workflow = isRecord(outcome.workflow) ? outcome.workflow.tag : null
+  const reply = isRecord(outcome.reply) ? outcome.reply.templateId : null
+  return {
+    status: found.status,
+    tag: INTENT_TAGS.find((tag): tag is IntentTag => tag === workflow) ?? null,
+    lastReply: isTemplateId(reply) ? reply : null,
+  }
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function isTemplateId(value: unknown): value is TemplateId {
+  return typeof value === 'string' && Object.hasOwn(TEMPLATES, value)
 }
 
 function toRequests(requests: ChangeRequest[]): CaseRequest[] {
