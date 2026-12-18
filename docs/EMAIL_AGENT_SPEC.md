@@ -1,8 +1,8 @@
 # Email support agent: spec
 
-Status: draft for review. Owner: Kyle. Client: OnlineDoctorNote (ODN).
+Status: living spec, updated 2026-12-18. This file is the project's memory: update it whenever a decision is made or a test teaches us something. Owner: Kyle. Client: OnlineDoctorNote (ODN).
 
-Source of the requirements: the client's "Final AI requests" Google Doc. AI phone calls and employer verification are out of scope for v1.
+Source of the requirements: the client's "Final AI requests" Google Doc. Follow it exactly, including its wording: every reply the doc gives text for uses that text word for word (our greeting and sign-off around it). Where the doc and this spec disagree, the doc wins unless Kyle decides otherwise below. AI phone calls and employer verification are out of scope for v1.
 
 ## 1. Goal
 
@@ -12,7 +12,7 @@ Success means:
 
 - Jason and staff stop working the Gmail inbox for routine requests.
 - Every request that needs Jason arrives with the information he needs, so he decides without emailing the patient.
-- No unsafe reply: no patient data sent to an unverified sender, no refund offered by the agent, no medical advice, no false "sent" or "done".
+- No unsafe reply: no patient data sent to an unverified sender, no refund promised before Jason approves it, no medical advice, no false "sent" or "done", no status the patient's order doesn't show.
 
 ### The inbox today: one week, Nov 28 – Dec 4, 2026
 
@@ -46,22 +46,32 @@ Across all threads: 285 auto (28%), 573 need a queue item for Jason (55%), 178 n
 
 ## 2. Decisions already made
 
-| Decision      | Choice                                                                                                                                                                    |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Where it is   | This repo, same Next.js app, same database, same Cloud Run services.                                                                                                      |
-| Design        | Decision models classify, code decides and acts, an LLM only reads details out and writes free text (section 3). There is no open-ended agent loop.                       |
-| Classifier    | Telnyx decision models (`telnyx/decision-flash`, `telnyx/decision-pro`), covered by our Telnyx BAA and credits. Same question types as the JEV judges in abita_s2s.       |
-| LLM           | Vercel AI SDK v7 (`ai`), already used by the data agent in `src/lib/agent`, on Telnyx inference, covered by our BAA (to confirm it covers inference).                     |
-| Launch mode   | Live from day one, no draft mode. Start with the few intents the decision model classifies reliably; everything unsure goes to Jason, and his decisions train the system. |
-| Support cases | Email and SMS share one support case model.                                                                                                                               |
-| Refunds       | Only Jason, in the app, approves or denies a refund. The agent never offers or promises one. It collects the reason and queues the request.                               |
-| Agent scope   | Approved FAQs plus approved workflows. Anything else is flagged for a human.                                                                                              |
-| SMS           | Stays the existing menu bot. We only add what the client spec asks: linking SMS and email cases, and closing one when the other resolves.                                 |
-| Under 18      | A note for a minor is reissued in the parent or guardian format once the guardian authorizes.                                                                             |
+| Decision       | Choice                                                                                                                                                                                                                                                                                                                                           |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Where it is    | This repo, same Next.js app, same database, same Cloud Run services.                                                                                                                                                                                                                                                                             |
+| Design         | Decision models classify, code decides and acts, an LLM only reads details out and writes free text (section 3). There is no open-ended agent loop.                                                                                                                                                                                              |
+| Classifier     | Telnyx decision models (`telnyx/decision-flash`, `telnyx/decision-pro`), covered by our Telnyx BAA and credits. Same question types as the JEV judges in abita_s2s.                                                                                                                                                                              |
+| LLM            | Vercel AI SDK v7 (`ai`), already used by the data agent in `src/lib/agent`, GLM-5.3 on Telnyx inference. Telnyx's BAA covers it (confirmed 2026-12-18).                                                                                                                                                                                          |
+| Launch mode    | V1 is drafts-first (decided 2026-12-18, replaces "no draft mode"). Only `note_status` and the emergency reply send on their own; `dates_wrong` asks for the dates and queues the change; every other reply is a draft an ODN admin sends. A global pause stops everything. Tags move to auto-send one at a time as the data shows they are safe. |
+| Support cases  | Email and SMS share one support case model.                                                                                                                                                                                                                                                                                                      |
+| Refunds        | Only Jason approves a refund (client comment: "Jason wants to review all refunds"). The agent uses the doc's refund wording as written, including where it offers one; it collects the reason and queues the request.                                                                                                                            |
+| Agent scope    | Approved FAQs plus approved workflows. Anything else is flagged for a human.                                                                                                                                                                                                                                                                     |
+| SMS            | Stays the existing menu bot. We only add what the client spec asks: linking SMS and email cases, and closing one when the other resolves.                                                                                                                                                                                                        |
+| Under 18       | A note for a minor is reissued in the parent or guardian format once the guardian authorizes.                                                                                                                                                                                                                                                    |
+| Knowledge      | The LLM answers questions only from knowledge-base entries (code entries in `knowledge-base.ts` plus entries ODN admins add when they answer a knowledge gap). A decision-model judge checks the cited entries answer the question; if not, the email is handed off and logged as a knowledge gap. It never improvises.                          |
+| Patient state  | Every email builds one patient snapshot (orders, MAYBE question and approved days, notes sent and to where, open requests, last replies). Routing reads it; the LLM may read it but never states a status that isn't in it.                                                                                                                      |
+| Command center | ODN's admins work entirely in the app (`/admin/inbox`), never in Gmail: tabs Decisions, Drafts to send, Flagged, Waiting on patient, Open, Closed, Knowledge gaps, Agent feedback. It is customer-facing: plain words, no internal codes.                                                                                                        |
 
 ## 3. How it works: classify, then run a workflow
 
 The LLM never decides what to do. Decision models put each email in a bucket, code runs the workflow for that bucket, and an LLM is used only to read details out of the email and to write the replies that are not templates.
+
+What we learned running real mail (2026-12-11 to 12-18) changed the routing:
+
+- **The case decides follow-ups, not the classifier.** About 40% of inbound mail is a bare reply to our own emails ("3 days is fine", "refund", "she did it"). Before classifying, code checks the case and patient snapshot: an open request we're waiting on gets its status; a question we asked treats the email as the answer; a MAYBE order whose question was emailed treats any substantive reply as the answer and queues it for Jason (the question is repeated only for an empty reply). A reply to a message a team member wrote goes to the team.
+- **Dates are one family.** The classifier can't reliably separate wrong dates, extension, over 7 days and issue date. A small separate LLM call extracts the dates the patient wants, and code compares them with the order: more than 7 days back, after the note's end, a new non-adjacent absence (new request), or a correction. Dates that equal the note's own dates are not a change.
+- **Low confidence gets one clarifying question** written by the LLM, not an immediate hand-off. Still unclear after that → Jason.
+- **Read-only lookups are safe at low confidence**; anything that changes a note or touches money waits for Jason.
 
 ```
 Gmail (hello@) ◄── poll every minute ── /api/cron/poll-gmail ──► customer emails only
@@ -150,40 +160,40 @@ Twenty-one options is a lot for one `choice`. If the test on last week's labels 
 
 ### Business hours
 
-The agent replies at any hour. Outside business hours a reply that needs staff or Jason adds the line "Our staff is offline until {next opening}." Hours live in one config in `src/lib`, using `src/lib/dates.ts` for ET.
+The agent replies at any hour. Business hours are 8am–12am (midnight) Eastern, every day: the hours come from ODN's site FAQ (`src/lib/faq.ts`), and the days are our assumption from the team answering all weekend (confirm with Jason). Outside hours, per the doc, the reply says we're offline and will respond in the morning. Hours live in `src/lib/email-agent/business-hours.ts`, using `src/lib/dates.ts` for ET.
 
 ## 4. Request catalog
 
 "Auto" means the agent finishes it alone. "Queue" means the agent collects what is needed, tells the patient it is under review, and creates a queue item. "Flag" means a human handles it.
 
-| Request                                                   | Handling         | Agent does                                                                                                                                                                                             |
-| --------------------------------------------------------- | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| General questions: services, process, hours               | Auto             | Answers from the approved FAQ only. No answer in the FAQ → flag.                                                                                                                                       |
-| Missing note, note issued                                 | Auto             | Verifies the patient, resends the original note with the same MRN and QR code. A new email address requires the full identity check first.                                                             |
-| Missing note, awaiting review                             | Auto             | Says it is awaiting physician review, plus the offline line out of hours.                                                                                                                              |
-| Note in MAYBE, patient has not answered                   | Auto             | Repeats the original maybe question.                                                                                                                                                                   |
-| Note in MAYBE, patient answers                            | Queue            | Summarizes the answer onto the submission, which returns to Jason's maybe review (client: "pops up in Changes for Review as a summary").                                                               |
-| Change issue or evaluation date                           | Auto             | Sends the approved "cannot modify" template.                                                                                                                                                           |
-| Excuse a date more than 7 days before request             | Auto             | Compares with the request date and sends the "cannot excuse" template.                                                                                                                                 |
-| DOB wrong                                                 | Auto             | Collects the correct DOB, reissues the note. A DOB under 18 switches to the guardian flow: asks for the guardian's full name and DOB, then reissues in the guardian format.                            |
-| Purpose to work, school or travel                         | Auto             | Reissues the note with the new purpose.                                                                                                                                                                |
-| Name misspelled                                           | Auto             | Reissues with the corrected spelling. A change that is not a spelling fix (a different person) → flag. See open question Q1.                                                                           |
-| Accommodations or restrictions after issue                | Auto             | Sends the "not able to include" template and asks whether they still want the note. If they want a refund → refund request below.                                                                      |
-| Copy of a previous note                                   | Auto             | Same as missing note, issued.                                                                                                                                                                          |
-| Already told we cannot help (denied)                      | Auto             | Restates the decision politely. A refund ask → refund request below.                                                                                                                                   |
-| Extension                                                 | Queue            | Asks the reason, confirms symptoms continue, which day changes (first, last, both), and the exact dates. Then queues a date change.                                                                    |
-| Dates completely wrong                                    | Queue            | Collects the correct first and last day, warns that a new note voids the original and it can no longer be verified, then queues.                                                                       |
-| Diagnosis added or changed                                | Queue            | Sends the HIPAA recommendation. Only if the patient still wants it, records their authorization and queues.                                                                                            |
-| Refund request (any reason)                               | Queue            | Asks the reason (no longer needed, denied and wants changes, denied and wants money back, duplicate charge, other), says a refund voids the note, and queues for Jason. Never says one will be issued. |
-| Employer or school declined the note                      | Auto, then queue | Sends the "did they give feedback" template to try to fix the note first. A change → change request. Still wants money back → refund request.                                                          |
-| Stripe receipt                                            | Flag             | Template not decided yet (Q4).                                                                                                                                                                         |
-| Amazon form or other doctor form                          | Queue            | Asks for the form as a PDF attachment, then creates a form request. Other form types get the "cannot assist" reply once the client confirms which (Q3).                                                |
-| Duplicate submission (same first, last, DOB)              | Auto             | Asks whether it was intentional (template pending, Q4).                                                                                                                                                |
-| Emergency (self-harm, seizure, other)                     | Flag             | Safety reply first, urgent flag, team alert.                                                                                                                                                           |
-| Employer verification voice                               | Flag             | Out of scope for v1.                                                                                                                                                                                   |
-| Anything else, technical problems, suspected altered note | Flag             | Acknowledges receipt and flags.                                                                                                                                                                        |
+| Request                                                   | Handling         | Agent does                                                                                                                                                                                                           |
+| --------------------------------------------------------- | ---------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| General questions: services, process, hours               | Auto             | The LLM answers only from knowledge-base entries that answer the question. Not covered → hand-off and a knowledge gap that an ODN admin answers once; the agent reuses that answer.                                  |
+| Missing note, note issued                                 | Auto             | Verifies the patient, resends the original note with the same MRN and QR code. A new email address requires the full identity check first.                                                                           |
+| Missing note, awaiting review                             | Auto             | Says it is awaiting physician review, plus the offline line out of hours.                                                                                                                                            |
+| Note in MAYBE, patient has not answered                   | Auto             | Repeats the original maybe question.                                                                                                                                                                                 |
+| Note in MAYBE, patient answers                            | Queue            | Summarizes the answer onto the submission, which returns to Jason's maybe review (client: "pops up in Changes for Review as a summary").                                                                             |
+| Change issue or evaluation date                           | Auto             | Sends the approved "cannot modify" template.                                                                                                                                                                         |
+| Excuse a date more than 7 days before request             | Auto             | Compares with the request date and sends the "cannot excuse" template.                                                                                                                                               |
+| DOB wrong                                                 | Auto             | Collects the correct DOB, reissues the note. A DOB under 18 switches to the guardian flow: asks for the guardian's full name and DOB, then reissues in the guardian format.                                          |
+| Purpose to work, school or travel                         | Auto             | Reissues the note with the new purpose.                                                                                                                                                                              |
+| Name misspelled                                           | Auto             | Reissues with the corrected spelling. A change that is not a spelling fix (a different person) → flag. See open question Q1.                                                                                         |
+| Accommodations or restrictions after issue                | Auto             | Sends the "not able to include" template and asks whether they still want the note. If they want a refund → refund request below.                                                                                    |
+| Copy of a previous note                                   | Auto             | Same as missing note, issued.                                                                                                                                                                                        |
+| Already told we cannot help (denied)                      | Auto             | Restates the decision politely. A refund ask → refund request below.                                                                                                                                                 |
+| Extension                                                 | Queue            | Asks the reason, confirms symptoms continue, which day changes (first, last, both), and the exact dates. Then queues a date change.                                                                                  |
+| Dates completely wrong                                    | Queue            | Collects the correct first and last day, warns that a new note voids the original and it can no longer be verified, then queues.                                                                                     |
+| Diagnosis added or changed                                | Queue            | Sends the HIPAA recommendation. Only if the patient still wants it, records their authorization and queues.                                                                                                          |
+| Refund request (any reason)                               | Queue            | Asks the reason (no longer needed, denied and wants changes, denied and wants money back, duplicate charge, other), says a refund voids the note, and queues for Jason. Never says one will be issued.               |
+| Employer or school declined the note                      | Auto, then queue | Sends the "did they give feedback" template to try to fix the note first. A change → change request. Still wants money back → refund request.                                                                        |
+| Stripe receipt                                            | Flag             | Template not decided yet (Q4).                                                                                                                                                                                       |
+| Amazon form or other doctor form                          | Queue            | Asks for the form as a PDF attachment, then creates a form request. Other form types get the "cannot assist" reply once the client confirms which (Q3).                                                              |
+| Duplicate submission (same first, last, DOB)              | Auto             | Asks whether it was intentional (template pending, Q4).                                                                                                                                                              |
+| Emergency (self-harm, seizure, other)                     | Auto, then flag  | Safety reply sends immediately even in drafts-first V1 (doc's ER and 988 wording: closest Emergency Room or 911 if in danger; "Dial 988 from your phone or visit https://988lifeline.org"), urgent flag for a human. |
+| Employer verification voice                               | Flag             | Out of scope for v1.                                                                                                                                                                                                 |
+| Anything else, technical problems, suspected altered note | Flag             | Acknowledges receipt and flags.                                                                                                                                                                                      |
 
-After Jason decides a queued item, the agent sends the matching template: approved ("The doctor is sending an updated note now"), denied (the decline template plus "if you no longer need the note, let us know"), or "needs more info" (asks Jason's question and returns the answer to his queue). When a change is declined and the patient then asks for a refund, that refund still goes to Jason's queue. This differs from the client doc, which says to refund without approval; the decision in section 2 wins.
+After Jason decides a queued item, the agent sends the matching template: approved ("The doctor is sending an updated note now"), denied (the decline template plus "if you no longer need the note, let us know"), or "needs more info" (asks Jason's question and returns the answer to his queue). When a change is declined and the patient then asks for a refund, that refund still goes to Jason's queue (the doc says to refund without approval; the client's own comment that Jason reviews all refunds wins). "Needs more info" means the admin types what is missing, the agent drafts that question to the patient, the case waits on the patient, and the answer returns to the decision.
 
 ## 5. Notes: resend, reissue, void
 
@@ -290,25 +300,38 @@ Independent of the agent, can ship first:
 | 2     | Auto reissues (DOB, purpose, name, guardian). Changes for Review with dates, extensions, diagnosis and refunds, plus void with refund. 24-hour follow-ups.                 |
 | 3     | Forms queue and form storage. SMS and email case linking and auto-close.                                                                                                   |
 
+## 11a. Status and V1 test run (2026-12-18)
+
+Built (PRs in `chasef07/odn`): #111 spec, #115 classifier, #116 Gmail poller (read-only), #117 tag evals, #120 workflow evals, #121 note status, #124 and #134 playground, #130 templates and FAQ, #131 support cases and Changes for Review, #132 reissue, #133 collect-then-queue, all merged to main. Open and stacked: #137 (case-state routing, date family, GLM knowledge-base answers, gap judge, patient snapshot, client wording), #141 (command center: inbox, metrics, case page, drafts, decisions, Flag this reply, admin-answered knowledge gaps), then the V1 polish PR (drafts-first defaults, global pause, suggest wording, re-draft on new messages, plain-word UI, patient panel across email and SMS, Needs info, playground removed, admin guide).
+
+Evidence so far: 64 scripted scenarios pass live at about 60–63 of 64; every miss ends safely (a question or hand-off), the residue being model coin flips. A replay of 60 real hello@ emails with orders rebuilt from their threads gave order-aware replies for nearly all; the remaining failures fed the routing rules in section 3. Real patient data from these runs stays in the gitignored `tmp/` folder only.
+
+Still needed before the Sunday 2026-12-20 test run on real mail:
+
+1. **Gmail access (read and send as hello@)**: Acuity creates service account `odn-gmail` in `acuity-health-prod`, puts its JSON key in Secret Manager as `odn-production-gmail-service-account-key`, and gives Jason its Client ID. Jason, as Workspace admin, confirms hello@ is a user mailbox and adds the Client ID under Security → API controls → Manage Domain Wide Delegation with scopes `https://www.googleapis.com/auth/gmail.readonly,https://www.googleapis.com/auth/gmail.send`. Fallback if key creation is blocked: a one-time OAuth sign-in as hello@.
+2. **Gmail wiring**: poller → case pipeline (idempotent, poison messages parked), team replies sent from Gmail imported onto the case, sends threaded in the patient's Gmail thread from hello@. Nothing sends email today; replies are only recorded.
+3. **Production release** of #137, #141 and the V1 PR after Chase reviews them; migrations 0024 and 0025 run in production. The release is Kyle's.
+4. ODN admins who will send during the test week added to `ADMIN_EMAILS`.
+
 ## 12. Open questions for the client
 
 - Q1. Name changes: the client lists them as automatic. Only a spelling fix is automatic here; a different name is flagged. OK?
 - Q2. Identity: first name, last name and DOB are printed on the note. Enough to resend to a new address?
 - Q3. Forms: which form types besides Amazon? Which get the "cannot assist" reply? Should we prefill them? Who sends the completed form to the employer, and how?
-- Q4. Missing templates: duplicate submission, Stripe receipt, emergency safety reply, flag acknowledgement, guardian authorization.
-- Q5. Emergencies: who is alerted, how, and after hours?
-- Q6. Business hours and holidays, and the exact offline wording.
+- Q4. Missing templates: duplicate submission, Stripe receipt, flag acknowledgement. Templates we wrote where the doc has none are assumed correct for V1 (Kyle, 2026-12-18); the emergency reply uses the doc's ER and 988 wording.
+- Q5. Emergencies: the patient gets the safety reply automatically. Who on the team is alerted, how, and after hours?
+- Q6. Business hours: 8am–12am ET from the site FAQ; confirm it is every day, and holidays.
 - Q7. The accuracy bar before a workflow goes live.
 - Q8. MAYBE reminders every 24 hours: is there a limit, or do they stop after some days?
 
 ## 13. Needed from Kyle
 
 - [x] Past email threads for the test set: one week labelled (section 1). Labels for the first intents still need a person to confirm them.
-- [ ] Google Workspace: a service account with domain-wide delegation to read and send as `hello@onlinedoctornote.com`.
+- [ ] Google Workspace: a service account with domain-wide delegation to read and send as `hello@onlinedoctornote.com` (steps in section 11a; done on the call with Jason).
 - [ ] A demo Gmail inbox for staging, so no patient email reaches the staging database.
-- [ ] A Telnyx inference key on this machine for local evals.
-- [ ] Confirmation that the Telnyx BAA covers the inference API, not only voice and SMS.
-- [ ] Business hours.
+- [x] A Telnyx inference key on this machine for local evals.
+- [x] Confirmation that the Telnyx BAA covers the inference API, not only voice and SMS.
+- [x] Business hours (8am–12am ET, days to confirm).
 - [ ] Client answers to section 12.
 - [ ] CTO review of sections 5 and 8.
 
