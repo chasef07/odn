@@ -1,0 +1,574 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createVerifiedUser } from '@/db/auth'
+import { setAgentPause } from '@/db/email-agent-pause'
+import { claimGmailSend, listCaseGmailSends } from '@/db/gmail-sends'
+import { listCaseMessages, findSupportCase } from '@/db/support-cases'
+import { closeCase, openSupportCase } from '@/db/support-case-lifecycle'
+import { claimPendingEmails, findSupportEmail } from '@/db/support-email'
+import { INTENT_TAGS, type IntentTag } from '@/lib/email-agent/classify'
+import { NO_DETAILS } from '@/lib/email-agent/extract-request'
+import { GmailSendRejected, type GmailClient, type GmailEmail, type GmailReply } from '@/lib/gmail'
+import { liveDeps } from '../../pipeline'
+import { PLAYGROUND_PATIENTS } from '../../scenarios/fixtures'
+import { seedPlaygroundPatients } from '../../scenarios/patients'
+import type { ModelDeps } from '../../scenarios/turn'
+import type { WorkflowDeps } from '../../types'
+import { importPendingEmails, MAX_ATTEMPTS, storeGmailEmail, type ImportDeps } from '../import'
+import { mailCaseDraft, mailTeamReply, type MailDeps } from '../send'
+
+const MAILBOX = 'demo@example.test'
+const PATIENT = PLAYGROUND_PATIENTS.pending.email
+const PASS = (address: string) =>
+  `mx.google.com; dkim=pass; dmarc=pass (p=NONE) header.from=${address.split('@')[1]}`
+
+class FakeGmail implements GmailClient {
+  threads = new Map<string, GmailEmail[]>()
+  sent: GmailReply[] = []
+  failNext: Error | null = null
+
+  async currentHistoryId() {
+    return '1'
+  }
+  async listHistorySince() {
+    return { expired: false as const, historyId: '1', messageIds: [] }
+  }
+  async getMessage(id: string) {
+    return [...this.threads.values()].flat().find((email) => email.id === id) ?? null
+  }
+  async getThread(threadId: string) {
+    return this.threads.get(threadId) ?? []
+  }
+  async send(reply: GmailReply) {
+    if (this.failNext) {
+      const error = this.failNext
+      this.failNext = null
+      throw error
+    }
+    this.sent.push(reply)
+    return { id: `sent_${this.sent.length}`, threadId: reply.threadId }
+  }
+  add(email: GmailEmail) {
+    this.threads.set(email.threadId, [...(this.threads.get(email.threadId) ?? []), email])
+    return email
+  }
+}
+
+let minute = 0
+
+function email(id: string, change: Partial<GmailEmail> = {}): GmailEmail {
+  minute += 1
+  const fromAddress = change.fromAddress ?? PATIENT
+  return {
+    id,
+    threadId: 'thread_1',
+    labelIds: ['INBOX'],
+    receivedAt: new Date(Date.UTC(2026, 11, 14, 15, minute)),
+    fromAddress,
+    toAddress: MAILBOX,
+    subject: 'Where is my note?',
+    bodyText: 'Hi, has my note been reviewed yet?',
+    ...change,
+    headers: {
+      from: `Fake Pending <${fromAddress}>`,
+      'message-id': `<${id}@mail.example.com>`,
+      'authentication-results': PASS(fromAddress),
+      ...change.headers,
+    },
+  }
+}
+
+function verdict(tag: IntentTag) {
+  const probabilities = Object.fromEntries(
+    INTENT_TAGS.map((t) => [t, t === tag ? 0.95 : 0.05 / (INTENT_TAGS.length - 1)])
+  ) as Record<IntentTag, number>
+  return { tag, probabilities, model: 'fake-decision' }
+}
+
+const models = {
+  checkSafety: vi.fn(async () => ({ emergency: 0.01, model: 'fake-safety' })),
+  classifyIntent: vi.fn(async () => verdict('note_status')),
+  extract: vi.fn(async () => ({
+    reference: null,
+    firstName: null,
+    lastName: null,
+    dateOfBirth: null,
+  })),
+  extractRequest: vi.fn(async () => ({ ...NO_DETAILS, refundReason: 'no_longer_needed' as const })),
+  extractReplyDetails: vi.fn(async () => ({ followUp: null })),
+  extractCorrection: vi.fn(async () => {
+    throw new Error('not used')
+  }),
+  emptyReply: vi.fn(async () => 0.1),
+  statesRefundReason: vi.fn(async () => 0.9),
+  judgeKnowledge: vi.fn(async () => 0.1),
+  answerFromKnowledge: vi.fn(async () => {
+    throw new Error('not used')
+  }),
+  clarify: vi.fn(async () => ({ question: 'What do you need?', language: 'en' as const })),
+} satisfies ModelDeps
+
+let gmail: FakeGmail
+let deps: ImportDeps
+const at = new Date('2026-12-14T16:00:00.000Z')
+
+function workflow(): WorkflowDeps {
+  return {
+    ...liveDeps({ sendPatientEmail: vi.fn(async () => ({ delivered: true })) }),
+    ...models,
+  }
+}
+
+async function receive(...emails: GmailEmail[]) {
+  for (const found of emails) {
+    gmail.add(found)
+    await storeGmailEmail(found, MAILBOX, true)
+  }
+}
+
+async function row(id: string) {
+  const found = await findSupportEmail(id)
+  if (!found) throw new Error(`no stored email ${id}`)
+  return found
+}
+
+async function caseOf(id: string) {
+  const { caseId } = await row(id)
+  if (!caseId) throw new Error(`email ${id} has no case`)
+  return caseId
+}
+
+beforeEach(async () => {
+  vi.clearAllMocks()
+  minute = 0
+  gmail = new FakeGmail()
+  const mail: MailDeps = { gmail, mailbox: MAILBOX, now: () => at }
+  deps = { gmail, mail, mailbox: MAILBOX, workflow: workflow(), now: () => at }
+  const admin = await createVerifiedUser({ email: 'doctor@example.com', name: 'Doc' })
+  await seedPlaygroundPatients(admin.id)
+})
+
+describe('storeGmailEmail', () => {
+  it('stores a patient email once by Gmail message id', async () => {
+    const first = email('m1')
+    expect(await storeGmailEmail(first, MAILBOX, true)).toEqual({ stored: true })
+    expect(await storeGmailEmail(first, MAILBOX, true)).toEqual({
+      stored: false,
+      reason: 'duplicate',
+    })
+    expect(await row('m1')).toMatchObject({
+      status: 'PENDING',
+      kind: 'PATIENT',
+      dmarc: 'pass',
+      fromHeader: `Fake Pending <${PATIENT}>`,
+      rfcMessageId: '<m1@mail.example.com>',
+    })
+  })
+
+  it('stores without importing when the agent is off', async () => {
+    await storeGmailEmail(email('m1'), MAILBOX, false)
+    expect(await row('m1')).toMatchObject({ status: 'SKIPPED' })
+  })
+
+  it('stores the reply without the quoted thread', async () => {
+    await storeGmailEmail(
+      email('m1', { bodyText: 'Any news?\n\nOn Mon, Dec 14 Support wrote:\n> old' }),
+      MAILBOX,
+      true
+    )
+    expect(await row('m1')).toMatchObject({ bodyText: 'Any news?' })
+  })
+
+  it('skips a reply the app sent through the Gmail API', async () => {
+    const own = email('own', {
+      fromAddress: MAILBOX,
+      labelIds: ['SENT'],
+      headers: { 'x-odn-send-key': 'message:1' },
+    })
+    expect(await storeGmailEmail(own, MAILBOX, true)).toEqual({
+      stored: false,
+      reason: 'own-send',
+    })
+  })
+
+  it('stores a team reply sent from Gmail and skips other own-domain mail', async () => {
+    await storeGmailEmail(
+      email('team', { fromAddress: MAILBOX, labelIds: ['SENT'] }),
+      MAILBOX,
+      true
+    )
+    expect(
+      await storeGmailEmail(
+        email('colleague', { fromAddress: 'staff@onlinedoctornote.com' }),
+        MAILBOX,
+        true
+      )
+    ).toEqual({ stored: false, reason: 'own-domain' })
+    expect(await row('team')).toMatchObject({ kind: 'TEAM' })
+    expect(await findSupportEmail('colleague')).toBeNull()
+  })
+})
+
+describe('importPendingEmails', () => {
+  it('opens a case, runs the agent and sends the auto reply in the patient thread', async () => {
+    await receive(email('m1'))
+
+    const summary = await importPendingEmails(deps)
+
+    expect(summary).toMatchObject({ imported: 1, sent: 1, parked: 0, retrying: 0 })
+    expect(await row('m1')).toMatchObject({ status: 'IMPORTED', attempts: 1, lastError: null })
+    const caseId = await caseOf('m1')
+    const messages = await listCaseMessages(caseId)
+    expect(messages.map((m) => m.direction)).toEqual(['INBOUND', 'OUTBOUND'])
+    expect((await row('m1')).caseMessageId).toBe(messages[0].id)
+    expect(gmail.sent).toEqual([
+      expect.objectContaining({
+        threadId: 'thread_1',
+        to: PATIENT,
+        from: `OnlineDoctorNote Support <${MAILBOX}>`,
+        subject: 'Re: Where is my note?',
+        inReplyTo: '<m1@mail.example.com>',
+        references: '<m1@mail.example.com>',
+        body: messages[1].body,
+        sendKey: `message:${messages[1].id}`,
+      }),
+    ])
+    expect(await listCaseGmailSends(caseId)).toEqual([
+      expect.objectContaining({
+        sendKey: `message:${messages[1].id}`,
+        status: 'SENT',
+        gmailMessageId: 'sent_1',
+        caseMessageId: messages[1].id,
+        toAddress: PATIENT,
+      }),
+    ])
+  })
+
+  it('never imports the same Gmail message twice', async () => {
+    await receive(email('m1'))
+    await importPendingEmails(deps)
+    await storeGmailEmail(email('m1'), MAILBOX, true)
+
+    expect(await importPendingEmails(deps)).toMatchObject({ imported: 0 })
+    expect(models.classifyIntent).toHaveBeenCalledTimes(1)
+    expect(gmail.sent).toHaveLength(1)
+  })
+
+  it('adds a later email in the thread to the same case with the thread history', async () => {
+    await receive(email('m1'))
+    await importPendingEmails(deps)
+    await receive(email('m2', { bodyText: 'Any update?' }))
+
+    await importPendingEmails(deps)
+
+    expect(await caseOf('m2')).toBe(await caseOf('m1'))
+    expect(JSON.stringify(models.classifyIntent.mock.calls[1])).toContain(
+      'has my note been reviewed yet'
+    )
+    expect(gmail.sent[1].inReplyTo).toBe('<m2@mail.example.com>')
+  })
+
+  it('hands an unauthenticated sender to the team without running the agent', async () => {
+    await receive(
+      email('forged', {
+        headers: { 'authentication-results': 'mx.google.com; dmarc=fail header.from=example.com' },
+      })
+    )
+
+    await importPendingEmails(deps)
+
+    expect(models.checkSafety).not.toHaveBeenCalled()
+    expect(gmail.sent).toEqual([])
+    expect(await row('forged')).toMatchObject({
+      status: 'IMPORTED',
+      lastError: 'unauthenticated sender: dmarc=fail',
+    })
+    const caseId = await caseOf('forged')
+    expect((await findSupportCase(caseId))?.status).toBe('NEEDS_HUMAN')
+    const [inbound] = await listCaseMessages(caseId)
+    expect(inbound.outcome).toEqual({ toJason: { reason: 'unauthenticated sender: dmarc=fail' } })
+  })
+
+  it('retries a failing email and parks it as flagged after the last try', async () => {
+    models.checkSafety.mockRejectedValue(new Error('model timeout'))
+    await receive(email('m1'))
+
+    for (let attempt = 1; attempt < MAX_ATTEMPTS; attempt++) {
+      expect(await importPendingEmails(deps)).toMatchObject({ retrying: 1, parked: 0 })
+      expect(await row('m1')).toMatchObject({
+        status: 'PENDING',
+        attempts: attempt,
+        lastError: 'model timeout',
+        claimedAt: null,
+      })
+    }
+    expect(await importPendingEmails(deps)).toMatchObject({ retrying: 0, parked: 1 })
+    expect(await importPendingEmails(deps)).toMatchObject({ retrying: 0, parked: 0 })
+
+    expect(await row('m1')).toMatchObject({ status: 'PARKED', attempts: MAX_ATTEMPTS })
+    const caseId = await caseOf('m1')
+    expect((await findSupportCase(caseId))?.status).toBe('NEEDS_HUMAN')
+    const [inbound] = await listCaseMessages(caseId)
+    expect(inbound.outcome).toEqual({
+      toJason: { reason: `import failed ${MAX_ATTEMPTS} times: model timeout` },
+    })
+    models.checkSafety.mockResolvedValue({ emergency: 0.01, model: 'fake-safety' })
+  })
+
+  it('parks an email whose import stopped part way instead of running it again', async () => {
+    await receive(email('m1'))
+    await claimPendingEmails(10, new Date('2026-12-14T15:00:00.000Z'))
+
+    expect(await importPendingEmails(deps)).toMatchObject({ parked: 1, imported: 0 })
+    expect(models.checkSafety).not.toHaveBeenCalled()
+    expect(await row('m1')).toMatchObject({ status: 'PARKED' })
+  })
+
+  it('leaves a recent claim to the poll that holds it', async () => {
+    await receive(email('m1'))
+    await claimPendingEmails(10, new Date(at.getTime() - 60_000))
+
+    expect(await importPendingEmails(deps)).toMatchObject({ parked: 0, imported: 0 })
+    expect(await row('m1')).toMatchObject({ status: 'CLAIMED' })
+  })
+
+  it('records a team reply sent from Gmail on the case and drops its draft', async () => {
+    models.classifyIntent.mockResolvedValueOnce(verdict('refund'))
+    await receive(email('m1'))
+    await importPendingEmails(deps)
+    const caseId = await caseOf('m1')
+    expect((await findSupportCase(caseId))?.draftedAt).not.toBeNull()
+    await receive(
+      email('team', {
+        fromAddress: MAILBOX,
+        labelIds: ['SENT'],
+        bodyText: 'Hi, Jason here. Your note is on the way.',
+        headers: { from: `Jason <${MAILBOX}>` },
+      })
+    )
+
+    await importPendingEmails(deps)
+
+    const messages = await listCaseMessages(caseId)
+    expect(messages.at(-1)).toMatchObject({
+      direction: 'OUTBOUND',
+      from: `Jason <${MAILBOX}>`,
+      writtenBy: MAILBOX,
+      body: 'Hi, Jason here. Your note is on the way.',
+    })
+    expect(await row('team')).toMatchObject({
+      status: 'IMPORTED',
+      caseId,
+      caseMessageId: messages.at(-1)?.id,
+    })
+    expect((await findSupportCase(caseId))?.draftedAt).toBeNull()
+  })
+
+  it('skips a team email on a thread with no case', async () => {
+    await receive(email('team', { fromAddress: MAILBOX, labelIds: ['SENT'], threadId: 'other' }))
+
+    expect(await importPendingEmails(deps)).toMatchObject({ skipped: 1 })
+    expect(await row('team')).toMatchObject({
+      status: 'SKIPPED',
+      lastError: 'team email on a thread with no case',
+    })
+  })
+
+  it('opens a new case with the earlier thread messages as history', async () => {
+    gmail.add(
+      email('old', {
+        fromAddress: MAILBOX,
+        labelIds: ['SENT'],
+        bodyText: 'Jason: we are looking into it.',
+        headers: { from: `Jason <${MAILBOX}>` },
+      })
+    )
+    await receive(email('m1', { bodyText: 'Thanks, any news?' }))
+
+    await importPendingEmails(deps)
+
+    const messages = await listCaseMessages(await caseOf('m1'))
+    expect(messages.map((m) => [m.direction, m.body])).toEqual([
+      ['OUTBOUND', 'Jason: we are looking into it.'],
+      ['INBOUND', 'Thanks, any news?'],
+    ])
+    expect(gmail.sent).toEqual([])
+    expect(messages[1].outcome).toMatchObject({
+      toJason: { reason: 'patient replied to a team member' },
+    })
+  })
+
+  it('does not send an agent reply while the agent is paused', async () => {
+    await setAgentPause(true, { by: 'doctor@example.com', at })
+    await receive(email('m1'))
+
+    await importPendingEmails(deps)
+
+    expect(gmail.sent).toEqual([])
+    expect((await findSupportCase(await caseOf('m1')))?.draftedAt).not.toBeNull()
+  })
+})
+
+describe('mailCaseDraft', () => {
+  async function caseWithDraft() {
+    models.classifyIntent.mockResolvedValueOnce(verdict('refund'))
+    await receive(email('m1'))
+    await importPendingEmails(deps)
+    const caseId = await caseOf('m1')
+    const found = await findSupportCase(caseId)
+    if (!found?.draftedAt) throw new Error('the agent wrote no draft')
+    return { caseId, draftedAt: found.draftedAt, draftSubject: found.draftSubject }
+  }
+
+  function input(draftedAt: Date) {
+    return {
+      at: new Date('2026-12-14T16:05:00.000Z'),
+      draftedAt,
+      from: 'OnlineDoctorNote Support',
+      body: 'Edited reply',
+      sentBy: 'doctor@example.com',
+      tag: null,
+      step: null,
+    }
+  }
+
+  it('sends the draft from Gmail in the thread and records it once', async () => {
+    const { caseId, draftedAt, draftSubject } = await caseWithDraft()
+
+    expect(await mailCaseDraft(caseId, input(draftedAt), () => deps.mail)).toEqual({ ok: true })
+    expect(await mailCaseDraft(caseId, input(draftedAt), () => deps.mail)).toEqual({
+      ok: false,
+      error: 'Not sent: the draft changed. Reload the case',
+    })
+
+    const sendKey = `draft:${caseId}:${draftedAt.toISOString()}`
+    expect(gmail.sent).toEqual([
+      expect.objectContaining({
+        threadId: 'thread_1',
+        to: PATIENT,
+        body: 'Edited reply',
+        subject: draftSubject,
+        inReplyTo: '<m1@mail.example.com>',
+        sendKey,
+      }),
+    ])
+    const messages = await listCaseMessages(caseId)
+    expect(messages.at(-1)).toMatchObject({ body: 'Edited reply', writtenBy: 'doctor@example.com' })
+    expect(await listCaseGmailSends(caseId)).toEqual([
+      expect.objectContaining({ sendKey, status: 'SENT', caseMessageId: messages.at(-1)?.id }),
+    ])
+  })
+
+  it('refuses a draft whose send already started', async () => {
+    const { caseId, draftedAt } = await caseWithDraft()
+    await claimGmailSend({
+      sendKey: `draft:${caseId}:${draftedAt.toISOString()}`,
+      caseId,
+      gmailThreadId: 'thread_1',
+      toAddress: PATIENT,
+      createdAt: at,
+    })
+
+    expect(await mailCaseDraft(caseId, input(draftedAt), () => deps.mail)).toEqual({
+      ok: false,
+      error:
+        'Not sent: an earlier send of this reply did not finish. Check Sent in Gmail before writing again',
+    })
+    expect(gmail.sent).toEqual([])
+  })
+
+  it('keeps the draft when Gmail refuses the send, and can send it again', async () => {
+    const { caseId, draftedAt } = await caseWithDraft()
+    gmail.failNext = new GmailSendRejected('HTTP 400')
+
+    expect(await mailCaseDraft(caseId, input(draftedAt), () => deps.mail)).toEqual({
+      ok: false,
+      error: 'Not sent: Gmail refused it (HTTP 400)',
+    })
+    expect((await findSupportCase(caseId))?.draftedAt).toEqual(draftedAt)
+    expect(await mailCaseDraft(caseId, input(draftedAt), () => deps.mail)).toEqual({ ok: true })
+    expect(gmail.sent).toHaveLength(1)
+  })
+
+  it('keeps the send open when Gmail does not answer, so it is never sent twice', async () => {
+    const { caseId, draftedAt } = await caseWithDraft()
+    gmail.failNext = new Error('timeout')
+
+    expect(await mailCaseDraft(caseId, input(draftedAt), () => deps.mail)).toEqual({
+      ok: false,
+      error: 'Gmail did not confirm the send (timeout). Check Sent in Gmail before writing again',
+    })
+    expect(await mailCaseDraft(caseId, input(draftedAt), () => deps.mail)).toMatchObject({
+      ok: false,
+    })
+    expect(gmail.sent).toEqual([])
+    expect(await listCaseGmailSends(caseId)).toEqual([
+      expect.objectContaining({ status: 'SENDING', error: 'timeout' }),
+    ])
+  })
+
+  it('refuses to send a Gmail case when Gmail sending is off', async () => {
+    const { caseId, draftedAt } = await caseWithDraft()
+
+    expect(await mailCaseDraft(caseId, input(draftedAt), () => null)).toEqual({
+      ok: false,
+      error: 'Not sent: this case came from Gmail and Gmail sending is off (GMAIL_AGENT_ENABLED)',
+    })
+  })
+
+  it('refuses a closed case', async () => {
+    const { caseId, draftedAt } = await caseWithDraft()
+    const closed = await closeCase(caseId, { at, by: 'doctor@example.com' })
+    expect(closed.ok).toBe(true)
+
+    expect(await mailCaseDraft(caseId, input(draftedAt), () => deps.mail)).toEqual({
+      ok: false,
+      error: 'Not sent: the case is closed',
+    })
+    expect(gmail.sent).toEqual([])
+  })
+})
+
+describe('mailTeamReply', () => {
+  const reply = {
+    at,
+    from: 'Jason (OnlineDoctorNote)',
+    subject: 'Re: Where is my note?',
+    body: 'Sending it now.',
+    writtenBy: 'doctor@example.com',
+  }
+
+  it('sends a team reply from Gmail and refuses the same text twice', async () => {
+    models.classifyIntent.mockResolvedValueOnce(verdict('refund'))
+    await receive(email('m1'))
+    await importPendingEmails(deps)
+    const caseId = await caseOf('m1')
+
+    expect(await mailTeamReply(caseId, reply, () => deps.mail)).toEqual({ ok: true })
+    expect(await mailTeamReply(caseId, reply, () => deps.mail)).toEqual({
+      ok: false,
+      error: 'Not sent again: this reply was already sent from Gmail',
+    })
+    expect(gmail.sent.at(-1)).toMatchObject({
+      from: `Jason (OnlineDoctorNote) <${MAILBOX}>`,
+      body: 'Sending it now.',
+    })
+    expect((await listCaseMessages(caseId)).at(-1)).toMatchObject({ body: 'Sending it now.' })
+  })
+
+  it('records the reply without Gmail on a case that did not come from Gmail', async () => {
+    const opened = await openSupportCase({
+      channel: 'PLAYGROUND',
+      patientEmail: PATIENT,
+      submissionId: null,
+      at,
+    })
+
+    const result = await mailTeamReply(opened.id, reply, () => {
+      throw new Error('Gmail must not be used')
+    })
+
+    expect(result).toEqual({ ok: true })
+    expect(gmail.sent).toEqual([])
+    expect((await listCaseMessages(opened.id)).map((m) => m.body)).toEqual(['Sending it now.'])
+  })
+})

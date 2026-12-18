@@ -16,12 +16,11 @@ import {
   decideChangeRequest,
   describeRefusal,
   discardDraft,
-  recordTeamReply,
-  sendDraft,
   transitionCase,
   type Refusal,
 } from '@/db/support-case-lifecycle'
 import { adminAction } from '@/lib/admin-session'
+import { mailCaseDraft, mailTeamReply } from '@/lib/email-agent/gmail/send'
 import { now, parseInstant } from '@/lib/dates'
 import { INTENT_TAGS } from '@/lib/email-agent/classify'
 import { AGENT_SENDER, TEAM_SENDER, stepAfterDraft } from '@/lib/email-agent/cases'
@@ -119,7 +118,7 @@ export const sendCaseDraft = adminAction(
     ])
     if (!supportCase) return { ok: false, error: 'Not updated: the row was not found' }
     const lastTurn = messages.findLast((message) => message.outcome !== null)
-    const sent = await sendDraft(caseId, {
+    const sent = await mailCaseDraft(caseId, {
       at: now(),
       draftedAt: at,
       from: AGENT_SENDER,
@@ -128,7 +127,7 @@ export const sendCaseDraft = adminAction(
       tag: caseTag({ lastOutcome: lastTurn?.outcome ?? null }),
       step: stepAfterDraft(supportCase.draftTemplateId, requests),
     })
-    return sent.ok ? changed(caseId) : refused(sent.refusal)
+    return sent.ok ? changed(caseId) : sent
   }
 )
 
@@ -155,14 +154,14 @@ export const sendTeamReply = adminAction(
     if (!parsedSubject.success) return { ok: false, error: parsedSubject.error.issues[0].message }
     const text = bodySchema.safeParse(body)
     if (!text.success) return { ok: false, error: text.error.issues[0].message }
-    const sent = await recordTeamReply(caseId, {
+    const sent = await mailTeamReply(caseId, {
       at: now(),
       from: TEAM_SENDER,
       subject: parsedSubject.data,
       body: text.data,
       writtenBy: admin.email,
     })
-    return sent.ok ? changed(caseId) : refused(sent.refusal)
+    return sent.ok ? changed(caseId) : sent
   }
 )
 

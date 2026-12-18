@@ -64,6 +64,7 @@ vi.mock('@/db/support-cases', () => ({
   listCaseMessages: mocks.listCaseMessages,
   listCaseChangeRequests: mocks.listCaseChangeRequests,
 }))
+vi.mock('@/db/support-email', () => ({ findCaseThread: vi.fn(async () => null) }))
 vi.mock('@/db/agent-reply-flags', () => ({ addAgentReplyFlag: mocks.addAgentReplyFlag }))
 vi.mock('@/db/knowledge-entries', () => ({
   answerKnowledgeGap: mocks.answerKnowledgeGap,

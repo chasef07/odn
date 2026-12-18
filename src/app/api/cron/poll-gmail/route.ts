@@ -1,9 +1,15 @@
 import { timingSafeEqual } from 'crypto'
 import { NextRequest, NextResponse } from 'next/server'
-import { findGmailHistoryId, saveGmailHistoryId, storeSupportEmail } from '@/db/support-email'
-import { noiseReason, type NoiseReason } from '@/lib/email-noise'
-import { env, gmailPollMailbox, type GmailMailbox } from '@/lib/env'
-import { gmailClient } from '@/lib/gmail'
+import { findGmailHistoryId, saveGmailHistoryId } from '@/db/support-email'
+import { deliverApprovalEmail } from '@/lib/email'
+import { liveDeps } from '@/lib/email-agent/pipeline'
+import {
+  importPendingEmails,
+  storeGmailEmail,
+  type ImportSummary,
+} from '@/lib/email-agent/gmail/import'
+import { env, gmailAgentMailbox, gmailPollMailbox } from '@/lib/env'
+import { gmailClient, type GmailClient } from '@/lib/gmail'
 
 export const maxDuration = 60
 
@@ -14,7 +20,7 @@ type PollResult = {
   stored: number
   duplicates: number
   gone: number
-  skipped: Partial<Record<NoiseReason, number>>
+  skipped: Record<string, number>
 }
 
 function isAuthorized(request: NextRequest): boolean {
@@ -27,8 +33,11 @@ function isAuthorized(request: NextRequest): boolean {
   )
 }
 
-async function pollMailbox(account: GmailMailbox): Promise<PollResult> {
-  const gmail = gmailClient(account)
+async function pollMailbox(
+  gmail: GmailClient,
+  mailbox: string,
+  importing: boolean
+): Promise<PollResult> {
   const result: PollResult = {
     historyId: '',
     started: false,
@@ -39,11 +48,11 @@ async function pollMailbox(account: GmailMailbox): Promise<PollResult> {
     skipped: {},
   }
 
-  const lastHistoryId = await findGmailHistoryId(account.mailbox)
+  const lastHistoryId = await findGmailHistoryId(mailbox)
   if (lastHistoryId === null) {
     result.historyId = await gmail.currentHistoryId()
     result.started = true
-    await saveGmailHistoryId(account.mailbox, result.historyId)
+    await saveGmailHistoryId(mailbox, result.historyId)
     return result
   }
 
@@ -52,9 +61,9 @@ async function pollMailbox(account: GmailMailbox): Promise<PollResult> {
     result.historyId = await gmail.currentHistoryId()
     result.gap = { from: lastHistoryId, to: result.historyId }
     console.error(
-      `Gmail history ${lastHistoryId} of ${account.mailbox} is too old; emails between history ${lastHistoryId} and ${result.historyId} were not read`
+      `Gmail history ${lastHistoryId} of ${mailbox} is too old; emails between history ${lastHistoryId} and ${result.historyId} were not read`
     )
-    await saveGmailHistoryId(account.mailbox, result.historyId)
+    await saveGmailHistoryId(mailbox, result.historyId)
     return result
   }
 
@@ -64,26 +73,14 @@ async function pollMailbox(account: GmailMailbox): Promise<PollResult> {
       result.gone += 1
       continue
     }
-    const reason = noiseReason(email)
-    if (reason) {
-      result.skipped[reason] = (result.skipped[reason] ?? 0) + 1
-      continue
-    }
-    const inserted = await storeSupportEmail({
-      gmailMessageId: email.id,
-      gmailThreadId: email.threadId,
-      fromAddress: email.fromAddress,
-      toAddress: email.toAddress,
-      subject: email.subject,
-      bodyText: email.bodyText,
-      receivedAt: email.receivedAt,
-    })
-    if (inserted) result.stored += 1
-    else result.duplicates += 1
+    const stored = await storeGmailEmail(email, mailbox, importing)
+    if (stored.stored) result.stored += 1
+    else if (stored.reason === 'duplicate') result.duplicates += 1
+    else result.skipped[stored.reason] = (result.skipped[stored.reason] ?? 0) + 1
   }
 
   result.historyId = history.historyId
-  await saveGmailHistoryId(account.mailbox, history.historyId)
+  await saveGmailHistoryId(mailbox, history.historyId)
   return result
 }
 
@@ -95,8 +92,21 @@ export async function GET(request: NextRequest) {
   try {
     const account = gmailPollMailbox()
     if (!account) return NextResponse.json({ success: true, enabled: false })
-    const result = await pollMailbox(account)
-    return NextResponse.json({ success: true, enabled: true, ...result })
+    const agent = gmailAgentMailbox() !== null
+    const gmail = gmailClient(account)
+    const result = await pollMailbox(gmail, account.mailbox, agent)
+    let imported: ImportSummary | null = null
+    if (agent) {
+      const now = () => new Date()
+      imported = await importPendingEmails({
+        gmail,
+        mailbox: account.mailbox,
+        mail: { gmail, mailbox: account.mailbox, now },
+        workflow: liveDeps({ sendPatientEmail: deliverApprovalEmail }),
+        now,
+      })
+    }
+    return NextResponse.json({ success: true, enabled: true, agent, ...result, imported })
   } catch (error) {
     console.error('Gmail poll failed:', error)
     return NextResponse.json({ success: false, error: 'Gmail poll failed' }, { status: 500 })
