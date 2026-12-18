@@ -9,7 +9,7 @@ Open it from the admin dashboard: **Admin → Inbox** (`/admin/inbox`).
 
 ## The pause switch
 
-At the top of the Inbox is the pause switch.
+The **Pause the agent** button is at the top right of the Inbox. Hover over it to see who last paused or resumed the agent, and when.
 
 - **Pause the agent** stops every automatic email and every automatic change at once. While it is
   paused, the agent still reads new emails and writes a draft for each one, but nothing goes out

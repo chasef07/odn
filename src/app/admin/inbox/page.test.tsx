@@ -126,14 +126,13 @@ const rows = (page: HTMLElement) =>
   [...page.querySelectorAll('ul a[href^="/admin/cases/"]')].map((a) => a.getAttribute('href'))
 
 describe('inbox page', () => {
-  it('shows the pause switch with who paused the agent and when', async () => {
-    expect((await render()).textContent).toContain('The agent is running.')
+  it('shows the pause button, with who paused the agent and when on hover', async () => {
+    const running = (await render()).querySelector('button[title]')
+    expect(running?.textContent).toBe('Pause the agent')
     db.agentPause.mockResolvedValue({ paused: true, setBy: 'doctor@example.test', setAt: at })
-    const page = await render()
-    const pause = page.querySelector('section[aria-label="Agent pause"]')?.textContent
-    expect(pause).toContain('The agent is paused.')
-    expect(pause).toContain('doctor@example.test')
-    expect(pause).toContain('Resume the agent')
+    const paused = (await render()).querySelector('button[title]')
+    expect(paused?.textContent).toBe('Resume the agent')
+    expect(paused?.getAttribute('title')).toContain('doctor@example.test')
   })
 
   it('opens on Decisions with counts on every tab, and splits what needs Jason', async () => {
