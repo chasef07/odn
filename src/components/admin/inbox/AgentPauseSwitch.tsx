@@ -1,0 +1,43 @@
+'use client'
+
+import { useState, useTransition } from 'react'
+import { useRouter } from 'next/navigation'
+import { Button } from '@/components/ui/button'
+import { setAgentPaused } from '@/app/admin/cases/actions'
+
+export function AgentPauseSwitch({ paused, byline }: { paused: boolean; byline: string | null }) {
+  const router = useRouter()
+  const [pending, startTransition] = useTransition()
+  const [error, setError] = useState<string | null>(null)
+
+  function toggle() {
+    setError(null)
+    startTransition(async () => {
+      const result = await setAgentPaused(!paused)
+      if (!result.ok) setError(result.error)
+      router.refresh()
+    })
+  }
+
+  return (
+    <div className="flex flex-col items-end">
+      <Button
+        size="sm"
+        variant={paused ? 'default' : 'destructive'}
+        disabled={pending}
+        onClick={toggle}
+        title={[
+          paused
+            ? 'Paused: every reply waits as a draft, emergency replies included.'
+            : 'Stops every automatic email and action, emergency replies included.',
+          byline,
+        ]
+          .filter(Boolean)
+          .join(' ')}
+      >
+        {paused ? 'Resume the agent' : 'Pause the agent'}
+      </Button>
+      {error && <p className="text-destructive text-sm">{error}</p>}
+    </div>
+  )
+}

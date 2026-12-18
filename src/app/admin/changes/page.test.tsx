@@ -66,14 +66,14 @@ beforeEach(() => {
 })
 
 describe('Changes for Review', () => {
-  it('shows only decisions by default, hand-offs and history behind Activity', async () => {
+  it('shows only pending decisions by default, the rest behind Activity', async () => {
     const page = await render()
 
     expect(
       [...page.querySelectorAll('nav[aria-label="Changes tabs"] a')].map((a) => a.textContent)
-    ).toEqual(['Decisions (2)', 'Activity'])
+    ).toEqual(['Decisions (1)', 'Activity'])
     expect(page.textContent).toContain('summary dates')
-    expect(page.textContent).toContain('summary refund')
+    expect(page.textContent).not.toContain('summary refund')
     expect(page.textContent).not.toContain('summary handoff')
     expect(page.textContent).not.toContain('summary done')
   })
@@ -83,6 +83,8 @@ describe('Changes for Review', () => {
 
     expect(page.textContent).toContain('summary handoff')
     expect(page.textContent).toContain('summary done')
+    expect(page.textContent).toContain("Waiting on the patient's answer (1)")
+    expect(page.textContent).toContain('summary refund')
     expect(page.textContent).not.toContain('summary dates')
     expect(page.querySelectorAll('button')).toHaveLength(0)
     expect(db.findSupportCase).not.toHaveBeenCalled()

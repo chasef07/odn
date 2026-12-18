@@ -158,6 +158,7 @@ async function converse(tag: QueueTag, turns: Turn[], world: World = {}): Promis
       status: outcome.patientCase.status,
       tag: outcome.workflow?.tag ?? null,
       lastReply: outcome.reply?.templateId ?? null,
+      clarified: false,
     }
   }
   return outcomes
@@ -841,7 +842,7 @@ describe('requests already on the case', () => {
   it.each([
     ['APPROVED', 'request_approved'],
     ['PENDING', 'request_pending'],
-    ['NEEDS_INFO', 'request_pending'],
+    ['NEEDS_INFO', 'info_received'],
     ['DECLINED', 'request_declined'],
   ] as const)(
     'a %s request with the same values gets its status, not a new one',

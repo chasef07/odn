@@ -7,9 +7,11 @@ const db = vi.hoisted(() => ({
   listCaseMessages: vi.fn(),
   listCaseChangeRequests: vi.fn(),
   listKnowledgeGaps: vi.fn(),
-  loadPatientSnapshot: vi.fn(),
+  loadPatientPanel: vi.fn(),
   findSubmissionById: vi.fn(),
   listCaseReplyFlags: vi.fn(),
+  listReplacedDrafts: vi.fn(),
+  agentPause: vi.fn(),
 }))
 
 vi.mock('@/lib/admin-session', () => ({
@@ -29,12 +31,15 @@ vi.mock('@/app/admin/cases/actions', () => ({
   discardCaseDraft: vi.fn(),
   sendTeamReply: vi.fn(),
   flagAgentReply: vi.fn(),
+  suggestWording: vi.fn(),
+  closeSupportCase: vi.fn(),
   answerGap: vi.fn(),
 }))
 vi.mock('@/app/admin/changes/actions', () => ({ decideChange: vi.fn() }))
 vi.mock('@/db/support-cases', () => db)
 vi.mock('@/db/knowledge-gaps', () => ({ listKnowledgeGaps: db.listKnowledgeGaps }))
-vi.mock('@/db/patient-snapshot', () => ({ loadPatientSnapshot: db.loadPatientSnapshot }))
+vi.mock('@/db/patient-panel', () => ({ loadPatientPanel: db.loadPatientPanel }))
+vi.mock('@/db/email-agent-pause', () => ({ agentPause: db.agentPause }))
 vi.mock('@/db/submissions', () => ({ findSubmissionById: db.findSubmissionById }))
 vi.mock('@/db/agent-reply-flags', () => ({ listCaseReplyFlags: db.listCaseReplyFlags }))
 
@@ -52,6 +57,7 @@ const CASE: SupportCase = {
   draftSubject: null,
   draftBody: null,
   draftedAt: null,
+  draftTemplateId: null,
   closedAt: null,
   createdAt: at,
   updatedAt: at,
@@ -59,9 +65,9 @@ const CASE: SupportCase = {
 
 const OUTCOME = {
   safety: { emergency: 0.01, model: 'm' },
-  intent: { tag: 'date_change', probabilities: { date_change: 0.93, extension: 0.05 }, model: 'm' },
-  gate: { pass: true, tag: 'date_change' },
-  workflow: { tag: 'date_change', by: 'model' },
+  intent: { tag: 'dates_wrong', probabilities: { dates_wrong: 0.93, extension: 0.05 }, model: 'm' },
+  gate: { pass: true, tag: 'dates_wrong' },
+  workflow: { tag: 'dates_wrong', by: 'model' },
   extracted: { firstDay: '2026-11-30' },
   actions: [{ name: 'lookup', input: { email: 'pat' }, executed: true, result: { found: 1 } }],
   reply: { templateId: 'queued_dates', text: 'We passed it to the doctor.' },
@@ -83,6 +89,7 @@ function message(change: Partial<SupportCaseMessage>): SupportCaseMessage {
     sentAt: at,
     outcome: null,
     writtenBy: null,
+    templateId: null,
     createdAt: at,
     ...change,
   }
@@ -119,10 +126,11 @@ beforeEach(() => {
       caseId: CASE.id,
       messageId: 'm2',
       replyBody: 'We passed it to the doctor.',
-      tag: 'date_change',
+      tag: 'dates_wrong',
       templateId: 'queued_dates',
       reason: 'WRONG_TONE',
       note: 'Too stiff',
+      suggestedBody: null,
       flaggedBy: 'doc',
       createdAt: at,
     },
@@ -155,8 +163,10 @@ beforeEach(() => {
         }
       : null
   )
-  db.loadPatientSnapshot.mockResolvedValue({
+  db.loadPatientPanel.mockResolvedValue({
     email: CASE.patientEmail,
+    otherEmails: ['pat.other@example.com'],
+    phones: ['+15555550100'],
     orders: [
       {
         id: SUBMISSION,
@@ -164,31 +174,36 @@ beforeEach(() => {
         status: 'APPROVED',
         createdAt: at,
         notePurpose: 'work',
-        state: 'CA',
         firstDayOff: new Date('2026-11-01T00:00:00.000Z'),
         lastDayOff: new Date('2026-11-02T00:00:00.000Z'),
-        reviewedAt: at,
-        maybeReason: null,
-        maybeApprovedDays: null,
-        maybeEmailSentAt: null,
-        approvalEmailSentAt: at,
-        denialReason: null,
-        denialEmailSentAt: null,
-        refundedAt: null,
+        smsPhoneE164: '+15555550100',
       },
     ],
-    openCases: [],
+    openCases: [
+      { id: CASE.id, patientEmail: CASE.patientEmail, status: 'WAITING_DOCTOR', createdAt: at },
+      { id: 'case_2', patientEmail: CASE.patientEmail, status: 'OPEN', createdAt: at },
+    ],
+    openSmsTickets: [
+      { id: 'sms_1', phoneE164: '+15555550100', status: 'OPEN', category: null, createdAt: at },
+    ],
   })
+  db.listReplacedDrafts.mockResolvedValue([])
+  db.agentPause.mockResolvedValue(null)
 })
+
+function withoutDetails(element: Element | null | undefined): string {
+  const copy = element?.cloneNode(true) as Element | undefined
+  copy?.querySelectorAll('details').forEach((details) => details.remove())
+  return copy?.textContent ?? ''
+}
 
 describe('support case page', () => {
   it('puts the pending reissue first with the change before and after and the decision buttons', async () => {
     const page = await render()
     const decide = page.querySelector('section[aria-label="Decisions"]')
 
-    expect(decide?.textContent).toContain('Decide (1)')
-    expect(decide?.textContent).toContain('Requested: Change the dates to 2026-11-30')
-    expect(decide?.textContent).toContain('Reason: patient says the start date is wrong')
+    expect(decide?.textContent).toContain('Your decision (1)')
+    expect(decide?.textContent).toContain('Change the dates to 2026-11-30')
     const cells = [...(decide?.querySelectorAll('tbody td') ?? [])].map((cell) => cell.textContent)
     expect(cells).toEqual([
       'First day off',
@@ -201,6 +216,7 @@ describe('support case page', () => {
     expect(decide?.textContent).toContain('Approve')
     expect(decide?.textContent).toContain('Decline')
     expect(decide?.textContent).toContain('Needs info')
+    expect(withoutDetails(decide)).not.toContain('DATES')
     expect(decide?.querySelector(`a[href="/admin/search/${SUBMISSION}"]`)).not.toBeNull()
     expect(db.findSubmissionById).toHaveBeenCalledExactlyOnceWith(SUBMISSION)
     expect(page.innerHTML.indexOf('aria-label="Decisions"')).toBeLessThan(
@@ -208,61 +224,53 @@ describe('support case page', () => {
     )
   })
 
-  it('shows the whole conversation with each agent step of the turn', async () => {
+  it('shows the conversation in plain words, with the agent steps behind Agent details', async () => {
     const page = await render()
-    const conversation = page.querySelector('section[aria-label="Conversation"]')?.textContent
+    const conversation = page.querySelector('section[aria-label="Conversation"]')
+    const details = conversation?.querySelector('details')
 
-    expect(conversation).toContain('Patient')
-    expect(conversation).toContain('My note should start Nov 30.')
-    expect(conversation).toContain('Agent steps · date_change')
-    expect(conversation).toContain('date_change 0.93')
-    expect(conversation).toContain('passed: date_change')
-    expect(conversation).toContain('lookup ran')
-    expect(conversation).toContain('"found": 1')
-    expect(conversation).toContain('template queued_dates')
-    expect(conversation).toContain('Team')
-    expect(conversation).toContain('On it.')
-    expect(conversation).toContain('Reply as Jason')
+    expect(conversation?.textContent).toContain('My note should start Nov 30.')
+    expect(conversation?.textContent).toContain('On it.')
+    expect(conversation?.textContent).toContain('Reply as Jason')
+    expect(details?.hasAttribute('open')).toBe(false)
+    expect(details?.querySelector('summary')?.textContent).toBe('Agent details')
+    expect(details?.textContent).toContain('dates_wrong 0.93')
+    expect(details?.textContent).toContain('passed: dates_wrong')
+    expect(details?.textContent).toContain('lookup ran')
+    expect(details?.textContent).toContain('"found": 1')
+    expect(details?.textContent).toContain('template queued_dates')
+    const visible = withoutDetails(conversation)
+    for (const code of ['dates_wrong', 'queued_dates', 'DATES']) {
+      expect(visible).not.toContain(code)
+    }
   })
 
-  it('offers Flag on agent replies only and shows the flags already raised', async () => {
+  it('offers Suggest wording and Flag on agent replies only and shows the flags already raised', async () => {
     const page = await render()
     const items = [...page.querySelectorAll('section[aria-label="Conversation"] ol > li')]
-    const flaggable = items.map((item) =>
-      [...item.querySelectorAll('button')].some((b) => b.textContent === 'Flag this reply')
-    )
+    const offers = (label: string) =>
+      items.map((item) => [...item.querySelectorAll('button')].some((b) => b.textContent === label))
 
-    expect(flaggable).toEqual([false, true, false])
-    expect(items[1].textContent).toContain('Flagged: Wrong tone · Too stiff')
+    expect(offers('Flag this reply')).toEqual([false, true, false])
+    expect(offers('Suggest wording')).toEqual([false, true, false])
+    expect(items[1].textContent).toContain('Wrong tone · Too stiff')
   })
 
   it('shows a hand-off in words, with the raw reason only under details', async () => {
+    const raw = 'generated reply refused: forbidden phrase \\bapproved\\b'
     db.listCaseMessages.mockResolvedValue([
-      message({
-        outcome: {
-          ...OUTCOME,
-          queue: null,
-          toJason: { reason: 'generated reply refused: forbidden phrase \\bapproved\\b' },
-        },
-      }),
+      message({ outcome: { ...OUTCOME, queue: null, toJason: { reason: raw } } }),
     ])
-    db.listCaseChangeRequests.mockResolvedValue([
-      {
-        ...REISSUE,
-        kind: 'REVIEW',
-        reason: 'generated reply refused: forbidden phrase \\bapproved\\b',
-      },
-    ])
+    db.listCaseChangeRequests.mockResolvedValue([{ ...REISSUE, kind: 'REVIEW', reason: raw }])
     db.listKnowledgeGaps.mockResolvedValue([])
     const page = await render()
     const decide = page.querySelector('section[aria-label="Decisions"]')
 
-    expect(page.textContent).toContain(
-      'handed off: Reply blocked: mentioned a status not on record'
-    )
-    expect(decide?.textContent).toContain('Reason: Reply blocked: mentioned a status not on record')
-    expect(decide?.querySelector('details')?.textContent).toContain('\\bapproved\\b')
-    expect(decide?.textContent).toContain('Approve')
+    expect(decide?.textContent).toContain('Needs a look')
+    expect(decide?.textContent).toContain('Reply blocked: mentioned a status not on record')
+    expect(decide?.querySelector('details')?.textContent).toContain('forbidden phrase')
+    expect(withoutDetails(page)).not.toContain('forbidden phrase')
+    expect(decide?.textContent).toContain('Mark as handled')
   })
 
   it('offers Answer this and Reply to patient, not a decision, on a knowledge gap hand-off', async () => {
@@ -282,32 +290,99 @@ describe('support case page', () => {
     expect(page.querySelector('#reply')).not.toBeNull()
   })
 
-  it('shows the patient state, this case’s gaps and decided requests', async () => {
+  it('shows the patient across emails, phones, open tickets and orders, and decided requests', async () => {
     const page = await render()
+    const patient = page.querySelector('section[aria-label="Patient"]')
 
-    expect(page.textContent).toContain('Patient state · pat@example.com')
+    expect(db.loadPatientPanel).toHaveBeenCalledWith('pat@example.com')
+    expect(patient?.textContent).toContain('Also: pat.other@example.com')
+    expect(patient?.textContent).toContain('Phone: +15555550100')
+    expect(patient?.querySelector('a[href="/admin/cases/case_2"]')?.textContent).toBe(
+      'Email · Open'
+    )
+    expect(patient?.querySelector('a[href="/admin/cases/case_1"]')).toBeNull()
+    expect(patient?.querySelector('a[href="/admin/support/sms_1"]')?.textContent).toBe(
+      'Text · Open'
+    )
+    expect(patient?.querySelector(`a[href="/admin/search/${SUBMISSION}"]`)?.textContent).toBe(
+      '#ABCD1234'
+    )
     expect(page.textContent).toContain('Do you take PayPal?')
     expect(page.textContent).not.toContain('Other case question')
-    expect(page.textContent).toContain('REFUND · DECLINED')
+    expect(page.textContent).toContain('refund: declined by doc')
   })
 
-  it('shows a draft awaiting Send at the top', async () => {
+  it('shows a draft awaiting Send at the top, with what it is and what the agent did not do', async () => {
+    db.listCaseMessages.mockResolvedValue([
+      message({
+        outcome: {
+          ...OUTCOME,
+          actions: [{ name: 'resendNote', input: {}, executed: false }],
+          reply: { templateId: 'note_resent', text: 'Thanks, we have your request.' },
+        },
+      }),
+    ])
     const page = await render({
       ...CASE,
       status: 'WAITING_PATIENT',
       draftSubject: 'Re: Wrong dates on my note',
       draftBody: 'Thanks, we have your request.',
       draftedAt: at,
+      draftTemplateId: 'note_resent',
     })
     const draft = page.querySelector('section[aria-label="Draft reply awaiting Send"]')
     expect(page.innerHTML.indexOf('aria-label="Decisions"')).toBeLessThan(
       page.innerHTML.indexOf('aria-label="Draft reply awaiting Send"')
     )
 
+    expect(draft?.textContent).toContain('Draft reply awaiting Send: note resent')
+    expect(draft?.textContent).toContain(
+      'Before you send: This reply says the note was resent, but the agent did not resend it.'
+    )
     expect(draft?.textContent).toContain('Re: Wrong dates on my note')
     expect(draft?.querySelector('textarea')?.textContent).toBe('Thanks, we have your request.')
     expect(draft?.textContent).toContain('Send')
     expect(draft?.textContent).toContain('Discard')
+    expect(draft?.textContent).toContain('Suggest wording')
+    expect(draft?.textContent).toContain('Flag this reply')
+
+    const decisionDraft = await render({
+      ...CASE,
+      draftSubject: 'Re: Wrong dates on my note',
+      draftBody: 'The doctor is sending an updated note now.',
+      draftedAt: at,
+      draftTemplateId: 'decision_note_updated',
+    })
+    expect(decisionDraft.textContent).not.toContain('Before you send')
+  })
+
+  it('keeps earlier drafts in a collapsed history with why each was replaced', async () => {
+    db.listReplacedDrafts.mockResolvedValue([
+      {
+        id: 'old',
+        caseId: CASE.id,
+        subject: 'Re: note',
+        body: 'An older draft.',
+        templateId: 'clarify',
+        draftedAt: at,
+        replacedAt: at,
+        reason: 'REDRAFTED',
+        replacedBy: null,
+      },
+    ])
+    const page = await render()
+    const history = [...page.querySelectorAll('details')].find((d) =>
+      d.querySelector('summary')?.textContent?.startsWith('Earlier drafts')
+    )
+    expect(history?.querySelector('summary')?.textContent).toBe('Earlier drafts (1)')
+    expect(history?.textContent).toContain('replaced by a newer draft')
+    expect(history?.textContent).toContain('An older draft.')
+  })
+
+  it('says when the agent is paused', async () => {
+    expect((await render()).textContent).not.toContain('The agent is paused.')
+    db.agentPause.mockResolvedValue({ paused: true, setBy: 'doc', setAt: at })
+    expect((await render()).textContent).toContain('The agent is paused.')
   })
 
   it('offers Take over and Close on an agent case, Hand back on a taken one, Reopen on a closed one', async () => {
@@ -315,11 +390,12 @@ describe('support case page', () => {
       [...(await render(found)).querySelectorAll('button')].map((b) => b.textContent)
 
     expect(await buttons(CASE)).toEqual(
-      expect.arrayContaining(['Take over (pause agent)', 'Close case'])
+      expect.arrayContaining(['Take over (pause agent on this case)', 'Close case'])
     )
     expect(await buttons({ ...CASE, status: 'NEEDS_HUMAN' })).toContain('Hand back to agent')
     const closed = await buttons({ ...CASE, status: 'CLOSED', closedAt: at })
     expect(closed).toContain('Reopen')
+    expect(closed).not.toContain('Close case')
     expect(closed).not.toContain('Send reply')
   })
 })

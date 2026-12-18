@@ -11,13 +11,17 @@ export function CaseDraftPanel({
   subject,
   body,
   draftedAt,
-  flag,
+  about,
+  warnings,
+  feedback,
 }: {
   caseId: string
   subject: string
   body: string
   draftedAt: string
-  flag?: ReactNode
+  about: string | null
+  warnings: string[]
+  feedback?: ReactNode
 }) {
   const router = useRouter()
   const [text, setText] = useState(body)
@@ -38,10 +42,22 @@ export function CaseDraftPanel({
       aria-label="Draft reply awaiting Send"
       className="mb-6 rounded-lg border-2 border-amber-300 bg-amber-50 p-4"
     >
-      <p className="text-sm font-semibold text-amber-900">Draft reply awaiting Send</p>
-      <p className="text-muted-foreground mb-2 text-xs">
-        The agent wrote this and held it for you. Edit it if needed, then Send or Discard.
+      <p className="text-sm font-semibold text-amber-900">
+        Draft reply awaiting Send{about && `: ${about}`}
       </p>
+      <p className="text-muted-foreground mb-2 text-xs">
+        The agent wrote this and held it for you. Edit it if needed, then Send or Discard. Your
+        edits are saved so the agent can learn from them.
+      </p>
+      {warnings.map((warning) => (
+        <p
+          key={warning}
+          role="alert"
+          className="mb-2 rounded-md border border-red-300 bg-white p-2 text-sm text-red-900"
+        >
+          Before you send: {warning}
+        </p>
+      ))}
       <p className="mb-2 text-sm font-medium">{subject}</p>
       <Textarea
         aria-label="Draft reply"
@@ -66,8 +82,8 @@ export function CaseDraftPanel({
         >
           Discard
         </Button>
-        {flag}
       </div>
+      {feedback && <div className="mt-3 flex flex-wrap gap-2">{feedback}</div>}
       {error && <p className="text-destructive mt-2 text-sm">{error}</p>}
     </section>
   )

@@ -1,9 +1,11 @@
 import Link from 'next/link'
 import { AdminPageShell } from '@/components/admin/AdminPageShell'
 import { ActionButton } from '@/components/admin/inbox/ActionButton'
+import { AgentPauseSwitch } from '@/components/admin/inbox/AgentPauseSwitch'
 import { GapAnswerForm } from '@/components/admin/inbox/GapAnswerForm'
 import { InboxMetricsStrip, type InboxWindow } from '@/components/admin/inbox/InboxMetricsStrip'
 import { listAgentReplyFlags } from '@/db/agent-reply-flags'
+import { agentPause } from '@/db/email-agent-pause'
 import { listKnowledgeGaps } from '@/db/knowledge-gaps'
 import {
   closedMetrics,
@@ -27,19 +29,17 @@ import {
 } from '@/lib/dates'
 import {
   bucketActive,
-  caseTag,
+  caseLine,
   FLAG_REASON_LABELS,
-  handOffLabel,
-  handOffReason,
   INBOX_TABS,
   isUrgent,
-  lastAgentAction,
   parseTab,
   TAB_LABELS,
   waitingOnJason,
   waitingSince,
   type InboxTab,
 } from '@/lib/email-agent/inbox'
+import { tagLabel, templateLabel } from '@/lib/email-agent/labels'
 
 const FEEDBACK_LIMIT = 100
 
@@ -57,7 +57,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Search
   const today = todayET(at)
   const since = atHourET(window === '7d' ? addDays(today, -6) : today, 0)
 
-  const [active, everyActive, closed, closedCount, gaps, closedStats, volume, flags] =
+  const [active, everyActive, closed, closedCount, gaps, closedStats, volume, flags, pause] =
     await Promise.all([
       listActiveCases(search),
       search ? listActiveCases('') : null,
@@ -67,6 +67,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Search
       closedMetrics(since),
       tagVolume(since),
       listAgentReplyFlags(FEEDBACK_LIMIT),
+      agentPause(),
     ])
   const buckets = bucketActive(active)
   const counts: Record<InboxTab, number> = {
@@ -86,9 +87,9 @@ export default async function InboxPage({ searchParams }: { searchParams: Search
 
   return (
     <AdminPageShell email={admin.email} back={{ href: '/admin', label: 'Back to Dashboard' }}>
-      <div className="mb-4 flex flex-wrap items-baseline justify-between gap-2">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <h1 className="text-foreground text-2xl font-bold">Inbox</h1>
-        <div className="flex gap-4 text-sm">
+        <div className="flex items-center gap-4 text-sm">
           <Link href="/admin/changes" className="underline">
             Changes for Review
           </Link>
@@ -98,6 +99,14 @@ export default async function InboxPage({ searchParams }: { searchParams: Search
           <Link href="/admin/inbox/knowledge" className="underline">
             Knowledge base
           </Link>
+          <AgentPauseSwitch
+            paused={pause?.paused === true}
+            byline={
+              pause
+                ? `${pause.paused ? 'Paused' : 'Resumed'} by ${pause.setBy}, ${formatInstantET(instantOf(pause.setAt))}.`
+                : null
+            }
+          />
         </div>
       </div>
 
@@ -164,7 +173,6 @@ function CaseList({ cases, at }: { cases: InboxCase[]; at: Date }) {
   return (
     <ul className="flex flex-col divide-y rounded-lg border bg-white">
       {cases.map((found) => {
-        const reason = handOffReason(found)
         return (
           <li key={found.id}>
             <Link
@@ -179,32 +187,12 @@ function CaseList({ cases, at }: { cases: InboxCase[]; at: Date }) {
                     </span>
                   )}
                   <span className="truncate font-medium">{found.patientEmail}</span>
-                  {caseTag(found) && (
-                    <span className="bg-primary/10 text-primary rounded px-1.5 py-0.5 text-xs">
-                      {caseTag(found)}
-                    </span>
-                  )}
-                  {found.draftedAt && (
-                    <span className="rounded bg-amber-100 px-1.5 py-0.5 text-xs text-amber-900">
-                      Draft to send
-                    </span>
-                  )}
-                  {found.decisions > 0 && (
-                    <span className="rounded bg-blue-100 px-1.5 py-0.5 text-xs text-blue-900">
-                      {found.decisions} decision{found.decisions === 1 ? '' : 's'}
-                    </span>
-                  )}
-                  {reason && (
-                    <span className="rounded bg-rose-100 px-1.5 py-0.5 text-xs text-rose-900">
-                      {handOffLabel(reason)}
-                    </span>
-                  )}
                 </div>
+                <p className="text-sm text-gray-800">{caseLine(found)}</p>
                 <p className="text-muted-foreground truncate text-sm">
                   {found.lastDirection === 'INBOUND' ? 'Patient: ' : 'Us: '}
                   {found.lastBody ?? 'No messages'}
                 </p>
-                <p className="text-xs text-gray-600">{lastAgentAction(found)}</p>
               </div>
               <div className="text-muted-foreground shrink-0 text-xs sm:text-right">
                 {found.status === 'CLOSED' && found.closedAt ? (
@@ -258,7 +246,7 @@ function GapList({ gaps }: { gaps: KnowledgeGap[] }) {
 
 function FeedbackList({ flags }: { flags: AgentReplyFlag[] }) {
   if (flags.length === 0) {
-    return <p className="text-muted-foreground text-sm">No agent replies flagged yet.</p>
+    return <p className="text-muted-foreground text-sm">No feedback on agent replies yet.</p>
   }
   return (
     <ul className="flex flex-col gap-3">
@@ -268,13 +256,10 @@ function FeedbackList({ flags }: { flags: AgentReplyFlag[] }) {
             <span className="rounded bg-rose-100 px-1.5 py-0.5 text-xs font-semibold text-rose-900">
               {FLAG_REASON_LABELS[flag.reason]}
             </span>
-            {flag.tag && (
-              <span className="bg-primary/10 text-primary rounded px-1.5 py-0.5 text-xs">
-                {flag.tag}
+            {(templateLabel(flag.templateId) ?? tagLabel(flag.tag)) && (
+              <span className="text-xs text-gray-800">
+                {templateLabel(flag.templateId) ?? tagLabel(flag.tag)}
               </span>
-            )}
-            {flag.templateId && (
-              <span className="text-muted-foreground text-xs">{flag.templateId}</span>
             )}
             <span className="text-muted-foreground text-xs">
               {flag.messageId ? 'sent reply' : 'draft'} ·{' '}
@@ -285,9 +270,26 @@ function FeedbackList({ flags }: { flags: AgentReplyFlag[] }) {
             </Link>
           </div>
           {flag.note && <p className="mb-2 text-sm font-medium">{flag.note}</p>}
-          <p className="text-muted-foreground border-l-2 pl-3 text-sm whitespace-pre-wrap">
-            {flag.replyBody}
-          </p>
+          {flag.suggestedBody === null ? (
+            <p className="text-muted-foreground border-l-2 pl-3 text-sm whitespace-pre-wrap">
+              {flag.replyBody}
+            </p>
+          ) : (
+            <div className="grid gap-3 text-sm sm:grid-cols-2">
+              <div>
+                <p className="text-muted-foreground mb-1 text-xs">Agent wrote</p>
+                <p className="border-l-2 pl-3 whitespace-pre-wrap">{flag.replyBody}</p>
+              </div>
+              <div>
+                <p className="text-muted-foreground mb-1 text-xs">
+                  {flag.reason === 'EDITED' ? 'Sent instead' : 'Suggested'}
+                </p>
+                <p className="border-l-2 border-l-violet-400 pl-3 whitespace-pre-wrap">
+                  {flag.suggestedBody}
+                </p>
+              </div>
+            </div>
+          )}
         </li>
       ))}
     </ul>

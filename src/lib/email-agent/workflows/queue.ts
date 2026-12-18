@@ -308,7 +308,7 @@ function maybeReply(request: Request): WorkflowResult {
 
 const MAX_ANSWER_QUOTE = 2000
 
-const ASKS_REFUND = /\b(refund|money back|reimburse)/i
+export const ASKS_REFUND = /\b(refund|money back|reimburse)/i
 
 const STATES_CONDITION =
   /\b(diagnos[ie]s|condition|reason for (my|the) absence|why i was (absent|out))\b/i

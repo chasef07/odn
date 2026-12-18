@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { knowledgeFakes, reissueFakes } from './reissue-fakes'
 import type { SupportCase, SupportCaseMessage } from '@/db/types'
-import { parseInstant, type Instant } from '@/lib/dates'
+import { instantOf, parseInstant, type Instant } from '@/lib/dates'
 import { INTENT_TAGS, type GateConfig, type IntentTag } from '@/lib/email-agent/classify'
 import {
   AGENT_SENDER,
@@ -9,6 +9,7 @@ import {
   caseStep,
   draftsReply,
   handleCaseMessage,
+  humanReplied,
   stepAfterDraft,
   toHistory,
   type CaseMessage,
@@ -24,6 +25,7 @@ const db = vi.hoisted(() => ({
   recordCaseTurn: vi.fn(),
   recordKnowledgeGap: vi.fn(),
   autoSendOverride: vi.fn(),
+  agentPause: vi.fn(),
 }))
 
 vi.mock('@/db/support-cases', () => ({
@@ -35,6 +37,7 @@ vi.mock('@/db/support-cases', () => ({
 vi.mock('@/db/support-case-lifecycle', () => ({ recordCaseTurn: db.recordCaseTurn }))
 vi.mock('@/db/knowledge-gaps', () => ({ recordKnowledgeGap: db.recordKnowledgeGap }))
 vi.mock('@/db/email-agent-auto-send', () => ({ autoSendOverride: db.autoSendOverride }))
+vi.mock('@/db/email-agent-pause', () => ({ agentPause: db.agentPause }))
 
 const SENDER = 'pat.example@example.com'
 const NOW = '2026-12-07T15:05:00.000Z'
@@ -70,6 +73,7 @@ const CASE: SupportCase = {
   draftSubject: null,
   draftBody: null,
   draftedAt: null,
+  draftTemplateId: null,
   closedAt: null,
   createdAt: at('2026-12-07T14:00:00.000Z'),
   updatedAt: at('2026-12-07T14:01:00.000Z'),
@@ -86,6 +90,7 @@ function stored(change: Partial<SupportCaseMessage>): SupportCaseMessage {
     sentAt: at('2026-12-07T14:00:00.000Z'),
     outcome: null,
     writtenBy: null,
+    templateId: null,
     createdAt: at('2026-12-07T14:00:00.000Z'),
     ...change,
   }
@@ -148,6 +153,33 @@ function fakeDeps(tag: IntentTag = 'note_status') {
   } satisfies WorkflowDeps
 }
 
+function resending() {
+  const deps = fakeDeps()
+  deps.findSubmissions.mockResolvedValue([
+    {
+      id: '914645e0-0000-4000-8000-000000000001',
+      email: SENDER,
+      status: 'APPROVED',
+      maybeReason: null,
+      maybeApprovedDays: null,
+      maybeEmailSentAt: null,
+      firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
+      lastDayOff: new Date('2026-12-03T00:00:00.000Z'),
+      denialReason: null,
+      state: 'CA',
+      notePurpose: 'work',
+      createdAt: instantOf(at('2026-12-01T15:00:00.000Z')),
+    },
+  ] as never)
+  deps.getActiveVerification.mockResolvedValue({
+    id: 'ver_1',
+    medicalRecordNumber: 'TESTMRN1',
+    verificationSlug: 'v_test',
+    issueDate: new Date(0),
+  } as never)
+  return deps
+}
+
 const RECORDED = {
   supportCase: CASE,
   inbound: stored({}),
@@ -163,6 +195,7 @@ beforeEach(() => {
   db.listCaseChangeRequests.mockResolvedValue([])
   db.recordCaseTurn.mockResolvedValue(RECORDED)
   db.autoSendOverride.mockResolvedValue(null)
+  db.agentPause.mockResolvedValue(null)
 })
 
 describe('handleCaseMessage: dry-run', () => {
@@ -226,7 +259,7 @@ describe('handleCaseMessage: history', () => {
       snapshot: expect.anything(),
       history: HISTORY,
       requests: [],
-      caseState: { status: 'WAITING_PATIENT', tag: null, lastReply: null },
+      caseState: { status: 'WAITING_PATIENT', tag: null, lastReply: null, clarified: false },
     })
   })
 
@@ -250,7 +283,12 @@ describe('handleCaseMessage: history', () => {
 
     expect(deps.extract).toHaveBeenCalledWith(
       expect.objectContaining({
-        caseState: { status: 'WAITING_PATIENT', tag: 'note_status', lastReply: 'ask_reference' },
+        caseState: {
+          status: 'WAITING_PATIENT',
+          tag: 'note_status',
+          lastReply: 'ask_reference',
+          clarified: false,
+        },
       })
     )
   })
@@ -265,7 +303,23 @@ describe('handleCaseMessage: history', () => {
 
     expect(deps.extract).toHaveBeenCalledWith(
       expect.objectContaining({
-        caseState: { status: 'WAITING_PATIENT', tag: null, lastReply: null },
+        caseState: { status: 'WAITING_PATIENT', tag: null, lastReply: null, clarified: false },
+      })
+    )
+  })
+
+  it('remembers a clarifying question asked earlier in the case', async () => {
+    db.listCaseMessages.mockResolvedValue([
+      stored({ id: 'm1', outcome: { workflow: null, reply: { templateId: 'clarify' } } }),
+      stored({ id: 'm2', outcome: { workflow: null, reply: null } }),
+    ])
+    const deps = fakeDeps()
+
+    await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'dry-run', gate: GATE })
+
+    expect(deps.extract).toHaveBeenCalledWith(
+      expect.objectContaining({
+        caseState: { status: 'WAITING_PATIENT', tag: null, lastReply: null, clarified: true },
       })
     )
   })
@@ -354,6 +408,7 @@ describe('handleCaseMessage: live', () => {
           subject: MESSAGE.subject,
           body: expect.stringContaining("We couldn't match this email"),
           sentAt: at(NOW),
+          templateId: 'ask_reference',
         },
         request: null,
         step: 'awaitPatient',
@@ -377,10 +432,62 @@ describe('handleCaseMessage: live', () => {
       expect(await draftFor()).toBe(true)
     })
 
-    it('never drafts when the caller turns drafts off', async () => {
+    it('never drafts, and runs every action, when the caller turns drafts off', async () => {
       db.autoSendOverride.mockResolvedValue(false)
       expect(await draftFor({ drafts: false })).toBe(false)
-      expect(db.autoSendOverride).not.toHaveBeenCalled()
+      const deps = resending()
+      await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'live', gate: GATE, drafts: false })
+      expect(deps.resendNote).toHaveBeenCalled()
+    })
+
+    it('holds even a caller that turns drafts off while the agent is paused', async () => {
+      db.agentPause.mockResolvedValue({ paused: true, setBy: 'doc', setAt: at(NOW) })
+      const deps = resending()
+      await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'live', gate: GATE, drafts: false })
+      expect(db.recordCaseTurn.mock.calls.at(-1)?.[1].draft).toBe(true)
+      expect(deps.resendNote).not.toHaveBeenCalled()
+    })
+
+    it('drafts every reply, and acts on nothing, while the agent is paused', async () => {
+      db.agentPause.mockResolvedValue({ paused: true, setBy: 'doc', setAt: at(NOW) })
+      const deps = resending()
+      await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'live', gate: GATE })
+      const turn = db.recordCaseTurn.mock.calls.at(-1)?.[1]
+      expect(turn.draft).toBe(true)
+      expect(deps.resendNote).not.toHaveBeenCalled()
+      expect(turn.outcome.actions).toMatchObject([{ name: 'resendNote', executed: false }])
+    })
+
+    it('drafts the emergency reply too while the agent is paused', async () => {
+      db.agentPause.mockResolvedValue({ paused: true, setBy: 'doc', setAt: at(NOW) })
+      const deps = {
+        ...fakeDeps(),
+        checkSafety: vi.fn(async () => ({ emergency: 0.99, model: 'm' })),
+      }
+      await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'live', gate: GATE })
+      expect(db.recordCaseTurn.mock.calls.at(-1)?.[1].draft).toBe(true)
+    })
+
+    it('runs as usual once the agent is resumed', async () => {
+      db.agentPause.mockResolvedValue({ paused: false, setBy: 'doc', setAt: at(NOW) })
+      const deps = resending()
+      await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'live', gate: GATE })
+      expect(db.recordCaseTurn.mock.calls.at(-1)?.[1].draft).toBe(false)
+      expect(deps.resendNote).toHaveBeenCalled()
+    })
+
+    it('drafts, and acts on nothing, once someone on the team has written to the patient', async () => {
+      db.listCaseMessages.mockResolvedValue([
+        stored({
+          id: 'm0',
+          direction: 'OUTBOUND',
+          from: 'Jason (OnlineDoctorNote)',
+          body: 'Written by Jason.',
+          writtenBy: 'doc@example.com',
+        }),
+        ...EARLIER,
+      ])
+      expect(await draftFor()).toBe(true)
     })
 
     it('drafts every reply on a case Jason took over, even an auto-send tag', async () => {
@@ -486,6 +593,7 @@ describe('caseStep and draftsReply', () => {
   const sent = (templateId: TemplateId, change: Partial<Outcome> = {}): Outcome =>
     ({
       reply: { templateId, slots: {}, text: 'x' },
+      actions: [],
       queue: null,
       toJason: null,
       workflow: { tag: 'note_status', by: 'model' },
@@ -513,29 +621,94 @@ describe('caseStep and draftsReply', () => {
   })
 
   it('drafts anything queued for Jason or handed off, and the tags that change a note', async () => {
-    expect(await draftsReply(sent('queued_dates', { queue }), null, true)).toBe(true)
+    const run = { paused: false, humanReplied: false }
+    const dates = { workflow: { tag: 'dates_wrong', by: 'model' } } as const
+    expect(await draftsReply(sent('queued_dates', { queue, ...dates }), null, true, run)).toBe(
+      false
+    )
     expect(
-      await draftsReply(sent('clarify', { toJason: { reason: 'knowledge gap' } }), null, true)
+      await draftsReply(
+        sent('queued_extension', { queue, workflow: { tag: 'extension', by: 'model' } }),
+        null,
+        true,
+        run
+      )
+    ).toBe(true)
+    expect(
+      await draftsReply(
+        sent('queued_review', { queue: { ...queue, kind: 'REVIEW' } }),
+        null,
+        true,
+        run
+      )
+    ).toBe(true)
+    expect(
+      await draftsReply(sent('clarify', { toJason: { reason: 'knowledge gap' } }), null, true, run)
     ).toBe(true)
     expect(
       await draftsReply(
         sent('note_reissued', { workflow: { tag: 'change_dob', by: 'model' } }),
         null,
-        true
+        true,
+        run
       )
     ).toBe(true)
-    expect(await draftsReply(sent('note_resent'), null, true)).toBe(false)
-    expect(await draftsReply(sent('kb_answer', { workflow: null }), null, true)).toBe(true)
+    expect(await draftsReply(sent('note_resent'), null, true, run)).toBe(false)
+    expect(
+      await draftsReply(
+        {
+          ...sent('note_resent'),
+          actions: [{ name: 'resendNote', input: {}, executed: false }],
+        } as Outcome,
+        null,
+        true,
+        run
+      )
+    ).toBe(true)
+    expect(await draftsReply(sent('kb_answer', { workflow: null }), null, true, run)).toBe(true)
+    expect(
+      await draftsReply(
+        sent('kb_answer', { workflow: { tag: 'general_question', by: 'model' } }),
+        null,
+        true,
+        run
+      )
+    ).toBe(true)
   })
 
-  it('sends the step the drafted reply implies when Jason sends it', () => {
-    const turn = (outcome: unknown): SupportCaseMessage =>
-      ({ ...EARLIER[0], outcome }) as SupportCaseMessage
-    expect(stepAfterDraft([turn({ reply: { templateId: 'note_resent' } })])).toBe('close')
-    expect(stepAfterDraft([turn({ reply: { templateId: 'clarify' } }), turn(null)])).toBe(
-      'awaitPatient'
+  it('drafts everything while paused or after a team reply, but sends an emergency after a team reply', async () => {
+    const emergency = sent('emergency', { toJason: { reason: 'emergency' } })
+    const paused = { paused: true, humanReplied: false }
+    const human = { paused: false, humanReplied: true }
+    expect(await draftsReply(sent('note_resent'), null, true, paused)).toBe(true)
+    expect(await draftsReply(emergency, null, true, paused)).toBe(true)
+    expect(await draftsReply(sent('note_resent'), null, true, human)).toBe(true)
+    expect(await draftsReply(emergency, null, true, human)).toBe(false)
+    expect(await draftsReply(sent('note_resent'), null, false, paused)).toBe(true)
+    expect(await draftsReply({ ...sent('note_resent'), reply: null }, null, true, paused)).toBe(
+      false
     )
-    expect(stepAfterDraft([turn({ reply: { templateId: 'queued_dates' }, queue: {} })])).toBeNull()
-    expect(stepAfterDraft([turn({ reply: { templateId: 'nope' } })])).toBeNull()
+  })
+
+  it('sends the step the draft template implies when Jason sends it', () => {
+    expect(stepAfterDraft('note_resent', [])).toBe('close')
+    expect(stepAfterDraft('decision_needs_info', [{ status: 'NEEDS_INFO' }])).toBe('awaitPatient')
+    expect(stepAfterDraft('decision_note_updated', [{ status: 'APPROVED' }])).toBe('close')
+    expect(stepAfterDraft('queued_dates', [{ status: 'PENDING' }])).toBeNull()
+    expect(stepAfterDraft('nope', [])).toBeNull()
+    expect(stepAfterDraft(null, [])).toBeNull()
+  })
+})
+
+describe('humanReplied', () => {
+  it('counts a team reply, not an agent draft the team edited and sent, nor the patient', () => {
+    expect(humanReplied(EARLIER)).toBe(false)
+    expect(
+      humanReplied([stored({ direction: 'OUTBOUND', from: 'Jason (OnlineDoctorNote)' })])
+    ).toBe(true)
+    expect(
+      humanReplied([stored({ direction: 'OUTBOUND', from: AGENT_SENDER, writtenBy: 'doc' })])
+    ).toBe(false)
+    expect(humanReplied([stored({ direction: 'INBOUND', writtenBy: null })])).toBe(false)
   })
 })

@@ -1,9 +1,9 @@
 import { db } from './pool'
-import { and, array, expression, likeContains, likeStartsWith, or, sql, type Sql } from './sql'
+import { and, expression, likeContains, likeStartsWith, or, sql, type Sql } from './sql'
 import { select, selectAll } from './table'
 import { supportCaseMessages, supportCases } from './tables'
-import { UNDECIDED_REQUEST_STATUSES } from './support-case-lifecycle'
 import {
+  CHANGE_REQUEST_STATUS,
   SUPPORT_CASE_STATUS,
   type JsonValue,
   type SupportCase,
@@ -25,7 +25,7 @@ export type InboxCase = SupportCase & {
 
 const openDecision = and(
   sql`r.case_id = c.id`,
-  sql`r.status = ANY(${array(UNDECIDED_REQUEST_STATUSES)})`,
+  sql`r.status = ${CHANGE_REQUEST_STATUS.PENDING}`,
   sql`r.kind <> ${'REVIEW'}`
 )
 
@@ -38,7 +38,7 @@ const handOffs = expression<number>()(
   'handOffs',
   sql`SELECT count(*)::int FROM change_requests r WHERE ${and(
     sql`r.case_id = c.id`,
-    sql`r.status = ANY(${array(UNDECIDED_REQUEST_STATUSES)})`,
+    sql`r.status = ${CHANGE_REQUEST_STATUS.PENDING}`,
     sql`r.kind = ${'REVIEW'}`
   )}`
 )

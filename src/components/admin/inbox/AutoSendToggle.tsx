@@ -25,7 +25,7 @@ export function AutoSendToggle({ tag, autoSend }: { tag: string; autoSend: boole
           })
         }
       />
-      <span className="text-sm">{autoSend ? 'Sends at once' : 'Draft for Jason'}</span>
+      <span className="text-sm">{autoSend ? 'Sends on its own' : 'Draft for review'}</span>
       {error && <span className="text-destructive text-xs">{error}</span>}
     </span>
   )
