@@ -2,21 +2,24 @@ import { NextRequest } from 'next/server'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { GmailEmail } from '@/lib/gmail'
 
-const { gmail, mockGmailClient, mockFind, mockSave, mockStore, mockImport } = vi.hoisted(() => {
-  const gmail = {
-    currentHistoryId: vi.fn(),
-    listHistorySince: vi.fn(),
-    getMessage: vi.fn(),
-  }
-  return {
-    gmail,
-    mockGmailClient: vi.fn(() => gmail),
-    mockFind: vi.fn(),
-    mockSave: vi.fn(),
-    mockStore: vi.fn(),
-    mockImport: vi.fn(),
-  }
-})
+const { gmail, mockGmailClient, mockFind, mockSave, mockStore, mockImport, mockMark, mockClear } =
+  vi.hoisted(() => {
+    const gmail = {
+      currentHistoryId: vi.fn(),
+      listHistorySince: vi.fn(),
+      getMessage: vi.fn(),
+    }
+    return {
+      gmail,
+      mockGmailClient: vi.fn(() => gmail),
+      mockFind: vi.fn(),
+      mockSave: vi.fn(),
+      mockStore: vi.fn(),
+      mockImport: vi.fn(),
+      mockMark: vi.fn(),
+      mockClear: vi.fn(),
+    }
+  })
 
 vi.mock('@/lib/gmail', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/gmail')>()),
@@ -32,6 +35,8 @@ vi.mock('@/db/support-email', () => ({
   findGmailHistoryId: mockFind,
   saveGmailHistoryId: mockSave,
   storeSupportEmail: mockStore,
+  markGmailAgentSince: mockMark,
+  clearGmailAgentSince: mockClear,
 }))
 
 import { GET } from '../route'
@@ -89,6 +94,7 @@ describe('GET /api/cron/poll-gmail', () => {
     vi.stubEnv('GMAIL_SERVICE_ACCOUNT_EMAIL', 'odn-gmail@example.test')
     mockSave.mockResolvedValue(true)
     mockStore.mockResolvedValue(true)
+    mockMark.mockResolvedValue(new Date('2026-12-05T10:30:00.000Z'))
   })
 
   afterEach(() => {
@@ -164,6 +170,7 @@ describe('GET /api/cron/poll-gmail', () => {
       success: true,
       enabled: true,
       historyId: '5100',
+      agentSince: null,
       started: false,
       gap: null,
       stored: 2,
@@ -174,6 +181,8 @@ describe('GET /api/cron/poll-gmail', () => {
       imported: null,
     })
     expect(mockImport).not.toHaveBeenCalled()
+    expect(mockClear).toHaveBeenCalledWith(mailbox)
+    expect(mockMark).not.toHaveBeenCalled()
     expect(gmail.listHistorySince).toHaveBeenCalledWith('5000')
     expect(mockStore.mock.calls).toEqual([[stored(customer)], [stored(second)]])
     expect(mockSave).toHaveBeenCalledExactlyOnceWith(mailbox, '5100')
@@ -257,9 +266,11 @@ describe('GET /api/cron/poll-gmail', () => {
 
     await expect(response.json()).resolves.toMatchObject({
       agent: true,
+      agentSince: '2026-12-05T10:30:00.000Z',
       stored: 1,
       imported: summary,
     })
+    expect(mockMark).toHaveBeenCalledWith(mailbox, expect.any(Date))
     expect(mockStore).toHaveBeenCalledWith(stored(email('m1'), 'PENDING'))
     expect(mockImport).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ gmail, mailbox, mail: expect.objectContaining({ mailbox }) })
@@ -267,6 +278,44 @@ describe('GET /api/cron/poll-gmail', () => {
     expect(mockImport.mock.invocationCallOrder[0]).toBeGreaterThan(
       mockSave.mock.invocationCallOrder[0]
     )
+  })
+
+  it('never answers mail that arrived before the agent was turned on', async () => {
+    vi.stubEnv('GMAIL_AGENT_ENABLED', 'true')
+    vi.stubEnv('TELNYX_INFERENCE_API_KEY', 'telnyx_placeholder')
+    mockImport.mockResolvedValue({})
+    mockFind.mockResolvedValue('5000')
+    const backlog = email('old', { receivedAt: new Date('2026-12-05T10:29:59.000Z') })
+    const fresh = email('new', { receivedAt: new Date('2026-12-05T10:30:00.000Z') })
+    gmail.listHistorySince.mockResolvedValue({
+      expired: false,
+      historyId: '5100',
+      messageIds: ['old', 'new'],
+    })
+    gmail.getMessage.mockImplementation(async (id: string) => (id === 'old' ? backlog : fresh))
+
+    await poll()
+
+    expect(mockStore.mock.calls).toEqual([[stored(backlog, 'SKIPPED')], [stored(fresh, 'PENDING')]])
+  })
+
+  it('starts the agent clock on the first run when the agent is on', async () => {
+    vi.stubEnv('GMAIL_AGENT_ENABLED', 'true')
+    vi.stubEnv('TELNYX_INFERENCE_API_KEY', 'telnyx_placeholder')
+    mockImport.mockResolvedValue({})
+    mockFind.mockResolvedValue(null)
+    gmail.currentHistoryId.mockResolvedValue('5000')
+
+    const response = await poll()
+
+    await expect(response.json()).resolves.toMatchObject({
+      started: true,
+      agentSince: '2026-12-05T10:30:00.000Z',
+    })
+    expect(mockMark.mock.invocationCallOrder[0]).toBeGreaterThan(
+      mockSave.mock.invocationCallOrder[0]
+    )
+    expect(mockStore).not.toHaveBeenCalled()
   })
 
   it('fails the poll when the agent is on without its model key', async () => {

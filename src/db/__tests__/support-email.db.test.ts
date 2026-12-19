@@ -7,6 +7,7 @@ import { addCaseMessage } from '../support-cases'
 import { openSupportCase, transitionCase } from '../support-case-lifecycle'
 import {
   claimPendingEmails,
+  clearGmailAgentSince,
   findCaseThread,
   findGmailHistoryId,
   findOpenEmailCaseId,
@@ -14,6 +15,7 @@ import {
   findThreadCaseId,
   finishClaimedEmail,
   linkClaimedEmail,
+  markGmailAgentSince,
   listStaleClaims,
   releaseClaimedEmail,
   saveGmailHistoryId,
@@ -58,7 +60,12 @@ describe('gmail history id', () => {
 
     expect(await findGmailHistoryId(mailbox)).toBe('100')
     expect(await syncRows()).toEqual([
-      { mailbox, lastHistoryId: '100', updatedAt: new Date('2026-12-05T10:00:00.000Z') },
+      {
+        mailbox,
+        lastHistoryId: '100',
+        agentSince: null,
+        updatedAt: new Date('2026-12-05T10:00:00.000Z'),
+      },
     ])
   })
 
@@ -68,7 +75,12 @@ describe('gmail history id', () => {
     await expect(saveAt('2026-12-05T10:01:00.000Z', '10')).resolves.toBe(true)
 
     expect(await syncRows()).toEqual([
-      { mailbox, lastHistoryId: '10', updatedAt: new Date('2026-12-05T10:01:00.000Z') },
+      {
+        mailbox,
+        lastHistoryId: '10',
+        agentSince: null,
+        updatedAt: new Date('2026-12-05T10:01:00.000Z'),
+      },
     ])
   })
 
@@ -78,7 +90,12 @@ describe('gmail history id', () => {
     await expect(saveAt('2026-12-05T10:01:00.000Z', '9')).resolves.toBe(false)
 
     expect(await syncRows()).toEqual([
-      { mailbox, lastHistoryId: '10', updatedAt: new Date('2026-12-05T10:00:00.000Z') },
+      {
+        mailbox,
+        lastHistoryId: '10',
+        agentSince: null,
+        updatedAt: new Date('2026-12-05T10:00:00.000Z'),
+      },
     ])
   })
 
@@ -88,7 +105,12 @@ describe('gmail history id', () => {
     await expect(saveAt('2026-12-05T10:01:00.000Z', '10')).resolves.toBe(false)
 
     expect(await syncRows()).toEqual([
-      { mailbox, lastHistoryId: '10', updatedAt: new Date('2026-12-05T10:00:00.000Z') },
+      {
+        mailbox,
+        lastHistoryId: '10',
+        agentSince: null,
+        updatedAt: new Date('2026-12-05T10:00:00.000Z'),
+      },
     ])
   })
 
@@ -104,6 +126,43 @@ describe('gmail history id', () => {
     await expect(saveAt('2026-12-05T10:00:00.000Z', 'abc')).rejects.toThrow()
 
     expect(await syncRows()).toEqual([])
+  })
+})
+
+describe('gmail agent start time', () => {
+  const first = new Date('2026-12-05T10:00:00.000Z')
+  const later = new Date('2026-12-05T11:00:00.000Z')
+
+  it('marks nothing for a mailbox that was never polled', async () => {
+    expect(await markGmailAgentSince(mailbox, first)).toBeNull()
+    expect(await syncRows()).toEqual([])
+  })
+
+  it('keeps the first start time on every later poll, for that mailbox only', async () => {
+    await saveGmailHistoryId(mailbox, '10')
+    await saveGmailHistoryId('other@example.test', '20')
+
+    expect(await markGmailAgentSince(mailbox, first)).toEqual(first)
+    expect(await markGmailAgentSince(mailbox, later)).toEqual(first)
+    expect((await syncRows()).map((row) => [row.mailbox, row.agentSince])).toEqual([
+      [mailbox, first],
+      ['other@example.test', null],
+    ])
+  })
+
+  it('clears the start time of that mailbox only, so the next start begins anew', async () => {
+    await saveGmailHistoryId(mailbox, '10')
+    await saveGmailHistoryId('other@example.test', '20')
+    await markGmailAgentSince(mailbox, first)
+    await markGmailAgentSince('other@example.test', first)
+
+    await clearGmailAgentSince(mailbox)
+
+    expect((await syncRows()).map((row) => [row.mailbox, row.agentSince])).toEqual([
+      [mailbox, null],
+      ['other@example.test', first],
+    ])
+    expect(await markGmailAgentSince(mailbox, later)).toEqual(later)
   })
 })
 

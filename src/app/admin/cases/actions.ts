@@ -3,7 +3,6 @@
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { addAgentReplyFlag } from '@/db/agent-reply-flags'
-import { setAutoSend } from '@/db/email-agent-auto-send'
 import { answerKnowledgeGap, updateKnowledgeEntry } from '@/db/knowledge-entries'
 import { resolveKnowledgeGap } from '@/db/knowledge-gaps'
 import { findSupportCase, listCaseChangeRequests, listCaseMessages } from '@/db/support-cases'
@@ -22,7 +21,6 @@ import {
 import { adminAction } from '@/lib/admin-session'
 import { mailCaseDraft, mailTeamReply } from '@/lib/email-agent/gmail/send'
 import { now, parseInstant } from '@/lib/dates'
-import { INTENT_TAGS } from '@/lib/email-agent/classify'
 import { AGENT_SENDER, TEAM_SENDER, stepAfterDraft } from '@/lib/email-agent/cases'
 import { caseTag, flaggedReply } from '@/lib/email-agent/inbox'
 import { ADMIN_FLAG_REASONS } from '@/db/types'
@@ -171,18 +169,6 @@ export const resolveGap = adminAction(async (admin, gapId: string): Promise<Case
   revalidatePath('/admin/inbox')
   return { ok: true }
 })
-
-const tagSchema = z.enum(INTENT_TAGS)
-
-export const setTagAutoSend = adminAction(
-  async (admin, tag: string, on: boolean): Promise<CaseActionResult> => {
-    const parsed = tagSchema.safeParse(tag)
-    if (!parsed.success) return { ok: false, error: 'Unknown tag' }
-    await setAutoSend(parsed.data, on === true, { by: admin.email, at: now() })
-    revalidatePath('/admin/inbox/drafts')
-    return { ok: true }
-  }
-)
 
 const flagSchema = z.object({
   reason: z.enum(ADMIN_FLAG_REASONS),

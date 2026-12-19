@@ -1,6 +1,11 @@
 import { timingSafeEqual } from 'crypto'
 import { NextRequest, NextResponse } from 'next/server'
-import { findGmailHistoryId, saveGmailHistoryId } from '@/db/support-email'
+import {
+  clearGmailAgentSince,
+  findGmailHistoryId,
+  markGmailAgentSince,
+  saveGmailHistoryId,
+} from '@/db/support-email'
 import { deliverApprovalEmail } from '@/lib/email'
 import { liveDeps } from '@/lib/email-agent/pipeline'
 import {
@@ -15,6 +20,7 @@ export const maxDuration = 60
 
 type PollResult = {
   historyId: string
+  agentSince: string | null
   started: boolean
   gap: { from: string; to: string } | null
   stored: number
@@ -33,13 +39,21 @@ function isAuthorized(request: NextRequest): boolean {
   )
 }
 
+async function agentClock(mailbox: string, agent: boolean, at: Date): Promise<Date | null> {
+  if (agent) return markGmailAgentSince(mailbox, at)
+  await clearGmailAgentSince(mailbox)
+  return null
+}
+
 async function pollMailbox(
   gmail: GmailClient,
   mailbox: string,
-  importing: boolean
+  agent: boolean,
+  at: Date
 ): Promise<PollResult> {
   const result: PollResult = {
     historyId: '',
+    agentSince: null,
     started: false,
     gap: null,
     stored: 0,
@@ -53,8 +67,12 @@ async function pollMailbox(
     result.historyId = await gmail.currentHistoryId()
     result.started = true
     await saveGmailHistoryId(mailbox, result.historyId)
+    result.agentSince = (await agentClock(mailbox, agent, at))?.toISOString() ?? null
     return result
   }
+
+  const agentSince = await agentClock(mailbox, agent, at)
+  result.agentSince = agentSince?.toISOString() ?? null
 
   const history = await gmail.listHistorySince(lastHistoryId)
   if (history.expired) {
@@ -73,6 +91,7 @@ async function pollMailbox(
       result.gone += 1
       continue
     }
+    const importing = agentSince !== null && email.receivedAt.getTime() >= agentSince.getTime()
     const stored = await storeGmailEmail(email, mailbox, importing)
     if (stored.stored) result.stored += 1
     else if (stored.reason === 'duplicate') result.duplicates += 1
@@ -94,10 +113,10 @@ export async function GET(request: NextRequest) {
     if (!account) return NextResponse.json({ success: true, enabled: false })
     const agent = gmailAgentMailbox() !== null
     const gmail = gmailClient(account)
-    const result = await pollMailbox(gmail, account.mailbox, agent)
+    const now = () => new Date()
+    const result = await pollMailbox(gmail, account.mailbox, agent, now())
     let imported: ImportSummary | null = null
     if (agent) {
-      const now = () => new Date()
       imported = await importPendingEmails({
         gmail,
         mailbox: account.mailbox,

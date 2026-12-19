@@ -24,7 +24,7 @@ export const TEMPLATES = {
     status: DRAFT,
   },
   awaiting_review: {
-    body: "Your doctor's note request is in the queue for physician review. As soon as the doctor has reviewed it, we'll email you with an update.{offlineLine}",
+    body: "Your doctor's note request is in the queue for physician review. As soon as the doctor has reviewed it, we'll email you with an update.",
     status: DRAFT,
   },
   maybe_repeat: {
@@ -213,6 +213,14 @@ export const TEMPLATES = {
   },
   decision_refund_issued: {
     body: 'We have issued your refund and voided the note.',
+    status: DRAFT,
+  },
+  decision_refund_declined: {
+    body: 'The doctor reviewed your request and is not able to issue a refund for it. Your note stays valid. We apologize for any inconvenience.',
+    status: DRAFT,
+  },
+  decision_doctor_answer: {
+    body: 'The doctor reviewed your message:\n\n{answer}',
     status: DRAFT,
   },
   request_declined: {

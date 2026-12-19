@@ -42,6 +42,19 @@ export async function saveGmailHistoryId(mailbox: string, historyId: string): Pr
   return saved === 1
 }
 
+export async function markGmailAgentSince(mailbox: string, at: Date): Promise<Date | null> {
+  const row = await db.one(
+    sql`UPDATE gmail_sync SET ${set(gmailSync, { agentSince: sql`COALESCE(agent_since, ${at})` })} WHERE mailbox = ${mailbox} RETURNING ${select(gmailSync, ['agentSince'])}`
+  )
+  return row?.agentSince ?? null
+}
+
+export async function clearGmailAgentSince(mailbox: string): Promise<void> {
+  await db.affected(
+    sql`UPDATE gmail_sync SET ${set(gmailSync, { agentSince: null })} WHERE mailbox = ${mailbox}`
+  )
+}
+
 export async function storeSupportEmail(email: NewSupportEmail): Promise<boolean> {
   const inserted = await db.affected(
     sql`${insert(supportEmailMessages, email)} ON CONFLICT (gmail_message_id) DO NOTHING`

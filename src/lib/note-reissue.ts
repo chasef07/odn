@@ -38,6 +38,8 @@ export type NoteCorrection = {
   notePurpose?: string
   otherNotePurpose?: string | null
   guardian?: Guardian
+  firstDayOff?: DateOnly
+  lastDayOff?: DateOnly
 }
 
 export type NoteEmail = ApprovalEmailInput
@@ -239,6 +241,9 @@ function correctionColumns(correction: NoteCorrection): Partial<NoteReissueUpdat
     data.guardianLastName = correction.guardian.lastName
     data.guardianDateOfBirth = utcDateFromDateOnly(correction.guardian.dateOfBirth)
   }
+
+  if (correction.firstDayOff) data.firstDayOff = utcDateFromDateOnly(correction.firstDayOff)
+  if (correction.lastDayOff) data.lastDayOff = utcDateFromDateOnly(correction.lastDayOff)
 
   return data
 }

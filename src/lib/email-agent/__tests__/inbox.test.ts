@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest'
 import type { InboxCase } from '@/db/support-inbox'
 import type { SupportCaseMessage } from '@/db/types'
 import {
-  bucketActive,
   caseLine,
   caseTag,
+  flaggedCases,
   flaggedReply,
   handOffLabel,
   handOffReason,
@@ -47,15 +47,10 @@ function found(id: string, change: Partial<InboxCase> = {}): InboxCase {
 
 const handedOff = (reason: string) => ({ toJason: { reason } })
 
-describe('bucketActive', () => {
-  it('splits what needs Jason into decisions, flagged hand-offs and drafts, urgent first', () => {
+describe('flaggedCases', () => {
+  it('flags hand-offs, held drafts and taken-over cases, urgent first, and leaves the rest out', () => {
     const cases = [
-      found('decision', {
-        status: 'WAITING_DOCTOR',
-        decisions: 1,
-        oldestDecisionAt: t(4),
-        draftedAt: t(2),
-      }),
+      found('decision', { status: 'WAITING_DOCTOR', decisions: 1, oldestDecisionAt: t(4) }),
       found('handoff', {
         status: 'WAITING_DOCTOR',
         updatedAt: t(5),
@@ -67,29 +62,20 @@ describe('bucketActive', () => {
         lastOutcome: handedOff('emergency'),
       }),
       found('draft', { status: 'OPEN', draftedAt: t(3) }),
-      found('later-draft', { status: 'OPEN', draftedAt: t(1) }),
       found('asked', { status: 'WAITING_PATIENT', lastOutcome: handedOff('no workflow') }),
       found('held', { status: 'WAITING_DOCTOR', handOffs: 1, updatedAt: t(7) }),
-      found('taken', { status: 'NEEDS_HUMAN' }),
+      found('taken', { status: 'NEEDS_HUMAN', updatedAt: t(40) }),
       found('open', { status: 'OPEN' }),
     ]
 
-    const buckets = bucketActive(cases)
-    const ids = (tab: keyof typeof buckets) => buckets[tab].map((c) => c.id)
-
-    expect(ids('decisions')).toEqual(['decision'])
-    expect(ids('flagged')).toEqual(['urgent', 'handoff', 'held'])
-    expect(ids('drafts')).toEqual(['later-draft', 'draft'])
-    expect(ids('patient')).toEqual(['asked'])
-    expect(ids('open')).toEqual(['taken', 'open'])
-    expect(waitingOnJason(buckets).map((c) => c.id)).toEqual([
-      'decision',
-      'later-draft',
-      'draft',
+    expect(flaggedCases(cases).map((c) => c.id)).toEqual([
       'urgent',
+      'draft',
       'handoff',
       'held',
+      'taken',
     ])
+    expect(waitingOnJason(cases).map((c) => c.id)).toEqual(['decision'])
   })
 
   it('waits from the oldest decision, else the draft, else the last update', () => {
@@ -290,9 +276,9 @@ describe('requestChanges', () => {
 })
 
 describe('parseTab', () => {
-  it('defaults to Needs Jason', () => {
+  it('defaults to Flagged', () => {
     expect(parseTab('gaps')).toBe('gaps')
-    expect(parseTab('nope')).toBe('decisions')
-    expect(parseTab(undefined)).toBe('decisions')
+    expect(parseTab('drafts')).toBe('flagged')
+    expect(parseTab(undefined)).toBe('flagged')
   })
 })

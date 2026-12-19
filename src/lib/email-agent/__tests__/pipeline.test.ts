@@ -1104,24 +1104,18 @@ describe('processEmail: APPROVED', () => {
 })
 
 describe('processEmail: other statuses', () => {
-  it('says PENDING_REVIEW is awaiting review, without the offline line in hours', async () => {
-    const deps = fakeDeps({ rows: { email: [submission({ status: 'PENDING_REVIEW' })] } })
-    const outcome = await processEmail(EMAIL, deps, dryRun)
-    expect(outcome.reply?.templateId).toBe('awaiting_review')
-    expect(outcome.reply?.slots).toEqual({ offlineLine: '' })
-    expect(outcome.reply?.text).not.toContain('offline')
-    expect(outcome.actions).toEqual([])
-  })
-
-  it('adds the offline line out of hours', async () => {
-    const deps = fakeDeps({
-      rows: { email: [submission({ status: 'PENDING_REVIEW' })] },
-      now: AFTER_MIDNIGHT,
-    })
-    const outcome = await processEmail(EMAIL, deps, dryRun)
-    expect(outcome.reply?.text).toContain(
-      'Our team is offline right now and will be back at 8am Eastern on December 6, 2026.'
-    )
+  it('says PENDING_REVIEW is awaiting review, with no offline line at any hour', async () => {
+    for (const now of [undefined, AFTER_MIDNIGHT]) {
+      const deps = fakeDeps({
+        rows: { email: [submission({ status: 'PENDING_REVIEW' })] },
+        ...(now && { now }),
+      })
+      const outcome = await processEmail(EMAIL, deps, dryRun)
+      expect(outcome.reply?.templateId).toBe('awaiting_review')
+      expect(outcome.reply?.slots).toEqual({})
+      expect(outcome.reply?.text).not.toContain('offline')
+      expect(outcome.actions).toEqual([])
+    }
   })
 
   it('repeats the maybe question we sent', async () => {

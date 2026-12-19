@@ -77,12 +77,14 @@ function email(id: string, change: Partial<GmailEmail> = {}): GmailEmail {
   }
 }
 
-function verdict(tag: IntentTag) {
+function verdict(tag: IntentTag, top = 0.95) {
   const probabilities = Object.fromEntries(
-    INTENT_TAGS.map((t) => [t, t === tag ? 0.95 : 0.05 / (INTENT_TAGS.length - 1)])
+    INTENT_TAGS.map((t) => [t, t === tag ? top : (1 - top) / (INTENT_TAGS.length - 1)])
   ) as Record<IntentTag, number>
   return { tag, probabilities, model: 'fake-decision' }
 }
+
+const UNSURE = verdict('refund', 0.5)
 
 const models = {
   checkSafety: vi.fn(async () => ({ emergency: 0.01, model: 'fake-safety' })),
@@ -243,6 +245,21 @@ describe('importPendingEmails', () => {
     ])
   })
 
+  it('sends the acknowledgement of a refund request at once and holds an unsure reply', async () => {
+    models.classifyIntent.mockResolvedValueOnce(verdict('refund'))
+    await receive(email('m1'))
+    expect(await importPendingEmails(deps)).toMatchObject({ sent: 1 })
+    const refund = await findSupportCase(await caseOf('m1'))
+    expect(refund).toMatchObject({ draftedAt: null, status: 'WAITING_DOCTOR' })
+    expect(gmail.sent.at(-1)?.body).toContain('your refund request is being reviewed')
+
+    models.classifyIntent.mockResolvedValueOnce(UNSURE)
+    await receive(email('m2', { threadId: 'thread_2', fromAddress: 'other@example.com' }))
+    expect(await importPendingEmails(deps)).toMatchObject({ sent: 0 })
+    expect((await findSupportCase(await caseOf('m2')))?.draftTemplateId).toBe('clarify')
+    expect(gmail.sent).toHaveLength(1)
+  })
+
   it('never imports the same Gmail message twice', async () => {
     await receive(email('m1'))
     await importPendingEmails(deps)
@@ -332,7 +349,7 @@ describe('importPendingEmails', () => {
   })
 
   it('records a team reply sent from Gmail on the case and drops its draft', async () => {
-    models.classifyIntent.mockResolvedValueOnce(verdict('refund'))
+    models.classifyIntent.mockResolvedValueOnce(UNSURE)
     await receive(email('m1'))
     await importPendingEmails(deps)
     const caseId = await caseOf('m1')
@@ -410,7 +427,7 @@ describe('importPendingEmails', () => {
 
 describe('mailCaseDraft', () => {
   async function caseWithDraft() {
-    models.classifyIntent.mockResolvedValueOnce(verdict('refund'))
+    models.classifyIntent.mockResolvedValueOnce(UNSURE)
     await receive(email('m1'))
     await importPendingEmails(deps)
     const caseId = await caseOf('m1')
@@ -538,7 +555,7 @@ describe('mailTeamReply', () => {
   }
 
   it('sends a team reply from Gmail and refuses the same text twice', async () => {
-    models.classifyIntent.mockResolvedValueOnce(verdict('refund'))
+    models.classifyIntent.mockResolvedValueOnce(UNSURE)
     await receive(email('m1'))
     await importPendingEmails(deps)
     const caseId = await caseOf('m1')

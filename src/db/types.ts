@@ -339,6 +339,7 @@ export type AgentThreadSummary = Pick<AgentThread, 'id' | 'title' | 'updatedAt'>
 export type GmailSync = {
   mailbox: string
   lastHistoryId: string
+  agentSince: Date | null
   updatedAt: Date
 }
 
@@ -489,13 +490,6 @@ export type KnowledgeGap = {
   resolvedAt: Date | null
   knowledgeEntryId: string | null
   createdAt: Date
-}
-
-export type EmailAgentAutoSend = {
-  tag: string
-  autoSend: boolean
-  setBy: string
-  setAt: Date
 }
 
 export type KnowledgeEntryRow = {

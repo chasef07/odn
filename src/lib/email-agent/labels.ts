@@ -88,6 +88,8 @@ export const TEMPLATE_LABELS: Record<TemplateId, string> = {
   decision_note_updated: 'updated note on its way',
   decision_dates_declined: 'dates cannot change',
   decision_refund_issued: 'refund issued',
+  decision_refund_declined: 'refund declined',
+  decision_doctor_answer: "the doctor's answer",
   note_kept: 'note kept as it is',
 }
 

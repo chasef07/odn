@@ -4,7 +4,6 @@ import { formatDateOnly, instantOf, todayET } from '@/lib/dates'
 import { formatReferenceId } from '@/lib/pdf/generate-pdf'
 import { maybeOnlyUpdatesPatient, maybeQuestionText } from '@/lib/maybe-reasons'
 import type { PatientSnapshot } from '@/db/patient-snapshot'
-import { offlineLine } from '../business-hours'
 import { isTeamSender } from '../senders'
 import type { NoteStatusExtraction } from '../extract'
 import { renderTemplate, type Reply } from '../templates'
@@ -94,7 +93,7 @@ export async function runNoteStatus(
       return resend(submission, deps, mode)
     }
     case SubmissionStatus.PENDING_REVIEW:
-      return replyOnly('awaiting_review', { offlineLine: offlineLine(deps.now()) })
+      return replyOnly('awaiting_review')
     case SubmissionStatus.MAYBE:
       return repeatMaybeQuestion(submission)
     case SubmissionStatus.DENIED:

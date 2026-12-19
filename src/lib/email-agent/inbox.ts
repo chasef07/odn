@@ -4,32 +4,18 @@ import { ACTION_LABELS, REQUEST_KIND_LABELS, templateLabel } from './labels'
 import { AGENT_SENDER } from './senders'
 import type { Outcome } from './types'
 
-export const INBOX_TABS = [
-  'decisions',
-  'drafts',
-  'flagged',
-  'patient',
-  'open',
-  'closed',
-  'gaps',
-  'feedback',
-] as const
+export const INBOX_TABS = ['flagged', 'closed', 'gaps'] as const
 
 export type InboxTab = (typeof INBOX_TABS)[number]
 
 export const TAB_LABELS: Record<InboxTab, string> = {
-  decisions: 'Decisions',
-  drafts: 'Drafts to send',
   flagged: 'Flagged',
-  patient: 'Waiting on patient',
-  open: 'Open',
   closed: 'Closed',
   gaps: 'Knowledge gaps',
-  feedback: 'Agent feedback',
 }
 
 export function parseTab(value: string | undefined): InboxTab {
-  return INBOX_TABS.find((tab) => tab === value) ?? 'decisions'
+  return INBOX_TABS.find((tab) => tab === value) ?? 'flagged'
 }
 
 function record(value: unknown): Record<string, unknown> | null {
@@ -147,28 +133,20 @@ function byUrgencyThenWait(a: InboxCase, b: InboxCase): number {
   return urgent !== 0 ? urgent : waitingSince(a).getTime() - waitingSince(b).getTime()
 }
 
-export type ActiveTab = Exclude<InboxTab, 'closed' | 'gaps' | 'feedback'>
-export type ActiveBuckets = Record<ActiveTab, InboxCase[]>
-export const JASON_TABS = ['decisions', 'drafts', 'flagged'] as const satisfies ActiveTab[]
-
-export function activeTab(found: InboxCase): ActiveTab {
-  if (found.decisions > 0) return 'decisions'
-  if (found.handOffs > 0) return 'flagged'
-  if (handOffReason(found) !== null && found.status !== 'WAITING_PATIENT') return 'flagged'
-  if (found.draftedAt !== null) return 'drafts'
-  if (found.status === 'WAITING_PATIENT') return 'patient'
-  return 'open'
+export function isFlagged(found: InboxCase): boolean {
+  if (found.handOffs > 0 || found.draftedAt !== null) return true
+  if (found.status === 'NEEDS_HUMAN') return true
+  return (
+    found.decisions === 0 && handOffReason(found) !== null && found.status !== 'WAITING_PATIENT'
+  )
 }
 
-export function bucketActive(cases: InboxCase[]): ActiveBuckets {
-  const buckets: ActiveBuckets = { decisions: [], drafts: [], flagged: [], patient: [], open: [] }
-  for (const found of cases) buckets[activeTab(found)].push(found)
-  for (const tab of JASON_TABS) buckets[tab].sort(byUrgencyThenWait)
-  return buckets
+export function flaggedCases(cases: InboxCase[]): InboxCase[] {
+  return cases.filter(isFlagged).sort(byUrgencyThenWait)
 }
 
-export function waitingOnJason(buckets: ActiveBuckets): InboxCase[] {
-  return JASON_TABS.flatMap((tab) => buckets[tab])
+export function waitingOnJason(cases: InboxCase[]): InboxCase[] {
+  return cases.filter((found) => found.decisions > 0)
 }
 
 function outcomeAtOrBefore(

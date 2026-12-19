@@ -10,7 +10,6 @@ import {
   sendCaseDraft,
   sendTeamReply,
   setAgentPaused,
-  setTagAutoSend,
   suggestWording,
   type CaseMove,
 } from './actions'
@@ -23,7 +22,6 @@ const mocks = vi.hoisted(() => ({
   discardDraft: vi.fn(),
   recordTeamReply: vi.fn(),
   resolveKnowledgeGap: vi.fn(),
-  setAutoSend: vi.fn(),
   findSupportCase: vi.fn(),
   listCaseMessages: vi.fn(),
   addAgentReplyFlag: vi.fn(),
@@ -58,7 +56,6 @@ vi.mock('@/db/patient-panel', () => ({ loadPatientPanel: mocks.loadPatientPanel 
 vi.mock('@/db/sms-support-lifecycle', () => ({ takeOver: mocks.takeOverSms }))
 vi.mock('@/db/email-agent-pause', () => ({ setAgentPause: mocks.setAgentPause }))
 vi.mock('@/db/knowledge-gaps', () => ({ resolveKnowledgeGap: mocks.resolveKnowledgeGap }))
-vi.mock('@/db/email-agent-auto-send', () => ({ setAutoSend: mocks.setAutoSend }))
 vi.mock('@/db/support-cases', () => ({
   findSupportCase: mocks.findSupportCase,
   listCaseMessages: mocks.listCaseMessages,
@@ -288,7 +285,7 @@ describe('sendTeamReply', () => {
   })
 })
 
-describe('resolveGap and setTagAutoSend', () => {
+describe('resolveGap', () => {
   it('resolves a gap as the signed-in admin and reports one already resolved', async () => {
     mocks.resolveKnowledgeGap.mockResolvedValueOnce({ id: 'gap_1' }).mockResolvedValueOnce(null)
 
@@ -298,15 +295,6 @@ describe('resolveGap and setTagAutoSend', () => {
       at: expect.any(Date),
     })
     expect(await resolveGap('gap_1')).toMatchObject({ ok: false })
-  })
-
-  it('switches a known tag and refuses an unknown one', async () => {
-    expect(await setTagAutoSend('note_status', true)).toEqual({ ok: true })
-    expect(mocks.setAutoSend).toHaveBeenCalledWith('note_status', true, {
-      by: ADMIN,
-      at: expect.any(Date),
-    })
-    expect(await setTagAutoSend('made_up', true)).toEqual({ ok: false, error: 'Unknown tag' })
   })
 })
 

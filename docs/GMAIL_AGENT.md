@@ -3,9 +3,10 @@
 The email agent reads a Google Workspace mailbox, turns each patient email into a
 turn on a support case, and sends replies from that mailbox in the patient's own
 Gmail thread. Production uses `hello@onlinedoctornote.com`; staging uses a demo
-inbox. Drafts come first: only the tags that auto-send (see
-`src/lib/email-agent/auto-send.ts`) send without a person, and the global pause
-on `/admin/inbox` stops those too.
+inbox. A reply the agent is confident in sends at once; an unsure one is held
+as a draft and the case is flagged (`draftsReply` in
+`src/lib/email-agent/cases.ts`). The global pause on `/admin/inbox` holds every
+automatic send.
 
 ## How it works
 
@@ -26,7 +27,13 @@ Every minute Cloud Scheduler calls `GET /api/cron/poll-gmail`
    - Google's `Authentication-Results` header is read for DMARC: `dmarc` is
      `pass` only when `mx.google.com` reports `dmarc=pass` for the From domain.
    - With `GMAIL_AGENT_ENABLED` off the row is stored as `SKIPPED`, which is the
-     old read-only behaviour. With it on the row is `PENDING`.
+     old read-only behaviour. With it on the row is `PENDING` only when Gmail
+     received it at or after `gmail_sync.agent_since`; older mail is `SKIPPED`,
+     so turning the agent on never answers a backlog.
+   - **Agent start time.** The first poll with the agent on stamps
+     `agent_since` (it is kept on later polls); a poll with the agent off clears
+     it, so the next start begins anew. On the very first poll of a mailbox the
+     history id is saved from now and nothing earlier is read.
 3. **Import** (`importPendingEmails`), oldest first, at most 10 per poll:
    - The row is claimed (`CLAIMED`, `attempts + 1`) before anything runs.
    - **Case.** Same Gmail thread → that case. Otherwise the sender's newest
@@ -41,8 +48,8 @@ Every minute Cloud Scheduler calls `GET /api/cron/poll-gmail`
      (`NEEDS_HUMAN`), so it is in **Flagged**. This is the issue #135 guard:
      no reissue, queue item or note resend runs for a sender whose From address
      is not authenticated.
-   - **Patient email** → `handleCaseMessage`. The agent drafts, or for an
-     auto-send tag records a reply that is then sent from Gmail at once.
+   - **Patient email** → `handleCaseMessage`. A confident reply is recorded
+     and sent from Gmail at once; an unsure one is held as a draft.
    - **Poison guard.** A failure puts the row back to `PENDING` with
      `last_error`. On the third failure it is `PARKED`: the message goes on its
      case with the reason `import failed 3 times: …`, the case is taken over and
@@ -162,11 +169,10 @@ gcloud scheduler jobs create http odn-$ENV-poll-gmail --location=us-east4 \
    poller were marked `SKIPPED` by the migration.
 5. Watch the job's response in Cloud Logging: `imported`, `parked`,
    `retrying`, `sendFailures`. Parked and unauthenticated emails are in Flagged.
-6. While paused, every reply is a draft: Jason sends from `/admin/inbox/drafts`.
-   Resume the agent only when the drafts look right; then only note status
-   replies auto-send.
+6. While paused, every reply is held as a draft on its case, listed under
+   Flagged in the Inbox. Resume the agent to send confident replies again.
 
-Stop: pause the agent (replies draft), or set `_GMAIL_AGENT_ENABLED=false` and
+Stop: pause the agent (replies are held as drafts), or set `_GMAIL_AGENT_ENABLED=false` and
 redeploy (polling goes back to read-only; sending from a Gmail case is refused),
 or pause the scheduler job (`gcloud scheduler jobs pause odn-production-poll-gmail --location=us-east4`).
 

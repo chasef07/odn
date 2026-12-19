@@ -35,7 +35,7 @@ vi.mock('@/app/admin/cases/actions', () => ({
   closeSupportCase: vi.fn(),
   answerGap: vi.fn(),
 }))
-vi.mock('@/app/admin/changes/actions', () => ({ decideChange: vi.fn() }))
+vi.mock('@/app/admin/changes/actions', () => ({ resolveIssue: vi.fn() }))
 vi.mock('@/db/support-cases', () => db)
 vi.mock('@/db/knowledge-gaps', () => ({ listKnowledgeGaps: db.listKnowledgeGaps }))
 vi.mock('@/db/patient-panel', () => ({ loadPatientPanel: db.loadPatientPanel }))
@@ -213,9 +213,11 @@ describe('support case page', () => {
       '2026-12-02',
       '2026-12-02',
     ])
-    expect(decide?.textContent).toContain('Approve')
-    expect(decide?.textContent).toContain('Decline')
-    expect(decide?.textContent).toContain('Needs info')
+    expect([...(decide?.querySelectorAll('button') ?? [])].map((b) => b.textContent)).toEqual([
+      'Change dates and send new note',
+      'Deny and email patient',
+      'Ask patient for more info',
+    ])
     expect(withoutDetails(decide)).not.toContain('DATES')
     expect(decide?.querySelector(`a[href="/admin/search/${SUBMISSION}"]`)).not.toBeNull()
     expect(db.findSubmissionById).toHaveBeenCalledExactlyOnceWith(SUBMISSION)

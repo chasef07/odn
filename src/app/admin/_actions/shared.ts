@@ -139,6 +139,20 @@ export async function denyAndRefund(
   return finishRefundedDenial(reserved.value, refund, denial.reason, denial.at)
 }
 
+export async function refundForCustomer(
+  submissionId: string,
+  adminId: string,
+  at: Date
+): Promise<ActionResult> {
+  const allowed = await permit(submissionId, 'overrideDeny')
+  if (!allowed.ok) return refused('deny', allowed.refusal)
+  return denyAndRefund(
+    allowed.value,
+    { adminId, at, reason: 'Refund (Customer)', note: null },
+    'admin-status-change'
+  )
+}
+
 export async function finishRefundedDenial(
   reserved: Submission,
   refund: Pick<Stripe.Refund, 'id' | 'amount'>,

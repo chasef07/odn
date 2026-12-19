@@ -4,7 +4,6 @@ import { ActionButton } from '@/components/admin/inbox/ActionButton'
 import { AgentPauseSwitch } from '@/components/admin/inbox/AgentPauseSwitch'
 import { GapAnswerForm } from '@/components/admin/inbox/GapAnswerForm'
 import { InboxMetricsStrip, type InboxWindow } from '@/components/admin/inbox/InboxMetricsStrip'
-import { listAgentReplyFlags } from '@/db/agent-reply-flags'
 import { agentPause } from '@/db/email-agent-pause'
 import { listKnowledgeGaps } from '@/db/knowledge-gaps'
 import {
@@ -15,7 +14,7 @@ import {
   tagVolume,
   type InboxCase,
 } from '@/db/support-inbox'
-import type { AgentReplyFlag, KnowledgeGap } from '@/db/types'
+import type { KnowledgeGap } from '@/db/types'
 import { resolveGap } from '@/app/admin/cases/actions'
 import { requireAdminSession } from '@/lib/admin-session'
 import {
@@ -28,9 +27,8 @@ import {
   todayET,
 } from '@/lib/dates'
 import {
-  bucketActive,
   caseLine,
-  FLAG_REASON_LABELS,
+  flaggedCases,
   INBOX_TABS,
   isUrgent,
   parseTab,
@@ -39,9 +37,6 @@ import {
   waitingSince,
   type InboxTab,
 } from '@/lib/email-agent/inbox'
-import { tagLabel, templateLabel } from '@/lib/email-agent/labels'
-
-const FEEDBACK_LIMIT = 100
 
 export const dynamic = 'force-dynamic'
 
@@ -57,7 +52,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Search
   const today = todayET(at)
   const since = atHourET(window === '7d' ? addDays(today, -6) : today, 0)
 
-  const [active, everyActive, closed, closedCount, gaps, closedStats, volume, flags, pause] =
+  const [active, everyActive, closed, closedCount, gaps, closedStats, volume, pause] =
     await Promise.all([
       listActiveCases(search),
       search ? listActiveCases('') : null,
@@ -66,21 +61,15 @@ export default async function InboxPage({ searchParams }: { searchParams: Search
       listKnowledgeGaps(),
       closedMetrics(since),
       tagVolume(since),
-      listAgentReplyFlags(FEEDBACK_LIMIT),
       agentPause(),
     ])
-  const buckets = bucketActive(active)
+  const flagged = flaggedCases(active)
   const counts: Record<InboxTab, number> = {
-    decisions: buckets.decisions.length,
-    drafts: buckets.drafts.length,
-    flagged: buckets.flagged.length,
-    patient: buckets.patient.length,
-    open: buckets.open.length,
+    flagged: flagged.length,
     closed: closedCount,
     gaps: gaps.length,
-    feedback: flags.length,
   }
-  const jason = waitingOnJason(everyActive ? bucketActive(everyActive) : buckets)
+  const jason = waitingOnJason(everyActive ?? active)
   const oldest = jason.map(waitingSince).sort((a, b) => a.getTime() - b.getTime())[0]
   const hrefFor = (change: Record<string, string>) =>
     `/admin/inbox?${new URLSearchParams({ tab, window, ...(search && { q: search }), ...change })}`
@@ -91,10 +80,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Search
         <h1 className="text-foreground text-2xl font-bold">Inbox</h1>
         <div className="flex items-center gap-4 text-sm">
           <Link href="/admin/changes" className="underline">
-            Changes for Review
-          </Link>
-          <Link href="/admin/inbox/drafts" className="underline">
-            Draft mode
+            Customer support issues
           </Link>
           <Link href="/admin/inbox/knowledge" className="underline">
             Knowledge base
@@ -154,10 +140,8 @@ export default async function InboxPage({ searchParams }: { searchParams: Search
 
       {tab === 'gaps' ? (
         <GapList gaps={gaps} />
-      ) : tab === 'feedback' ? (
-        <FeedbackList flags={flags} />
       ) : (
-        <CaseList cases={tab === 'closed' ? closed : buckets[tab]} at={at} />
+        <CaseList cases={tab === 'closed' ? closed : flagged} at={at} />
       )}
       {tab === 'closed' && closedCount > closed.length && (
         <p className="text-muted-foreground mt-3 text-sm">
@@ -241,57 +225,5 @@ function GapList({ gaps }: { gaps: KnowledgeGap[] }) {
         </ul>
       )}
     </section>
-  )
-}
-
-function FeedbackList({ flags }: { flags: AgentReplyFlag[] }) {
-  if (flags.length === 0) {
-    return <p className="text-muted-foreground text-sm">No feedback on agent replies yet.</p>
-  }
-  return (
-    <ul className="flex flex-col gap-3">
-      {flags.map((flag) => (
-        <li key={flag.id} className="rounded-lg border bg-white p-4 shadow-sm">
-          <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
-            <span className="rounded bg-rose-100 px-1.5 py-0.5 text-xs font-semibold text-rose-900">
-              {FLAG_REASON_LABELS[flag.reason]}
-            </span>
-            {(templateLabel(flag.templateId) ?? tagLabel(flag.tag)) && (
-              <span className="text-xs text-gray-800">
-                {templateLabel(flag.templateId) ?? tagLabel(flag.tag)}
-              </span>
-            )}
-            <span className="text-muted-foreground text-xs">
-              {flag.messageId ? 'sent reply' : 'draft'} ·{' '}
-              {formatInstantET(instantOf(flag.createdAt))} · {flag.flaggedBy}
-            </span>
-            <Link href={`/admin/cases/${flag.caseId}`} className="text-xs underline">
-              Case
-            </Link>
-          </div>
-          {flag.note && <p className="mb-2 text-sm font-medium">{flag.note}</p>}
-          {flag.suggestedBody === null ? (
-            <p className="text-muted-foreground border-l-2 pl-3 text-sm whitespace-pre-wrap">
-              {flag.replyBody}
-            </p>
-          ) : (
-            <div className="grid gap-3 text-sm sm:grid-cols-2">
-              <div>
-                <p className="text-muted-foreground mb-1 text-xs">Agent wrote</p>
-                <p className="border-l-2 pl-3 whitespace-pre-wrap">{flag.replyBody}</p>
-              </div>
-              <div>
-                <p className="text-muted-foreground mb-1 text-xs">
-                  {flag.reason === 'EDITED' ? 'Sent instead' : 'Suggested'}
-                </p>
-                <p className="border-l-2 border-l-violet-400 pl-3 whitespace-pre-wrap">
-                  {flag.suggestedBody}
-                </p>
-              </div>
-            </div>
-          )}
-        </li>
-      ))}
-    </ul>
   )
 }
