@@ -27,10 +27,10 @@ describe('Footer', () => {
     expect(phoneLink).toHaveAttribute('href', 'tel:917-300-8543')
   })
 
-  it('should display phone hours', () => {
+  it('shows no business hours, since support runs 24/7', () => {
     render(<Footer />)
 
-    expect(screen.getByText(/8am–8pm EST/i)).toBeInTheDocument()
+    expect(screen.queryByText(/8am|EST/i)).not.toBeInTheDocument()
   })
 
   it('should display copyright text with current year and HIPAA note', () => {

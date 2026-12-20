@@ -1,17 +1,27 @@
+import { maybeAsksPatient, maybeQuestionText } from '@/lib/maybe-reasons'
 import {
   findActiveNoteVerification,
   findEmailAgentSubmissionsByEmail,
   findEmailAgentSubmissionsByIdentity,
   findEmailAgentSubmissionsByReference,
 } from '@/db/email-agent'
+import { loadPatientSnapshot, type SnapshotOrder } from '@/db/patient-snapshot'
 import { now, utcDateFromDateOnly } from '@/lib/dates'
 import {
+  DATE_TAGS,
   checkSafety,
   classifyIntent,
   gate,
+  judgeAcknowledgement,
+  judgeEmptyReply,
+  judgeKnowledge,
+  judgeRefundReason,
   type ClassifyInput,
   type GateConfig,
+  type GateResult,
+  type IntentTag,
 } from '@/lib/email-agent/classify'
+import { listEnabledKnowledgeEntries } from '@/db/knowledge-entries'
 import { findSubmissionById } from '@/db/submissions'
 import { reissueNote } from './actions/reissue-note'
 import { resendNote } from './actions/resend-note'
@@ -19,29 +29,36 @@ import { extractCorrection } from './extract-correction'
 import { extractNoteStatus } from './extract'
 import { extractRequestDetails } from './extract-request'
 import { extractReplyDetails } from './extract-reply'
-import { selectFaqEntries } from './faq'
+import { answerFromKnowledge, clarifyingQuestion, refuseQuestion } from './knowledge'
+import { withAddedEntries } from './knowledge-base'
 import { renderTemplate, type TemplateId } from './templates'
 import type {
   InboundEmail,
   Mode,
   Outcome,
   PatientCaseStatus,
+  KnowledgeGap,
   QueueRequest,
   SendPatientEmail,
   SubmissionQuery,
+  Workflow,
   WorkflowDeps,
 } from './types'
-import { runNoteStatus } from './workflows/note-status'
-import { QUEUE_ASKS, runQueueRequest } from './workflows/queue'
-import { runReplyOnly } from './workflows/reply-only'
-import { isReissueTag, runReissue } from './workflows/reissue'
+import { runDates, type DateTag } from './workflows/dates'
+import { runNoteStatus, senderAddress } from './workflows/note-status'
+import { REPLY_EFFECT, repliesThat } from './reply-effects'
+import { isQueueTag, runQueueRequest } from './workflows/queue'
+import { NO_RESTRICTIONS, runReplyOnly, writeFromKnowledge } from './workflows/reply-only'
+import { REISSUE_TAGS, isReissueTag, runReissue } from './workflows/reissue'
 
 export type {
   ActionRecord,
   CaseRequest,
+  CaseState,
   EmailAttachment,
   HistoryMessage,
   InboundEmail,
+  KnowledgeGap,
   Mode,
   Outcome,
   PatientCaseStatus,
@@ -55,6 +72,11 @@ export type {
 
 export const EMERGENCY_THRESHOLD = 0.2
 
+export const ACKNOWLEDGES_THRESHOLD = 0.5
+
+export const NOTE_NOT_RECEIVED =
+  /\b(never|not|didn't|did not|haven't|have not|hasn't|has not)( yet)? (received|receive|gotten|got|get) (my|the|a|any)( doctor'?s)? note\b|\bnote (never|has not|hasn't|did not|didn't) (arrived?|come|came)\b/i
+
 export function liveDeps({
   sendPatientEmail,
 }: {
@@ -66,7 +88,14 @@ export function liveDeps({
     extract: extractNoteStatus,
     extractRequest: extractRequestDetails,
     extractReplyDetails,
-    selectFaqEntries,
+    loadSnapshot: loadPatientSnapshot,
+    emptyReply: (email) => judgeEmptyReply(classifyInput(email)),
+    acknowledgesOnly: (email) => judgeAcknowledgement(classifyInput(email)),
+    statesRefundReason: (email) => judgeRefundReason(classifyInput(email)),
+    judgeKnowledge: (email, sources) => judgeKnowledge(classifyInput(email), sources),
+    knowledgeEntries: async () => withAddedEntries(await listEnabledKnowledgeEntries()),
+    answerFromKnowledge,
+    clarify: clarifyingQuestion,
     findSubmissions: findSubmissionsFor,
     getActiveVerification: findActiveNoteVerification,
     resendNote: (input) => resendNote(input, { sendPatientEmail }),
@@ -96,7 +125,10 @@ function findSubmissionsFor(query: SubmissionQuery) {
 export function classifyInput(email: InboundEmail): ClassifyInput {
   return {
     messages: [
-      ...(email.history ?? []),
+      ...(email.history ?? []).map((message) => ({
+        ...message,
+        from: message.from === 'patient' ? ('patient' as const) : ('us' as const),
+      })),
       {
         from: 'patient',
         text: `Subject: ${email.subject}\n\n${email.bodyText}`,
@@ -107,32 +139,92 @@ export function classifyInput(email: InboundEmail): ClassifyInput {
   }
 }
 
-export const ASKS_PATIENT: readonly TemplateId[] = [
-  'ask_reference',
-  'ask_which_submission',
-  'maybe_repeat',
-  ...QUEUE_ASKS,
-  'not_able_to_include',
-  'duplicate_check',
-  'ask_new_dob',
-  'ask_guardian',
-  'ask_new_purpose',
-  'ask_corrected_name',
+export const ASKS_PATIENT: readonly TemplateId[] = repliesThat('asks')
+
+const ANSWERED_BY_WORKFLOW: readonly TemplateId[] = ASKS_PATIENT.filter(
+  (id) => !['not_able_to_include', 'duplicate_check', 'clarify'].includes(id)
+)
+
+const FOLLOW_UP_TAGS: readonly IntentTag[] = ['note_status', 'other']
+
+const NOT_MAYBE_ANSWERS: readonly IntentTag[] = [
+  ...REISSUE_TAGS,
+  'refund',
+  'form',
+  'duplicate_submission',
+  'denied_followup',
+  'employer_verification',
+  'technical_issue',
 ]
 
-type Decided = Omit<Outcome, 'queue' | 'patientCase'> & { queue?: QueueRequest | null }
+const NO_RESTRICTIONS_TAGS: readonly IntentTag[] = [
+  'accommodations',
+  'general_question',
+  'other',
+  'employer_declined',
+  'employer_verification',
+]
+
+type Decided = Omit<Outcome, 'queue' | 'patientCase' | 'knowledgeGap' | 'snapshot'> & {
+  queue?: QueueRequest | null
+  knowledgeGap?: KnowledgeGap | null
+  staysClosed?: boolean
+}
+
+export type ProcessOptions = {
+  mode: Mode
+  gate: GateConfig
+  acts?: (tag: IntentTag) => Promise<boolean>
+}
 
 export async function processEmail(
   email: InboundEmail,
   deps: WorkflowDeps,
-  opts: { mode: Mode; gate: GateConfig }
+  opts: ProcessOptions
 ): Promise<Outcome> {
-  return handOff(email, await decide(email, deps, opts))
+  const snapshot = await deps.loadSnapshot(senderAddress(email.from))
+  const known = withMaybeQuestion({ ...email, snapshot })
+  return handOff(known, await decide(known, deps, opts))
 }
 
-function handOff(email: InboundEmail, decided: Decided): Outcome {
+function sentMaybe(email: InboundEmail): (SnapshotOrder & { maybeEmailSentAt: Date }) | null {
+  const newest = email.snapshot?.orders[0]
+  if (newest?.status !== 'MAYBE' || newest.maybeEmailSentAt === null) return null
+  return { ...newest, maybeEmailSentAt: newest.maybeEmailSentAt }
+}
+
+function asksMaybeQuestion(email: InboundEmail): boolean {
+  const newest = email.snapshot?.orders[0]
+  if (!newest) return email.lastSystemEmail === 'maybe'
+  if (newest.status !== 'MAYBE' || !maybeAsksPatient(newest.maybeReason)) return false
+  return newest.maybeEmailSentAt !== null || email.lastSystemEmail === 'maybe'
+}
+
+function withMaybeQuestion(email: InboundEmail): InboundEmail {
+  const order = sentMaybe(email)
+  const history = email.history ?? []
+  if (!order || history.some((m) => m.from !== 'patient')) {
+    return email
+  }
+  const question = maybeQuestionText(order)
+  if (question === null) return email
+  const asked = {
+    from: 'us' as const,
+    text: question,
+    sentAt: order.maybeEmailSentAt.toISOString(),
+  }
+  return { ...email, history: [asked, ...history] }
+}
+
+function handOff(email: InboundEmail, { staysClosed, ...decided }: Decided): Outcome {
   const queue = decided.queue ?? (decided.toJason ? review(email, decided.toJason.reason) : null)
-  return { ...decided, queue, patientCase: { status: caseStatus(decided, queue) } }
+  return {
+    ...decided,
+    queue,
+    knowledgeGap: decided.knowledgeGap ?? null,
+    snapshot: email.snapshot ?? null,
+    patientCase: { status: staysClosed ? 'CLOSED' : caseStatus(decided, queue) },
+  }
 }
 
 function review(email: InboundEmail, reason: string): QueueRequest {
@@ -146,19 +238,88 @@ function review(email: InboundEmail, reason: string): QueueRequest {
 }
 
 function caseStatus(decided: Decided, queue: QueueRequest | null): PatientCaseStatus {
-  if (queue) return 'WAITING_DOCTOR'
+  if (queue || (decided.reply && REPLY_EFFECT[decided.reply.templateId] === 'queues')) {
+    return 'WAITING_DOCTOR'
+  }
   if (decided.reply && ASKS_PATIENT.includes(decided.reply.templateId)) return 'WAITING_PATIENT'
   return 'OPEN'
+}
+
+type Route =
+  | { kind: 'team' }
+  | { kind: 'workflow'; workflow: Workflow }
+  | { kind: 'pending'; workflow: Workflow }
+  | { kind: 'answered'; workflow: Workflow | null }
+  | { kind: 'unsure'; reason: string }
+  | { kind: 'off'; reason: string }
+
+function changesNote(tag: IntentTag): boolean {
+  return isQueueTag(tag) || isReissueTag(tag) || isDateTag(tag)
+}
+
+function repliesToTeam(email: InboundEmail): boolean {
+  return (email.history ?? []).findLast((message) => message.from !== 'patient')?.from === 'team'
+}
+
+export function route(email: InboundEmail, gated: GateResult): Route {
+  if (repliesToTeam(email)) return { kind: 'team' }
+  const state = email.caseState
+  const caseTag = state?.tag ?? null
+  if ((email.requests ?? []).some((r) => r.status === 'NEEDS_INFO')) {
+    return { kind: 'answered', workflow: caseTag === null ? null : { tag: caseTag, by: 'case' } }
+  }
+  if (caseTag !== null && (email.requests ?? []).some((r) => r.status === 'PENDING')) {
+    if (
+      !gated.pass ||
+      FOLLOW_UP_TAGS.includes(gated.tag) ||
+      (gated.tag === caseTag && changesNote(caseTag))
+    ) {
+      return { kind: 'pending', workflow: { tag: caseTag, by: 'case' } }
+    }
+  }
+  if (
+    state?.status === 'WAITING_PATIENT' &&
+    state.lastReply === 'not_able_to_include' &&
+    (!gated.pass || FOLLOW_UP_TAGS.includes(gated.tag))
+  ) {
+    return { kind: 'workflow', workflow: { tag: 'accommodations', by: 'case' } }
+  }
+  if (
+    caseTag !== null &&
+    state?.status === 'WAITING_PATIENT' &&
+    state.lastReply !== null &&
+    ANSWERED_BY_WORKFLOW.includes(state.lastReply)
+  ) {
+    const tag = state.lastReply === 'maybe_repeat' ? 'maybe_reply' : caseTag
+    return { kind: 'workflow', workflow: { tag, by: 'case' } }
+  }
+  const tag = gated.pass ? gated.tag : null
+  if (asksMaybeQuestion(email) && (tag === null || !NOT_MAYBE_ANSWERS.includes(tag))) {
+    return { kind: 'workflow', workflow: { tag: 'maybe_reply', by: 'case' } }
+  }
+  if (
+    NO_RESTRICTIONS.test(email.bodyText) &&
+    (tag === null || NO_RESTRICTIONS_TAGS.includes(tag))
+  ) {
+    return { kind: 'workflow', workflow: { tag: 'accommodations', by: 'rule' } }
+  }
+  if (gated.pass) return { kind: 'workflow', workflow: { tag: gated.tag, by: 'model' } }
+  return { kind: gated.unsure ? 'unsure' : 'off', reason: gated.reason }
+}
+
+async function actingMode(tag: IntentTag, opts: ProcessOptions): Promise<Mode> {
+  if (opts.mode === 'live' && opts.acts && !(await opts.acts(tag))) return 'dry-run'
+  return opts.mode
 }
 
 async function decide(
   email: InboundEmail,
   deps: WorkflowDeps,
-  opts: { mode: Mode; gate: GateConfig }
+  opts: ProcessOptions
 ): Promise<Decided> {
   const input = classifyInput(email)
   const safety = await deps.checkSafety(input)
-  const empty = { intent: null, gate: null, extracted: null, actions: [] }
+  const empty = { intent: null, gate: null, workflow: null, extracted: null, actions: [] }
 
   if (safety.emergency >= EMERGENCY_THRESHOLD) {
     return {
@@ -169,48 +330,141 @@ async function decide(
     }
   }
 
+  if (
+    email.caseState?.status === 'CLOSED' &&
+    (await deps.acknowledgesOnly(email)) >= ACKNOWLEDGES_THRESHOLD
+  ) {
+    return { safety, ...empty, reply: null, toJason: null, staysClosed: true }
+  }
+
   const intent = await deps.classifyIntent(input)
   const gated = gate(intent, opts.gate)
-  const classified = { safety, intent, gate: gated, extracted: null, actions: [], reply: null }
+  const classified = { safety, intent, gate: gated }
+  const routed = route(email, gated)
 
-  if (!gated.pass) return { ...classified, toJason: { reason: gated.reason } }
+  if (routed.kind === 'team') {
+    return {
+      ...classified,
+      workflow: null,
+      extracted: null,
+      actions: [],
+      reply: null,
+      toJason: { reason: 'patient replied to a team member' },
+    }
+  }
+  if (routed.kind === 'answered') {
+    return {
+      ...classified,
+      workflow: routed.workflow,
+      extracted: null,
+      actions: [],
+      reply: renderTemplate('info_received'),
+      toJason: null,
+    }
+  }
+  if (routed.kind === 'pending') {
+    return {
+      ...classified,
+      workflow: routed.workflow,
+      extracted: null,
+      actions: [],
+      reply: renderTemplate('request_pending'),
+      toJason: null,
+    }
+  }
+  if (routed.kind === 'workflow') {
+    const mode = await actingMode(routed.workflow.tag, opts)
+    return { ...classified, ...(await runWorkflow(routed.workflow, email, deps, mode)) }
+  }
+  const unclear = routed.kind === 'unsure' || intent.tag === 'other'
+  if (opts.gate.enabled.includes('general_question')) {
+    const workflow: Workflow = { tag: 'general_question', by: 'knowledge' }
+    if (intent.tag === 'general_question') {
+      return { ...classified, workflow, ...(await runReplyOnly(intent.tag, email, deps)) }
+    }
+    if (intent.tag === 'other') {
+      const written = await writeFromKnowledge(email, deps)
+      if (written.reply) return { ...classified, workflow, ...written }
+    }
+  }
+  if (unclear) return { ...classified, ...(await clarifyOrHandOff(email, routed.reason, deps)) }
+  return {
+    ...classified,
+    workflow: null,
+    extracted: null,
+    actions: [],
+    reply: null,
+    toJason: { reason: routed.reason },
+  }
+}
 
-  switch (gated.tag) {
-    case 'issue_or_eval_date':
-    case 'date_over_7_days':
+type Ran = Omit<Decided, 'safety' | 'intent' | 'gate'>
+
+async function clarifyOrHandOff(
+  email: InboundEmail,
+  reason: string,
+  deps: WorkflowDeps
+): Promise<Ran> {
+  const nothing = { workflow: null, extracted: null, actions: [], reply: null }
+  if (email.caseState?.clarified) {
+    return {
+      ...nothing,
+      toJason: { reason: `still unclear after a clarifying question: ${reason}` },
+    }
+  }
+  const { question, language } = await deps.clarify(email)
+  const refused = refuseQuestion(question, email)
+  if (refused) {
+    return { ...nothing, toJason: { reason: `${reason}; clarifying question refused: ${refused}` } }
+  }
+  return { ...nothing, reply: renderTemplate('clarify', { question }, language), toJason: null }
+}
+
+function isDateTag(tag: IntentTag): tag is DateTag {
+  return (DATE_TAGS as readonly IntentTag[]).includes(tag)
+}
+
+async function runWorkflow(
+  workflow: Workflow,
+  email: InboundEmail,
+  deps: WorkflowDeps,
+  mode: Mode
+): Promise<Ran> {
+  const { tag } = workflow
+  if (isDateTag(tag)) return runDates(tag, email, deps, workflow.by)
+  switch (tag) {
     case 'accommodations':
     case 'denied_followup':
     case 'duplicate_submission':
     case 'general_question':
-      return { safety, intent, gate: gated, ...(await runReplyOnly(gated.tag, email, deps)) }
-  }
-  if (isReissueTag(gated.tag)) {
-    const extracted = await deps.extract(email)
-    const correction = await deps.extractCorrection(email)
-    const result = await runReissue(gated.tag, email, extracted, correction, deps, opts.mode)
-    return { safety, intent, gate: gated, extracted: { ...extracted, ...correction }, ...result }
-  }
-
-  switch (gated.tag) {
+      return { workflow, ...(await runReplyOnly(tag, email, deps)) }
     case 'note_status': {
       const extracted = await deps.extract(email)
-      const result = await runNoteStatus(email, extracted, deps, opts.mode)
-      return { safety, intent, gate: gated, extracted, ...result }
+      return { workflow, extracted, ...(await runNoteStatus(email, extracted, deps, mode)) }
     }
-    case 'extension':
-    case 'dates_wrong':
-    case 'diagnosis_change':
-    case 'refund':
-    case 'maybe_reply':
-    case 'employer_declined':
-    case 'form':
-    case 'under_18': {
-      const identity = await deps.extract(email)
-      const details = await deps.extractRequest(email)
-      const result = await runQueueRequest(gated.tag, email, identity, details, deps)
-      return { safety, intent, gate: gated, extracted: { ...identity, ...details }, ...result }
+  }
+  if (isReissueTag(tag)) {
+    const extracted = await deps.extract(email)
+    const correction = await deps.extractCorrection(email)
+    const result = await runReissue(tag, email, extracted, correction, deps, mode)
+    return { workflow, extracted: { ...extracted, ...correction }, ...result }
+  }
+  if (isQueueTag(tag)) {
+    const identity = await deps.extract(email)
+    if (tag === 'refund' && NOTE_NOT_RECEIVED.test(email.bodyText)) {
+      const noteStatus: Workflow = { tag: 'note_status', by: 'rule' }
+      const result = await runNoteStatus(email, identity, deps, mode)
+      return { workflow: noteStatus, extracted: identity, ...result }
     }
-    default:
-      return { ...classified, toJason: { reason: 'no workflow' } }
+    const details = await deps.extractRequest(email)
+    const result = await runQueueRequest(tag, email, identity, details, deps)
+    return { workflow, extracted: { ...identity, ...details }, ...result }
+  }
+  return {
+    workflow: null,
+    extracted: null,
+    actions: [],
+    reply: null,
+    toJason: { reason: 'no workflow' },
   }
 }

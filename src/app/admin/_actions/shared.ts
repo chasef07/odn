@@ -95,7 +95,8 @@ const IDEMPOTENCY_SUFFIX: Record<RefundOrigin, string> = {
 export async function denyAndRefund(
   allowed: Permit<'deny' | 'overrideDeny'>,
   denial: Denial,
-  processedBy: RefundOrigin
+  processedBy: RefundOrigin,
+  notify = true
 ): Promise<ActionResult> {
   const prior = allowed.row
   const reserved = await transition(allowed, denial)
@@ -136,14 +137,30 @@ export async function denyAndRefund(
     return { success: false, error: failure }
   }
 
-  return finishRefundedDenial(reserved.value, refund, denial.reason, denial.at)
+  return finishRefundedDenial(reserved.value, refund, denial.reason, denial.at, notify)
+}
+
+export async function refundForCustomer(
+  submissionId: string,
+  adminId: string,
+  at: Date
+): Promise<ActionResult> {
+  const allowed = await permit(submissionId, 'overrideDeny')
+  if (!allowed.ok) return refused('deny', allowed.refusal)
+  return denyAndRefund(
+    allowed.value,
+    { adminId, at, reason: 'Refund (Customer)', note: null },
+    'admin-status-change',
+    false
+  )
 }
 
 export async function finishRefundedDenial(
   reserved: Submission,
   refund: Pick<Stripe.Refund, 'id' | 'amount'>,
   reason: DenialReason,
-  at: Date
+  at: Date,
+  notify = true
 ): Promise<ActionResult> {
   const recorded = await transition(
     { transition: 'recordRefund', row: reserved },
@@ -154,7 +171,7 @@ export async function finishRefundedDenial(
   })
   if (recorded?.ok) {
     await revokeNoteVerificationForSubmission(reserved.id, at)
-    return notifyDenial(recorded.value, reason, refund.amount)
+    return notify ? notifyDenial(recorded.value, reason, refund.amount) : { success: true }
   }
 
   const current = await findSubmissionById(reserved.id).catch((readError: unknown) => {
@@ -170,7 +187,7 @@ export async function finishRefundedDenial(
     return { success: true, warning: `Refund ${refund.id} was already recorded by another run` }
   }
   await revokeNoteVerificationForSubmission(reserved.id, at)
-  return notifyDenial(current, reason, refund.amount)
+  return notify ? notifyDenial(current, reason, refund.amount) : { success: true }
 }
 
 const REFUND_SETTLED = new Set(['pending', 'requires_action', 'succeeded'])

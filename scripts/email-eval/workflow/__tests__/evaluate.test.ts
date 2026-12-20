@@ -37,14 +37,13 @@ describe('committed scenarios', () => {
     has((s) => status(s, 'APPROVED') && s.expected.replyTemplateId === 'note_resent')
     has((s) => s.expected.toJason === 'unverified sender')
     has((s) => s.world.resendFails && s.expected.toJason === 'resend failed')
-    has((s) => s.expected.replySlotsFilled.offlineLine === false)
-    has((s) => s.expected.replySlotsFilled.offlineLine === true)
+    has((s) => status(s, 'PENDING_REVIEW') && s.expected.replyTemplateId === 'awaiting_review')
     has((s) => s.expected.replyTemplateId === 'maybe_repeat')
     has((s) => s.expected.toJason === 'submission DENIED')
     has((s) => s.expected.replyTemplateId === 'ask_reference')
     has((s) => s.expected.replyTemplateId === 'ask_which_submission')
     has((s) => s.expected.toJason === 'emergency')
-    has((s) => s.expected.toJason === 'gate')
+    has((s) => s.expected.replyTemplateId === 'clarify')
     has((s) => s.expected.toJason === 'no workflow')
   })
 })
@@ -214,17 +213,17 @@ describe('report', () => {
         { kind: 'fake' },
         calls()
       ),
-      await runScenario(await scenario('pending-in-hours'), wrongReply, { kind: 'fake' }, calls()),
+      await runScenario(await scenario('pending-daytime'), wrongReply, { kind: 'fake' }, calls()),
     ]
     const report = buildWorkflowReport(results, 'fake', calls(), 1500)
     expect(report.checks.reply).toEqual({ passed: 1, scored: 2, rate: 0.5 })
     expect(report.checks.tag).toEqual({ passed: 0, scored: 0, rate: null })
-    expect(report.failures.map((f) => f.id)).toEqual(['pending-in-hours'])
+    expect(report.failures.map((f) => f.id)).toEqual(['pending-daytime'])
     const markdown = renderWorkflowMarkdown(report)
     expect(markdown).toContain('| reply | 1/2 | 50.0% |')
-    expect(markdown).toContain('**pending-in-hours**')
+    expect(markdown).toContain('**pending-daytime**')
     expect(markdown).toContain(
-      '- reply: expected `{"templateId":"awaiting_review","slotsFilled":{"offlineLine":false}}`, got `{"templateId":"maybe_repeat","slotsFilled":{"offlineLine":false}}`'
+      '- reply: expected `{"templateId":"awaiting_review","slotsFilled":{}}`, got `{"templateId":"maybe_repeat","slotsFilled":{}}`'
     )
     expect(markdown).not.toContain('- tag:')
     expect(markdown).toContain('| tag | not scored | |')

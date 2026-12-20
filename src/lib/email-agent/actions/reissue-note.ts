@@ -20,6 +20,7 @@ export type ReissueNoteInput =
     }
   | { submissionId: string; kind: 'PURPOSE'; value: { notePurpose: ReissuePurpose } }
   | { submissionId: string; kind: 'NAME_SPELLING'; value: { firstName: string; lastName: string } }
+  | { submissionId: string; kind: 'DATES'; value: { firstDayOff: DateOnly; lastDayOff: DateOnly } }
 
 export type ReissueNoteResult = { submissionId: string; verificationId: string }
 
@@ -47,6 +48,8 @@ function correctionFor(input: ReissueNoteInput): NoteCorrection {
       return { notePurpose: input.value.notePurpose, otherNotePurpose: null }
     case 'NAME_SPELLING':
       return { patientFirstName: input.value.firstName, patientLastName: input.value.lastName }
+    case 'DATES':
+      return input.value
   }
 }
 

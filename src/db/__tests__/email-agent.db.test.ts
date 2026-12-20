@@ -108,6 +108,9 @@ describe('findEmailAgentSubmissionsByReference', () => {
         lastDayOff: new Date('2026-12-02T00:00:00.000Z'),
         denialReason: null,
         createdAt: createdOn(1),
+        state: 'CA',
+        notePurpose: 'work',
+        stripeRefundId: null,
       },
     ])
   })

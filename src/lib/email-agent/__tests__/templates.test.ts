@@ -1,12 +1,28 @@
 import { describe, expect, it } from 'vitest'
-import { BANNED_PROMISES } from './banned-promises'
+import { BANNED_PROMISES } from '../banned-promises'
 import { DRAFT, TEMPLATES, renderTemplate, type TemplateId } from '../templates'
 
-const MENTIONS_REFUND: TemplateId[] = ['ask_refund_reason', 'queued_refund']
+const MENTIONS_REFUND: TemplateId[] = [
+  'decision_refund_issued',
+  'decision_refund_declined',
+  'ask_refund_reason',
+  'queued_refund',
+  'queued_refund_duplicate',
+  'refund_already_started',
+  'request_declined',
+  'employer_feedback',
+  'school_feedback',
+  'not_able_to_include',
+]
+
+const REFUND_VOIDS_NOTE: TemplateId[] = [
+  'ask_refund_reason',
+  'queued_refund',
+  'queued_refund_duplicate',
+]
 
 function render(id: TemplateId): string {
   return renderTemplate(id, {
-    offlineLine: '',
     question: 'Q?',
     submissions: '#X',
     which: 'end',
@@ -14,6 +30,9 @@ function render(id: TemplateId): string {
     firstDay: 'D',
     reason: 'R',
     answer: 'A',
+    reference: '#A1B2C3D4',
+    email: 'pat@example.com',
+    amount: '$24.95',
   }).text
 }
 
@@ -23,9 +42,15 @@ describe('templates', () => {
   })
 
   it('wraps the body in the greeting and the team sign-off', () => {
-    const text = renderTemplate('note_resent').text
+    const text = renderTemplate('note_resent', { email: 'pat@example.com' }).text
     expect(text.startsWith("Hi there,\n\nWe've resent ")).toBe(true)
     expect(text.endsWith('\n\nThank you,\nThe OnlineDoctorNote Team')).toBe(true)
+  })
+
+  it('names the address the note was resent to', () => {
+    expect(renderTemplate('note_resent', { email: 'pat@example.com' }).text).toContain(
+      'to the email address on your request (pat@example.com).'
+    )
   })
 
   it('fills slots and refuses a missing one', () => {
@@ -42,7 +67,7 @@ describe('templates', () => {
     for (const phrase of BANNED_PROMISES) expect(text).not.toMatch(phrase)
   })
 
-  it.each(MENTIONS_REFUND)('%s says a refund voids the note', (id) => {
+  it.each(REFUND_VOIDS_NOTE)('%s says a refund voids the note', (id) => {
     expect(render(id)).toContain('if a refund is made, your note is voided')
   })
 })

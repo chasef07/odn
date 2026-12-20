@@ -17,4 +17,21 @@ describe('AdminStats', () => {
   it('shows no pending link when nothing is waiting', () => {
     expect(pendingLink(0)).toBeNull()
   })
+
+  it('shows the customer support issue count beside pending reviews, linked to the queue', () => {
+    const { container } = render(
+      <AdminStats pendingCount={1} approvedToday={0} deniedToday={0} supportIssueCount={2} />
+    )
+    const cards = [...container.querySelectorAll('[data-slot="card"]')].map((c) => c.textContent)
+
+    expect(cards[1]).toBe('2Customer support issuesView')
+    expect(container.querySelector('a[href="/admin/changes"]')).toHaveTextContent('View')
+  })
+
+  it('shows no queue link when no customer support issue waits', () => {
+    const { container } = render(<AdminStats pendingCount={0} approvedToday={0} deniedToday={0} />)
+
+    expect(container.textContent).toContain('0Customer support issues')
+    expect(container.querySelector('a[href="/admin/changes"]')).toBeNull()
+  })
 })

@@ -1,3 +1,4 @@
+import { KNOWLEDGE_BASE } from '@/lib/email-agent/knowledge-base'
 import type { CorrectionSubmission } from '@/lib/email-agent/workflows/reissue'
 import {
   parseDateOnly,
@@ -72,7 +73,10 @@ function row(s: WorldSubmission, scenario: Scenario): EmailAgentSubmission {
     firstDayOff: noteDay(s.firstDayOff, s, scenario),
     lastDayOff: noteDay(s.lastDayOff, s, scenario),
     denialReason: null,
+    stripeRefundId: null,
     createdAt: instant(s.createdAt, scenario),
+    state: 'CA',
+    notePurpose: 'work',
   }
 }
 
@@ -109,9 +113,33 @@ export function buildWorld(scenario: Scenario): World {
       extractReplyDetails: async () => {
         throw new Error(`${scenario.id}: the workflow eval models note_status only`)
       },
-      selectFaqEntries: async () => {
+      statesRefundReason: async () => 1,
+      emptyReply: async () => 1,
+      acknowledgesOnly: async () => 0,
+      knowledgeEntries: async () => KNOWLEDGE_BASE,
+      judgeKnowledge: async () => {
         throw new Error(`${scenario.id}: the workflow eval models note_status only`)
       },
+      answerFromKnowledge: async () => {
+        throw new Error(`${scenario.id}: the workflow eval models note_status only`)
+      },
+      clarify: async () => ({
+        question: 'Could you tell us what you need help with?',
+        language: 'en',
+      }),
+      loadSnapshot: async (email) => ({
+        email,
+        orders: submissions
+          .filter((s) => same(s.email, email))
+          .map((s) => ({
+            ...row(s, scenario),
+            reviewedAt: null,
+            approvalEmailSentAt: null,
+            denialEmailSentAt: null,
+            refundedAt: null,
+          })),
+        openCases: [],
+      }),
       findSubmissions: async (query) =>
         submissions.filter((s) => matches(s, query)).map((s) => row(s, scenario)),
       getActiveVerification: async (submissionId) => {

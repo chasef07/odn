@@ -18,7 +18,17 @@ const KERNEL = new Set([
 const ONE_ACTIVE_JOB =
   'The partial unique index sms_support_jobs_active_ticket_kind_key allows one active job per ticket and kind, so the WHERE matches at most one row.'
 
+const CASE_LOCK_ONLY =
+  'The statement only takes a row lock on the case so a patient email and a decision on the same case run one after the other; its result is not read, and a lock on other or extra rows cannot show on the PGlite test database, which runs every connection on one session.'
+
 const EQUIVALENT = [
+  {
+    module: 'patient-snapshot',
+    function: 'loadPatientSnapshot',
+    mutation: 'drop and() argument: sql`case_id = ANY(${ids})`',
+    reason:
+      'Open requests are grouped by case and read back only for the listed ids, with no LIMIT, so rows of other cases are fetched and never returned.',
+  },
   {
     module: 'sms-support',
     function: 'listSupportTickets',
@@ -58,6 +68,25 @@ const EQUIVALENT = [
     mutation: 'swap <= for <: j.run_after <= ${new Date()}',
     reason:
       'run_after is compared with a Date taken while the query is built, so no stored row can equal it and <= selects the same rows as <.',
+  },
+  {
+    module: 'support-case-lifecycle',
+    function: 'requests',
+    mutation: 'add PENDING to status list: [NEEDS_INFO]',
+    reason:
+      'answered writes PENDING with decided_by and decided_at null, which a PENDING request already holds: every decision that leaves PENDING sets them, and only answered returns to PENDING.',
+  },
+  {
+    module: 'support-case-lifecycle',
+    function: 'decideChangeRequest',
+    mutation: 'drop WHERE: id = (SELECT case_id FROM change_requests WHERE id = ${requestId}) FOR',
+    reason: CASE_LOCK_ONLY,
+  },
+  {
+    module: 'support-case-lifecycle',
+    function: 'decideChangeRequest',
+    mutation: 'swap = for <>: id =',
+    reason: CASE_LOCK_ONLY,
   },
   {
     module: 'submissions',

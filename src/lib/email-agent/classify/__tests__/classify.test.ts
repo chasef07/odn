@@ -3,6 +3,7 @@ import {
   INTENT_TAGS,
   checkSafety,
   classifyIntent,
+  judgeEmptyReply,
   type ClassifyInput,
   type IntentTag,
 } from '@/lib/email-agent/classify'
@@ -248,5 +249,39 @@ describe('checkSafety', () => {
     fetchMock.mockResolvedValue(reply(200, { model: 'telnyx/decision-flash', answers: { answer } }))
 
     await expect(checkSafety(INPUT)).rejects.toThrow(message)
+  })
+})
+
+describe('judgeEmptyReply', () => {
+  it('judges every patient message since our latest one as a single reply', async () => {
+    const noul = (value: number) =>
+      reply(200, {
+        model: 'telnyx/decision-flash',
+        answers: { answer: { type: 'noul', noul: value } },
+      })
+    fetchMock.mockResolvedValueOnce(noul(0.2)).mockResolvedValueOnce(noul(0.7))
+    const messages: ClassifyInput['messages'] = [
+      { from: 'patient', text: 'First email', sentAt: '2026-01-01T15:00:00Z' },
+      { from: 'us', text: 'Which day?', sentAt: '2026-01-02T15:00:00Z' },
+      { from: 'patient', text: 'December 5 only.', sentAt: '2026-01-03T15:00:00Z' },
+      { from: 'patient', text: 'Did you get my answer?', sentAt: '2026-01-04T15:00:00Z' },
+    ]
+
+    const empty = await judgeEmptyReply({ messages, lastSystemEmail: 'maybe' })
+
+    expect(empty).toBe(0.7)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+    expect(requestBody().state).toEqual({
+      lastSystemEmail: 'maybe',
+      messages: [
+        messages[0],
+        messages[1],
+        {
+          from: 'patient',
+          text: 'December 5 only.\n\nDid you get my answer?',
+          sentAt: '2026-01-04T15:00:00Z',
+        },
+      ],
+    })
   })
 })

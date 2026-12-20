@@ -14,7 +14,12 @@ export const REFUND_REASONS = [
 
 export type RefundReason = (typeof REFUND_REASONS)[number]
 
-export const EMPLOYER_NEXT_STEPS = ['change_dates', 'other_change', 'refund'] as const
+export const EMPLOYER_NEXT_STEPS = [
+  'change_dates',
+  'add_diagnosis',
+  'other_change',
+  'refund',
+] as const
 
 const DAYS_TO_CHANGE = ['first', 'last', 'both'] as const
 
@@ -24,6 +29,7 @@ export type RequestDetails = {
   dayToChange: (typeof DAYS_TO_CHANGE)[number] | null
   firstDay: DateOnly | null
   lastDay: DateOnly | null
+  aboutIssueDate: boolean | null
   diagnosis: string | null
   diagnosisAuthorized: boolean | null
   authorizationQuote: string | null
@@ -43,6 +49,7 @@ export const NO_DETAILS: RequestDetails = {
   dayToChange: null,
   firstDay: null,
   lastDay: null,
+  aboutIssueDate: null,
   diagnosis: null,
   diagnosisAuthorized: null,
   authorizationQuote: null,
@@ -71,8 +78,12 @@ const requestSchema = z.object({
     .describe(
       'Which day of the note the patient wants to change. Asking to extend the note for more days, or to cover days after it ends, is last. none if they do not say.'
     ),
-  firstDay: text('The first day the patient wants the note to excuse, as YYYY-MM-DD.'),
-  lastDay: text('The last day the patient wants the note to excuse, as YYYY-MM-DD.'),
+  aboutIssueDate: z
+    .boolean()
+    .nullable()
+    .describe(
+      'true if the patient asks about, or asks to change, the date the note was issued or the evaluation date printed on it. false if they mean the days the note excuses or covers, for example when they say the dates on the note are wrong. null if they mention no date on the note.'
+    ),
   diagnosis: text('The diagnosis or condition the patient wants on the note.'),
   diagnosisAuthorized: z
     .boolean()
@@ -84,13 +95,13 @@ const requestSchema = z.object({
     'The exact words, copied from a patient message, in which the patient says they still want the diagnosis included.'
   ),
   refundReason: z
-    .enum([...REFUND_REASONS, 'none'])
+    .enum(['none', ...REFUND_REASONS])
     .describe(
-      'Why the patient asks for a refund or their money back: no_longer_needed (they do not need the note any more), denied_wants_changes (we denied the request and they want something changed), denied_wants_money_back (we denied the request and they want their money back), duplicate_charge (charged twice), other (another stated reason), or none (no refund asked, or no reason given).'
+      'none unless the patient\'s own words say why they want a refund; "I want a refund" with no reason is none. Otherwise why the patient asks for a refund or their money back: no_longer_needed (they do not need the note any more), denied_wants_changes (we denied the request and they want something changed), denied_wants_money_back (we denied the request and they want their money back), duplicate_charge (charged twice), other (another stated reason), or none (no refund asked, or no reason given).'
     ),
   refundDetails: text('Any detail the patient gives about the refund request, in one sentence.'),
   maybeAnswerSummary: text(
-    'When the patient gives the symptoms, dates or other details the doctor asked them for, a short factual summary of what they said.'
+    'When the patient answers the question the doctor asked them in our earlier message, or gives the symptoms, dates or other details the doctor asked for, a short factual summary of their answer. null when the message gives no answer, for example when it only says they got our email.'
   ),
   employerFeedback: text(
     'What the employer, school or other party said about why they did not accept the note.'
@@ -98,7 +109,7 @@ const requestSchema = z.object({
   employerNextStep: z
     .enum([...EMPLOYER_NEXT_STEPS, 'none'])
     .describe(
-      'After the note was not accepted, what the patient now asks for: change_dates (different days on the note), other_change (any other change to the note), refund (their money back), or none if they have not said.'
+      'After the note was not accepted, what the patient now asks for: change_dates (different days on the note), add_diagnosis (the employer or school wants the condition, illness or diagnosis stated on the note), other_change (any other change to the note), refund (their money back), or none if they have not said.'
     ),
   requestedChange: text(
     'Any change to the note the patient asks for, other than dates, in one sentence.'
@@ -107,7 +118,16 @@ const requestSchema = z.object({
   details: text('Anything else the patient states that the doctor would need, in one sentence.'),
 })
 
-type RawDetails = z.infer<typeof requestSchema>
+const daysSchema = z.object({
+  firstDay: text(
+    'The first day the patient wants the note to excuse, as YYYY-MM-DD, including a first day their employer or school says the note must cover. null when they give no first day.'
+  ),
+  lastDay: text(
+    'The last day the patient wants the note to excuse, as YYYY-MM-DD, including a last day their employer or school says the note must cover. null when they give no last day.'
+  ),
+})
+
+type RawDetails = z.infer<typeof requestSchema> & z.infer<typeof daysSchema>
 
 const INSTRUCTIONS = [
   'You read a support email thread between a patient and OnlineDoctorNote, a telehealth service that issues doctor notes. Messages marked PATIENT are from the patient; messages marked US are our replies. Earlier messages come first.',
@@ -116,14 +136,17 @@ const INSTRUCTIONS = [
 ].join(' ')
 
 export async function extractRequestDetails(email: InboundEmail): Promise<RequestDetails> {
-  const { output } = await generateText({
+  const request = {
     model: structuredOutputModel(),
-    output: Output.object({ schema: requestSchema }),
     system: `${INSTRUCTIONS} Today in New York is ${receivedDay(email)}.`,
     temperature: 0,
     prompt: threadText(email),
-  })
-  return validateRequestDetails(output, email)
+  }
+  const [details, days] = await Promise.all([
+    generateText({ ...request, output: Output.object({ schema: requestSchema }) }),
+    generateText({ ...request, output: Output.object({ schema: daysSchema }) }),
+  ])
+  return validateRequestDetails({ ...details.output, ...days.output }, email)
 }
 
 export function validateRequestDetails(raw: RawDetails, email: InboundEmail): RequestDetails {
@@ -133,6 +156,7 @@ export function validateRequestDetails(raw: RawDetails, email: InboundEmail): Re
     dayToChange: oneOf(DAYS_TO_CHANGE, raw.dayToChange),
     firstDay: day(raw.firstDay),
     lastDay: day(raw.lastDay),
+    aboutIssueDate: raw.aboutIssueDate,
     diagnosis: nonEmpty(raw.diagnosis),
     diagnosisAuthorized: raw.diagnosisAuthorized,
     authorizationQuote: patientWrote(raw.authorizationQuote, email),
@@ -180,9 +204,11 @@ function day(value: string | null): DateOnly | null {
   return value === null ? null : parseDateOnly(value.trim())
 }
 
+const NO_VALUE = new Set(['', 'none', 'no', 'null', 'n/a'])
+
 function nonEmpty(value: string | null): string | null {
   const trimmed = value?.trim() ?? ''
-  return trimmed === '' ? null : trimmed
+  return NO_VALUE.has(trimmed.toLowerCase()) ? null : trimmed
 }
 
 function oneOf<T extends string>(allowed: readonly T[], value: string): T | null {

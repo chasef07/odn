@@ -96,6 +96,42 @@ export const INTENT_QUESTION: ChoiceQuestion<IntentTag> = {
   criteria: INTENT_CRITERIA,
 }
 
+export const KNOWLEDGE_QUESTION: NoulQuestion = {
+  type: 'noul',
+  instructions: `${THREAD_CONTEXT} state.knowledgeBase lists the only approved answers we may give, and state.chart is the patient's own record, or null. Is the question in the patient's newest message answered by the state.knowledgeBase entries, with the chart where needed? Answer yes when a reply made only from them would answer the question or correct its premise. A question that assumes something an entry rules out is answered by that entry, whatever else it asks about: an entry saying there is no office or local clinic answers any question about coming to, being seen at, or bringing something to an office or clinic. Answer no when the entries are only on a related topic and do not answer what was asked.`,
+}
+
+const REPLY_CONTEXT =
+  'The state is a support email thread with OnlineDoctorNote, a telehealth service. state.messages is the thread, oldest first: "patient" messages are from the patient and "us" messages are ours. Our latest "us" message is from the doctor.'
+
+export const EMPTY_REPLY_QUESTIONS: readonly NoulQuestion[] = [
+  {
+    type: 'noul',
+    instructions: `${REPLY_CONTEXT} Does the patient's newest message only thank us or say that they got or read our email, and nothing else?`,
+  },
+  {
+    type: 'noul',
+    instructions: `${REPLY_CONTEXT} Does the patient's newest message only ask about the status or timing of their note, such as when they will get it or whether it is still being reviewed, and nothing else?`,
+  },
+]
+
+export const ACKNOWLEDGEMENT_QUESTION: NoulQuestion = {
+  type: 'noul',
+  instructions: `${THREAD_CONTEXT} Our team already resolved this thread and closed it. Does the patient's newest message only thank us, acknowledge our reply, or say goodbye, and ask for nothing? Answer no if it asks a question, says they are still waiting, reports a problem, or makes any request.`,
+}
+
+export const STATES_REFUND_REASON_QUESTION: NoulQuestion = {
+  type: 'noul',
+  instructions: `${THREAD_CONTEXT} The patient asks for a refund. Do the patient's own messages say why they want it, for example that they no longer need the note, that their request was denied, or that they were charged twice? Answer no when they only ask for a refund, such as "I want a refund", without giving a reason.`,
+}
+
+export const DATE_TAGS = [
+  'issue_or_eval_date',
+  'date_over_7_days',
+  'dates_wrong',
+  'extension',
+] as const satisfies readonly IntentTag[]
+
 export function decisionState(input: ClassifyInput) {
   return { lastSystemEmail: input.lastSystemEmail, messages: input.messages }
 }

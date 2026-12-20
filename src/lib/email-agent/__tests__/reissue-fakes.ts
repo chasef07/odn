@@ -1,3 +1,5 @@
+import { KNOWLEDGE_BASE } from '@/lib/email-agent/knowledge-base'
+import type { PatientSnapshot } from '@/db/patient-snapshot'
 import { vi } from 'vitest'
 import type { WorkflowDeps } from '../types'
 
@@ -28,4 +30,41 @@ export function reissueFakes() {
     })),
     sendPatientEmail: vi.fn<ReissueDeps['sendPatientEmail']>(async () => ({ delivered: true })),
   } satisfies ReissueDeps
+}
+
+type KnowledgeDeps = Pick<
+  WorkflowDeps,
+  | 'loadSnapshot'
+  | 'emptyReply'
+  | 'acknowledgesOnly'
+  | 'statesRefundReason'
+  | 'judgeKnowledge'
+  | 'knowledgeEntries'
+  | 'answerFromKnowledge'
+  | 'clarify'
+>
+
+export function emptySnapshot(email: string): PatientSnapshot {
+  return { email, orders: [], openCases: [] }
+}
+
+export function knowledgeFakes() {
+  return {
+    loadSnapshot: vi.fn<KnowledgeDeps['loadSnapshot']>(async (email) => emptySnapshot(email)),
+    emptyReply: vi.fn<KnowledgeDeps['emptyReply']>(async () => 0.1),
+    acknowledgesOnly: vi.fn<KnowledgeDeps['acknowledgesOnly']>(async () => 0.1),
+    statesRefundReason: vi.fn<KnowledgeDeps['statesRefundReason']>(async () => 0.9),
+    judgeKnowledge: vi.fn<KnowledgeDeps['judgeKnowledge']>(async () => 0.9),
+    knowledgeEntries: vi.fn<KnowledgeDeps['knowledgeEntries']>(async () => KNOWLEDGE_BASE),
+    answerFromKnowledge: vi.fn<KnowledgeDeps['answerFromKnowledge']>(async () => ({
+      answerable: true,
+      entryIds: ['about_odn'],
+      language: 'en',
+      reply: 'There is no office to visit; everything is done virtually.',
+    })),
+    clarify: vi.fn<KnowledgeDeps['clarify']>(async () => ({
+      question: 'Could you tell us what you need help with?',
+      language: 'en',
+    })),
+  } satisfies KnowledgeDeps
 }

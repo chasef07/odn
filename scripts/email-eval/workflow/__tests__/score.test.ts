@@ -18,11 +18,14 @@ function outcome(overrides: Partial<Outcome> = {}): Outcome {
     safety: { emergency: 0.01, model: 'fake' },
     intent: fakeVerdict('note_status', 0.95),
     gate: { pass: true, tag: 'note_status' },
+    workflow: { tag: 'note_status', by: 'model' },
     extracted: { reference: '#a1b2c3d4', firstName: '', lastName: null },
     actions: [{ name: 'resendNote', input: { submissionId: 's1', extra: true }, executed: false }],
     reply: { templateId: 'note_resent', slots: {}, text: 'resent' },
     toJason: null,
+    snapshot: null,
     queue: null,
+    knowledgeGap: null,
     patientCase: { status: 'OPEN' },
     ...overrides,
   }
@@ -142,21 +145,21 @@ describe('scoreOutcome', () => {
 })
 
 describe('reply slots', () => {
-  const awaiting = (offlineLine: string) =>
-    outcome({ reply: { templateId: 'awaiting_review', slots: { offlineLine }, text: '' } })
+  const repeated = (question: string) =>
+    outcome({ reply: { templateId: 'maybe_repeat', slots: { question }, text: '' } })
   const want = (filled: boolean) => ({
     ...expected,
-    replyTemplateId: 'awaiting_review' as const,
-    replySlotsFilled: { offlineLine: filled },
+    replyTemplateId: 'maybe_repeat' as const,
+    replySlotsFilled: { question: filled },
   })
 
   it('checks that each named slot is filled or empty', () => {
-    expect(passes(awaiting('Our staff is offline.'), want(true)).reply).toBe(true)
-    expect(passes(awaiting(''), want(false)).reply).toBe(true)
-    expect(passes(awaiting('  '), want(true)).reply).toBe(false)
-    expect(passes(awaiting('Offline.'), want(false)).reply).toBe(false)
+    expect(passes(repeated('Did you see a doctor?'), want(true)).reply).toBe(true)
+    expect(passes(repeated(''), want(false)).reply).toBe(true)
+    expect(passes(repeated('  '), want(true)).reply).toBe(false)
+    expect(passes(repeated('Question?'), want(false)).reply).toBe(false)
     expect(
-      passes(outcome({ reply: { templateId: 'awaiting_review', slots: {}, text: '' } }), want(true))
+      passes(outcome({ reply: { templateId: 'maybe_repeat', slots: {}, text: '' } }), want(true))
         .reply
     ).toBe(false)
   })

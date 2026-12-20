@@ -47,7 +47,12 @@ describe('validateRequestDetails', () => {
     const none = validateRequestDetails(raw, EMAIL)
     expect([none.dayToChange, none.refundReason, none.employerNextStep]).toEqual([null, null, null])
     const chosen = validateRequestDetails(
-      { ...raw, dayToChange: 'last', refundReason: 'duplicate_charge', employerNextStep: 'refund' },
+      {
+        ...raw,
+        dayToChange: 'last',
+        refundReason: 'duplicate_charge',
+        employerNextStep: 'refund',
+      },
       EMAIL
     )
     expect([chosen.dayToChange, chosen.refundReason, chosen.employerNextStep]).toEqual([
@@ -59,6 +64,14 @@ describe('validateRequestDetails', () => {
 
   it('turns blank text into null', () => {
     expect(validateRequestDetails({ ...raw, diagnosis: '  ' }, EMAIL).diagnosis).toBeNull()
+  })
+
+  it.each(['none', 'No', 'NULL', ' n/a '])('turns the placeholder %j into null', (placeholder) => {
+    expect(validateRequestDetails({ ...raw, diagnosis: placeholder }, EMAIL).diagnosis).toBeNull()
+  })
+
+  it('keeps text that only starts like a placeholder', () => {
+    expect(validateRequestDetails({ ...raw, diagnosis: 'Nausea' }, EMAIL).diagnosis).toBe('Nausea')
   })
 })
 
