@@ -1,18 +1,14 @@
-import type { ChangeRequestKind } from '@/db/types'
+import type { CaseTransition } from '@/db/support-case-lifecycle'
+import type { ChangeRequest, ChangeRequestKind } from '@/db/types'
 import { renderTemplate, type Reply } from './templates'
 
-export const ISSUE_ACTIONS = [
-  'refund',
-  'changeDates',
-  'deny',
-  'askInfo',
-  'answer',
-  'handled',
-] as const
+export const ISSUE_ACTIONS = ['approve', 'deny', 'askInfo', 'handled'] as const
 
 export type IssueAction = (typeof ISSUE_ACTIONS)[number]
 
 export type IssueKind = 'refund' | 'dates' | 'question' | 'handOff'
+
+export type DoctorIssueKind = Exclude<IssueKind, 'handOff'>
 
 export function issueKind(kind: ChangeRequestKind): IssueKind {
   switch (kind) {
@@ -30,19 +26,23 @@ export function issueKind(kind: ChangeRequestKind): IssueKind {
   }
 }
 
-export const ISSUE_ACTIONS_FOR: Record<IssueKind, readonly IssueAction[]> = {
-  refund: ['refund', 'deny', 'askInfo'],
-  dates: ['changeDates', 'deny', 'askInfo'],
-  question: ['answer'],
-  handOff: ['handled'],
+export function isDoctorDecision(kind: ChangeRequestKind): boolean {
+  return issueKind(kind) !== 'handOff'
 }
 
 export function allowsAction(kind: ChangeRequestKind, action: IssueAction): boolean {
-  return ISSUE_ACTIONS_FOR[issueKind(kind)].includes(action)
+  return isDoctorDecision(kind) ? action !== 'handled' : action === 'handled'
 }
 
-export function takesText(action: IssueAction): boolean {
-  return action === 'askInfo' || action === 'answer'
+export function takesText(kind: ChangeRequestKind, action: IssueAction): boolean {
+  return action === 'askInfo' || (action === 'approve' && issueKind(kind) === 'question')
+}
+
+export const ASK_FOR_INFO: Record<DoctorIssueKind, string> = {
+  refund: 'Could you tell us a little more about why you would like a refund?',
+  dates:
+    'Could you confirm the exact first and last day you need on the note, and why the dates changed?',
+  question: 'Could you tell us a little more, so the doctor can help with your request?',
 }
 
 export type IssueTransition = 'approve' | 'decline' | 'needInfo'
@@ -53,9 +53,7 @@ export function issueTransition(action: IssueAction): IssueTransition {
       return 'decline'
     case 'askInfo':
       return 'needInfo'
-    case 'refund':
-    case 'changeDates':
-    case 'answer':
+    case 'approve':
     case 'handled':
       return 'approve'
   }
@@ -64,22 +62,40 @@ export function issueTransition(action: IssueAction): IssueTransition {
 export function issueReply(
   kind: ChangeRequestKind,
   action: IssueAction,
-  text: string
+  text: string,
+  refundAmount: string | null = null
 ): Reply | null {
+  const issue = issueKind(kind)
   switch (action) {
-    case 'refund':
-      return renderTemplate('decision_refund_issued')
-    case 'changeDates':
-      return renderTemplate('decision_note_updated')
+    case 'approve':
+      if (issue === 'refund') {
+        if (refundAmount === null) throw new Error('A refund reply needs the amount')
+        return renderTemplate('decision_refund_issued', { amount: refundAmount })
+      }
+      if (issue === 'dates') return renderTemplate('decision_note_updated')
+      return renderTemplate('decision_doctor_answer', { answer: text })
     case 'deny':
-      return renderTemplate(
-        issueKind(kind) === 'refund' ? 'decision_refund_declined' : 'decision_dates_declined'
-      )
+      if (issue === 'refund') return renderTemplate('decision_refund_declined')
+      if (issue === 'dates') return renderTemplate('decision_dates_declined')
+      return renderTemplate('decision_question_declined')
     case 'askInfo':
       return renderTemplate('decision_needs_info', { question: text })
-    case 'answer':
-      return renderTemplate('decision_doctor_answer', { answer: text })
     case 'handled':
       return null
   }
+}
+
+export function stepAfterDecision(
+  action: IssueAction,
+  requests: Pick<ChangeRequest, 'status'>[]
+): CaseTransition | null {
+  if (action === 'askInfo') return 'awaitPatient'
+  if (requests.some((request) => request.status === 'PENDING' || request.status === 'NEEDS_INFO')) {
+    return null
+  }
+  return 'close'
+}
+
+export function formatDollars(cents: number): string {
+  return `$${(cents / 100).toFixed(2)}`
 }

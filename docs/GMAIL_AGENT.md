@@ -3,9 +3,9 @@
 The email agent reads a Google Workspace mailbox, turns each patient email into a
 turn on a support case, and sends replies from that mailbox in the patient's own
 Gmail thread. Production uses `hello@onlinedoctornote.com`; staging uses a demo
-inbox. A reply the agent is confident in sends at once; an unsure one is held
-as a draft and the case is flagged (`draftsReply` in
-`src/lib/email-agent/cases.ts`). The global pause on `/admin/inbox` holds every
+inbox. A reply the agent is confident in sends at once; when it is unsure it
+sends nothing, keeps its suggested reply on the case as a team-only note, and
+flags the case (`draftsReply` in `src/lib/email-agent/cases.ts`). The global pause on `/admin/inbox` holds every
 automatic send.
 
 ## How it works
@@ -49,7 +49,8 @@ Every minute Cloud Scheduler calls `GET /api/cron/poll-gmail`
      no reissue, queue item or note resend runs for a sender whose From address
      is not authenticated.
    - **Patient email** → `handleCaseMessage`. A confident reply is recorded
-     and sent from Gmail at once; an unsure one is held as a draft.
+     and sent from Gmail at once; an unsure one is kept as a team-only
+     suggestion and nothing is sent.
    - **Poison guard.** A failure puts the row back to `PENDING` with
      `last_error`. On the third failure it is `PARKED`: the message goes on its
      case with the reason `import failed 3 times: …`, the case is taken over and
@@ -57,7 +58,8 @@ Every minute Cloud Scheduler calls `GET /api/cron/poll-gmail`
      later (the process died mid-turn) is parked the same way instead of being
      run twice.
 4. **Send** (`src/lib/email-agent/gmail/send.ts`):
-   - Admin **Send** on a draft, admin **Reply**, and auto-sent agent replies all
+   - Jason's decisions in Customer support issues, admin **Reply**, and
+     auto-sent agent replies all
      go through `mailCase`: From `<name> <mailbox>`, To the case's patient
      address (never `Reply-To`), the case's newest Gmail thread id, and
      `In-Reply-To` / `References` from the newest message of that thread. It
@@ -70,7 +72,7 @@ Every minute Cloud Scheduler calls `GET /api/cron/poll-gmail`
      sent it: check Sent in Gmail before writing again.
    - The draft is recorded on the case only after Gmail accepts it, and the
      case message id is stored on the `gmail_sends` row.
-   - The global pause is read in every agent turn (replies become drafts) and
+   - The global pause is read in every agent turn (nothing is sent) and
      again right before an auto-sent reply goes out. A person pressing Send is
      not blocked by the pause.
    - A case that did not come from Gmail (playground) is recorded only, as
@@ -137,14 +139,15 @@ Before Sunday:
      the token creator grant is missing; `unauthorized_client` from the token
      exchange means the delegation (client ID or scopes) is missing.
    - Send a test email from an outside Gmail account to the demo inbox. Within a
-     minute a case appears on `/admin/inbox` with a draft.
-   - Press Send on the draft. The reply is in the demo mailbox's Sent folder and
-     in the sender's thread, as a reply (same conversation).
+     minute a case appears on `/admin/inbox`, and a confident reply is in the
+     demo mailbox's Sent folder and in the sender's thread, as a reply (same
+     conversation).
    - Reply from the demo mailbox in Gmail directly. It appears on the case as a
-     team message and the agent's draft is gone.
+     team message and the agent's suggestion is gone.
    - Send from an address whose domain has no DMARC (or forge one): the case is
      in Flagged as `unauthenticated sender`.
-   - Pause the agent on `/admin/inbox`, send a note-status email: it drafts, nothing sends.
+   - Pause the agent on `/admin/inbox`, send a note-status email: the case is in
+     Flagged and nothing sends.
 
 Cutover (production):
 
@@ -169,10 +172,10 @@ gcloud scheduler jobs create http odn-$ENV-poll-gmail --location=us-east4 \
    poller were marked `SKIPPED` by the migration.
 5. Watch the job's response in Cloud Logging: `imported`, `parked`,
    `retrying`, `sendFailures`. Parked and unauthenticated emails are in Flagged.
-6. While paused, every reply is held as a draft on its case, listed under
-   Flagged in the Inbox. Resume the agent to send confident replies again.
+6. While paused, nothing is sent: each case goes to Flagged in the Inbox with
+   the agent's suggestion. Resume the agent to send confident replies again.
 
-Stop: pause the agent (replies are held as drafts), or set `_GMAIL_AGENT_ENABLED=false` and
+Stop: pause the agent (nothing is sent), or set `_GMAIL_AGENT_ENABLED=false` and
 redeploy (polling goes back to read-only; sending from a Gmail case is refused),
 or pause the scheduler job (`gcloud scheduler jobs pause odn-production-poll-gmail --location=us-east4`).
 

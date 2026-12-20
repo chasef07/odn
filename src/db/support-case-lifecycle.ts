@@ -235,6 +235,7 @@ export type CaseTurn = Stamped & {
   readonly request: NewChangeRequest | null
   readonly step: CaseTransition
   readonly draft: boolean
+  readonly reopen: boolean
 }
 
 export type StatusMove =
@@ -262,8 +263,7 @@ async function lockOrOpen(target: TurnTarget, at: Date, tx: Db): Promise<Support
   return locked
 }
 
-async function reopenIfClosed(found: SupportCase, at: Date, tx: Db): Promise<SupportCase> {
-  if (found.status !== SUPPORT_CASE_STATUS.CLOSED) return found
+async function reopenClosed(found: SupportCase, at: Date, tx: Db): Promise<SupportCase> {
   const reopenedCase = await transitionCase('reopenClosed', found.id, { at }, tx)
   if (!reopenedCase.ok) throw new Error(`Support case ${found.id} could not be reopened`)
   return reopenedCase.value
@@ -281,7 +281,26 @@ function heldReview(turn: CaseTurn, status: SupportCaseStatus): NewChangeRequest
 
 export async function recordCaseTurn(target: TurnTarget, turn: CaseTurn): Promise<RecordedTurn> {
   return db.transaction(async (tx) => {
-    const supportCase = await reopenIfClosed(await lockOrOpen(target, turn.at, tx), turn.at, tx)
+    const found = await lockOrOpen(target, turn.at, tx)
+    if (found.status === SUPPORT_CASE_STATUS.CLOSED && !turn.reopen) {
+      const inbound = await addCaseMessage({
+        ...turn.inbound,
+        caseId: found.id,
+        direction: SUPPORT_MESSAGE_DIRECTION.INBOUND,
+        outcome: turn.outcome,
+        writtenBy: null,
+      })
+      return {
+        supportCase: found,
+        inbound,
+        reply: null,
+        drafted: false,
+        request: null,
+        move: { kind: 'held', status: found.status },
+      }
+    }
+    const supportCase =
+      found.status === SUPPORT_CASE_STATUS.CLOSED ? await reopenClosed(found, turn.at, tx) : found
     const caseId = supportCase.id
     const pending = await tx.rows(
       sql`SELECT ${select(changeRequests, ['id'])} FROM change_requests WHERE case_id = ${caseId} AND status = ${CHANGE_REQUEST_STATUS.PENDING}`
@@ -500,26 +519,6 @@ export async function sendDraft(
       if (!moved.ok) throw new Error(`sendDraft could not ${input.step} case ${caseId}`)
     }
     return { ok: true, value: message }
-  })
-}
-
-export async function discardDraft(
-  caseId: string,
-  input: Stamped & { readonly draftedAt: Date; readonly by: string }
-): Promise<Outcome<SupportCase, SupportCaseStatus>> {
-  return db.transaction(async (tx) => {
-    const live = await lockCase(caseId, tx)
-    if (!live) return { ok: false, refusal: { reason: 'missing' } }
-    if (live.draftedAt?.getTime() !== input.draftedAt.getTime()) {
-      return { ok: false, refusal: { reason: 'stale' } }
-    }
-    const row = await replaceDraft(caseId, null, {
-      at: input.at,
-      reason: 'DISCARDED',
-      by: input.by,
-      tx,
-    })
-    return { ok: true, value: row }
   })
 }
 

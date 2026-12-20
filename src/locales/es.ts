@@ -16,7 +16,6 @@ export const spanishTranslations: Record<string, string> = {
     '. Autorizo a ODN LLC a proporcionar información limitada para verificar la nota a cualquier persona con quien yo la comparta, incluido el número de expediente médico, las iniciales del paciente, la fecha de emisión, las fechas de ausencia, las indicaciones de regreso y las credenciales del médico certificante.',
   '. We will consider and act upon any request in accordance with applicable data protection laws.':
     '. Consideraremos y actuaremos a solicitud de conformidad con las leyes de protección de datos aplicables.',
-  '(8am–8pm EST)': '(8 a. m.–8 p. m., hora del este)',
   '(the "Site"), as well as any other related products and services that refer or link to these legal terms (the "Legal Terms") (collectively, the "Services").':
     '(el "Site"), así como cualquier otro producto y servicios relacionados que se refieran o vinculen a estos términos legales (los " Términos legales") (colectivamente, los "Servicios").',
   'Please select at least one option': 'Seleccione al menos una opción',
@@ -231,8 +230,8 @@ export const spanishTranslations: Record<string, string> = {
     'Verificación de documentos | Platinum Health Clinic',
   'download or print a copy of any portion of the Content to which you have properly gained access':
     'descargar o imprimir una copia de cualquier parte del Contenido al que haya obtenido acceso correctamente',
-  'During business hours (8am-12am EST), most notes are delivered within 30 minutes to 2 hours. During off-hours, it may take slightly longer, but we always aim to be as quick as possible.':
-    'Durante las horas de trabajo (8am-12am EST), la mayoría de las notas se entregan en 30 minutos a 2 horas. Durante horas libres, puede tardar un poco más, pero siempre buscamos ser lo más rápido posible.',
+  'Most notes are delivered within 30 minutes to 2 hours. Some may take a little longer, but we always aim to be as quick as possible.':
+    'La mayoría de las notas se entregan en 30 minutos a 2 horas. Algunas pueden tardar un poco más, pero siempre buscamos ser lo más rápido posible.',
   Earache: 'Dolor de oído',
   Easy: 'Fácil',
   Edit: 'Editar',

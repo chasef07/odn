@@ -118,6 +118,7 @@ function deps(tag: QueueTag, turn: Turn, world: World) {
     ...knowledgeFakes(),
     statesRefundReason: vi.fn(async () => world.statesRefundReason ?? 0.9),
     emptyReply: vi.fn(async () => turn.empty ?? 0.1),
+    acknowledgesOnly: vi.fn(async () => 0.1),
     knowledgeEntries: vi.fn(async () => KNOWLEDGE_BASE),
     ...reissueFakes(),
   } satisfies WorkflowDeps
@@ -425,7 +426,7 @@ describe('refund', () => {
       kind: 'REFUND',
       submissionId: SUBMISSION_ID,
       proposed: { reason: 'duplicate_charge', details: 'two charges on Dec 1' },
-      summary: 'Refund request: duplicate_charge',
+      summary: 'Refund request: charged twice',
       reason: 'patient asked for a refund',
     })
     expect(outcomes[1].reply?.text).toContain('if a refund is made, your note is voided')

@@ -49,6 +49,7 @@ const STEP_FOR: Record<PatientCaseStatus, CaseTransition> = {
   OPEN: 'reopen',
   WAITING_PATIENT: 'awaitPatient',
   WAITING_DOCTOR: 'awaitDoctor',
+  CLOSED: 'reopen',
 }
 
 export async function handleCaseMessage(
@@ -106,6 +107,7 @@ export async function handleCaseMessage(
       request: outcome.queue && { ...outcome.queue, proposed: asJson(outcome.queue.proposed) },
       step: caseStep(outcome, draft),
       draft,
+      reopen: outcome.patientCase.status !== 'CLOSED',
     }
   )
   if (outcome.knowledgeGap) {
@@ -129,14 +131,6 @@ export function caseStep(outcome: Outcome, drafted: boolean): CaseTransition {
   if (outcome.queue) return 'awaitDoctor'
   if (outcome.reply && !drafted) return stepAfterReply(outcome.reply.templateId)
   return STEP_FOR[outcome.patientCase.status]
-}
-
-export function stepAfterDraft(
-  templateId: string | null,
-  requests: Pick<ChangeRequest, 'status'>[]
-): CaseTransition | null {
-  if (requests.some((request) => request.status === 'PENDING')) return null
-  return isTemplateId(templateId) ? stepAfterReply(templateId) : null
 }
 
 export type Hold = { paused: boolean; humanReplied: boolean }

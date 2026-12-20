@@ -15,7 +15,6 @@ import {
   closeCase,
   decideChangeRequest,
   describeRefusal,
-  discardDraft,
   recordTeamReply,
   sendDraft,
   openSupportCase,
@@ -292,6 +291,7 @@ describe('recordCaseTurn', () => {
       request: null,
       step: 'reopen',
       draft: false,
+      reopen: true,
       ...change,
     }
   }
@@ -396,6 +396,37 @@ describe('recordCaseTurn', () => {
     expect(recorded.supportCase.status).not.toBe('CLOSED')
     expect(recorded.supportCase.closedAt).toBeNull()
     expect(await findSupportCase(closed.id)).toEqual(recorded.supportCase)
+  })
+
+  it('keeps a closed case closed when the turn does not reopen it, recording only the message', async () => {
+    const closed = await caseIn('CLOSED')
+    const asked = await requestOn(closed.id, 'NEEDS_INFO')
+
+    const recorded = await recordCaseTurn(
+      { caseId: closed.id },
+      turn({ request: dates, reopen: false })
+    )
+
+    expect(recorded).toEqual({
+      supportCase: closed,
+      inbound: inboundRow(closed.id, true),
+      reply: null,
+      drafted: false,
+      request: null,
+      move: { kind: 'held', status: 'CLOSED' },
+    })
+    expect(await findSupportCase(closed.id)).toEqual(closed)
+    expect(await allMessages()).toEqual([recorded.inbound])
+    expect(await allRequests()).toEqual([asked])
+  })
+
+  it('records an open case turn as usual when the turn would not reopen a closed one', async () => {
+    const opened = await caseIn('OPEN')
+
+    const recorded = await recordCaseTurn({ caseId: opened.id }, turn({ reopen: false }))
+
+    expect(recorded.reply).toMatchObject(replyRow(opened.id))
+    expect(recorded.move).toEqual({ kind: 'moved' })
   })
 
   it('holds a NEEDS_HUMAN case and queues a REVIEW instead of the turn request', async () => {
@@ -553,6 +584,7 @@ describe('drafts', () => {
     request: null,
     step: 'awaitPatient',
     draft: true,
+    reopen: true,
   }
   const later = new Date('2026-12-01T15:30:00.000Z')
 
@@ -765,52 +797,6 @@ describe('drafts', () => {
       expect(await allMessages()).toHaveLength(1)
     })
   })
-
-  describe('discardDraft', () => {
-    it('clears only the draft that was read', async () => {
-      const { found } = await drafted()
-      const bystander = await drafted()
-
-      expect(
-        await discardDraft(found.id, { at: later, draftedAt: at, by: 'doc@example.com' })
-      ).toEqual({
-        ok: true,
-        value: {
-          ...found,
-          draftSubject: null,
-          draftBody: null,
-          draftedAt: null,
-          draftTemplateId: null,
-          updatedAt: later,
-        },
-      })
-      expect(await findSupportCase(bystander.found.id)).toEqual(bystander.found)
-    })
-
-    it('refuses a replaced draft and a missing case', async () => {
-      const { found } = await drafted()
-
-      expect(
-        await discardDraft(found.id, { at: later, draftedAt: openedAt, by: 'doc@example.com' })
-      ).toEqual({
-        ok: false,
-        refusal: { reason: 'stale' },
-      })
-      expect(
-        await discardDraft(found.id, { at: later, draftedAt: later, by: 'doc@example.com' })
-      ).toEqual({
-        ok: false,
-        refusal: { reason: 'stale' },
-      })
-      expect(await findSupportCase(found.id)).toEqual(found)
-      expect(
-        await discardDraft('missing', { at: later, draftedAt: at, by: 'doc@example.com' })
-      ).toEqual({
-        ok: false,
-        refusal: { reason: 'missing' },
-      })
-    })
-  })
 })
 
 describe('recordTeamReply', () => {
@@ -885,6 +871,7 @@ describe('draft history and decisions', () => {
     request: null,
     step: 'awaitPatient',
     draft: true,
+    reopen: true,
   }
 
   async function draftedCase(status: SupportCaseStatus = 'OPEN') {
@@ -960,14 +947,6 @@ describe('draft history and decisions', () => {
     await recordCaseTurn({ caseId: opened.id }, { ...drafting, at: later, reply: null })
 
     expect(await allReplaced()).toEqual([])
-  })
-
-  it('keeps a discarded draft in history with who discarded it', async () => {
-    const found = await draftedCase()
-
-    await discardDraft(found.id, { at: later, draftedAt: at, by: 'doc@example.com' })
-
-    expect(await allReplaced()).toEqual([archived(found.id, 'DISCARDED', 'doc@example.com')])
   })
 
   it('drops the draft into history when the team replies', async () => {
@@ -1155,14 +1134,6 @@ describe('draft history and decisions', () => {
         await refuseDraftWrites(() => closeCase(found.id, { at: later, by: 'doc@example.com' }))
         expect(await allReplaced()).toEqual([])
         expect(await findSupportCase(found.id)).toEqual(found)
-      })
-
-      it('keeps the draft out of history on discard', async () => {
-        const found = await withDraft()
-        await refuseDraftWrites(() =>
-          discardDraft(found.id, { at: later, draftedAt: at, by: 'doc@example.com' })
-        )
-        expect(await allReplaced()).toEqual([])
       })
 
       it('records neither the team reply nor the history', async () => {

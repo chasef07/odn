@@ -1,6 +1,7 @@
 import type { ChangeRequestKind, SupportCaseStatus } from '@/db/types'
 import type { SmsSupportStatus } from '@/lib/sms-support-types'
 import type { IntentTag } from './classify'
+import type { RefundReason } from './extract-request'
 import type { TemplateId } from './templates'
 
 export const TAG_LABELS: Record<IntentTag, string> = {
@@ -89,6 +90,7 @@ export const TEMPLATE_LABELS: Record<TemplateId, string> = {
   decision_dates_declined: 'dates cannot change',
   decision_refund_issued: 'refund issued',
   decision_refund_declined: 'refund declined',
+  decision_question_declined: 'declined by the doctor',
   decision_doctor_answer: "the doctor's answer",
   note_kept: 'note kept as it is',
 }
@@ -113,6 +115,20 @@ export const ACTION_LABELS: Record<string, { done: string; planned: string }> = 
     planned:
       'This reply says an updated note is on its way, but the agent did not update it. Make the change on the order first.',
   },
+}
+
+export const REFUND_REASON_LABELS: Record<RefundReason, string> = {
+  no_longer_needed: 'no longer needs the note',
+  denied_wants_changes: 'request was denied and they want changes',
+  denied_wants_money_back: 'request was denied and they want their money back',
+  duplicate_charge: 'charged twice',
+  other: 'another reason (see their message)',
+}
+
+export function refundReasonLabel(reason: unknown): string {
+  return typeof reason === 'string' && Object.hasOwn(REFUND_REASON_LABELS, reason)
+    ? REFUND_REASON_LABELS[reason as RefundReason]
+    : 'no reason given'
 }
 
 export const CASE_STATUS_LABELS: Record<SupportCaseStatus, string> = {

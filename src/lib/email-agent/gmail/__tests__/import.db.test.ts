@@ -101,6 +101,7 @@ const models = {
     throw new Error('not used')
   }),
   emptyReply: vi.fn(async () => 0.1),
+  acknowledgesOnly: vi.fn(async () => 0.1),
   statesRefundReason: vi.fn(async () => 0.9),
   judgeKnowledge: vi.fn(async () => 0.1),
   answerFromKnowledge: vi.fn(async () => {

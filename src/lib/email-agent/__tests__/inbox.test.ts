@@ -1,11 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import type { InboxCase } from '@/db/support-inbox'
-import type { SupportCaseMessage } from '@/db/types'
 import {
+  bucketActive,
   caseLine,
-  caseTag,
-  flaggedCases,
-  flaggedReply,
   handOffLabel,
   handOffReason,
   parseTab,
@@ -47,8 +44,8 @@ function found(id: string, change: Partial<InboxCase> = {}): InboxCase {
 
 const handedOff = (reason: string) => ({ toJason: { reason } })
 
-describe('flaggedCases', () => {
-  it('flags hand-offs, held drafts and taken-over cases, urgent first, and leaves the rest out', () => {
+describe('bucketActive', () => {
+  it('flags hand-offs, held suggestions and taken-over cases, urgent first, and sorts the rest into Open and Waiting on patient', () => {
     const cases = [
       found('decision', { status: 'WAITING_DOCTOR', decisions: 1, oldestDecisionAt: t(4) }),
       found('handoff', {
@@ -68,13 +65,16 @@ describe('flaggedCases', () => {
       found('open', { status: 'OPEN' }),
     ]
 
-    expect(flaggedCases(cases).map((c) => c.id)).toEqual([
+    const buckets = bucketActive(cases)
+    expect(buckets.flagged.map((c) => c.id)).toEqual([
       'urgent',
       'draft',
       'handoff',
       'held',
       'taken',
     ])
+    expect(buckets.open.map((c) => c.id)).toEqual(['decision', 'open'])
+    expect(buckets.patient.map((c) => c.id)).toEqual(['asked'])
     expect(waitingOnJason(cases).map((c) => c.id)).toEqual(['decision'])
   })
 
@@ -114,67 +114,6 @@ describe('handOffLabel', () => {
   })
 })
 
-const NO_DRAFT = { draftBody: null, draftTemplateId: null }
-
-describe('flaggedReply', () => {
-  const message = (id: string, change: Partial<SupportCaseMessage>): SupportCaseMessage => ({
-    id,
-    caseId: 'case',
-    direction: 'OUTBOUND',
-    from: 'OnlineDoctorNote Support',
-    subject: 'Re: note',
-    body: id,
-    sentAt: t(0),
-    outcome: null,
-    writtenBy: null,
-    templateId: null,
-    createdAt: t(0),
-    ...change,
-  })
-  const turn = { workflow: { tag: 'note_status' }, reply: { templateId: 'note_resent' } }
-  const messages = [
-    message('in', { direction: 'INBOUND', from: 'pat@example.com', outcome: turn }),
-    message('sent', {}),
-    message('team', { from: 'Jason (OnlineDoctorNote)' }),
-    message('edited', { writtenBy: 'doc@example.com' }),
-  ]
-
-  it('reads a sent agent reply with the turn that wrote it', () => {
-    expect(flaggedReply(NO_DRAFT, messages, 'sent')).toEqual({
-      messageId: 'sent',
-      replyBody: 'sent',
-      tag: 'note_status',
-      templateId: 'note_resent',
-    })
-  })
-
-  it('reads the draft with the latest turn', () => {
-    expect(
-      flaggedReply({ draftBody: 'Draft text', draftTemplateId: null }, messages, null)
-    ).toEqual({
-      messageId: null,
-      replyBody: 'Draft text',
-      tag: 'note_status',
-      templateId: 'note_resent',
-    })
-  })
-
-  it('prefers the template stored on the draft or the sent message', () => {
-    const draft = { draftBody: 'Draft text', draftTemplateId: 'decision_note_updated' }
-    expect(flaggedReply(draft, messages, null)?.templateId).toBe('decision_note_updated')
-    const stored = [...messages, message('decided', { templateId: 'decision_refund_issued' })]
-    expect(flaggedReply(NO_DRAFT, stored, 'decided')?.templateId).toBe('decision_refund_issued')
-  })
-
-  it('refuses a team reply, a patient message, an unknown id and a missing draft', () => {
-    expect(flaggedReply(NO_DRAFT, messages, 'team')).toBeNull()
-    expect(flaggedReply(NO_DRAFT, messages, 'in')).toBeNull()
-    expect(flaggedReply(NO_DRAFT, messages, 'nope')).toBeNull()
-    expect(flaggedReply(NO_DRAFT, messages, 'edited')).toBeNull()
-    expect(flaggedReply(NO_DRAFT, messages, null)).toBeNull()
-  })
-})
-
 describe('reading the last agent turn', () => {
   const outcome = {
     intent: { tag: 'refund_request' },
@@ -184,14 +123,6 @@ describe('reading the last agent turn', () => {
     reply: { templateId: 'note_resent' },
     toJason: { reason: 'submission MANUAL' },
   }
-
-  it('names the workflow tag, falling back to the classified tag', () => {
-    expect(caseTag(found('a', { lastOutcome: outcome }))).toBe('note_status')
-    expect(caseTag(found('a', { lastOutcome: { intent: { tag: 'refund_request' } } }))).toBe(
-      'refund_request'
-    )
-    expect(caseTag(found('a'))).toBeNull()
-  })
 
   it('says in plain words what waits on the team or what the agent did', () => {
     expect(caseLine(found('a', { lastOutcome: outcome, decisions: 1 }))).toBe(
@@ -205,10 +136,10 @@ describe('reading the last agent turn', () => {
     )
     expect(
       caseLine(found('a', { lastOutcome: outcome, status: 'WAITING_PATIENT', draftedAt: t(1) }))
-    ).toBe('Draft ready')
+    ).toBe('Nothing sent')
     expect(
       caseLine(found('a', { draftedAt: t(1), draftTemplateId: 'ask_reference', lastOutcome: null }))
-    ).toBe('Draft ready: asked for the reference number')
+    ).toBe('Nothing sent. Agent suggests: asked for the reference number')
     const sent = {
       actions: [
         { name: 'resendNote', executed: true },

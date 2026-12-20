@@ -1,15 +1,15 @@
 import type { InboxCase } from '@/db/support-inbox'
-import type { AgentReplyFlagReason, SupportCase, SupportCaseMessage } from '@/db/types'
 import { ACTION_LABELS, REQUEST_KIND_LABELS, templateLabel } from './labels'
-import { AGENT_SENDER } from './senders'
 import type { Outcome } from './types'
 
-export const INBOX_TABS = ['flagged', 'closed', 'gaps'] as const
+export const INBOX_TABS = ['flagged', 'open', 'patient', 'closed', 'gaps'] as const
 
 export type InboxTab = (typeof INBOX_TABS)[number]
 
 export const TAB_LABELS: Record<InboxTab, string> = {
   flagged: 'Flagged',
+  open: 'Open',
+  patient: 'Waiting on patient',
   closed: 'Closed',
   gaps: 'Knowledge gaps',
 }
@@ -30,7 +30,7 @@ const HAND_OFF_LABELS: readonly [RegExp, string][] = [
   [/^generated reply refused: banned promise/, "Reply blocked: promised something we can't"],
   [/^generated reply refused: forbidden phrase/, 'Reply blocked: mentioned a status not on record'],
   [/^generated reply refused: number/, 'Reply blocked: used a number not on record'],
-  [/^generated reply refused/, 'Reply blocked: draft was unusable'],
+  [/^generated reply refused/, 'Reply blocked: the written reply was unusable'],
   [/^patient replied to a team member$/, 'Patient replied to Jason'],
   [/clarifying question/, 'Still unclear after asking'],
   [/is below its threshold|by less than/, 'Unsure what the patient wants'],
@@ -48,15 +48,6 @@ const HAND_OFF_LABELS: readonly [RegExp, string][] = [
   [/submission|denial reason|denied followup/, 'Order status needs a look'],
 ]
 
-export const FLAG_REASON_LABELS: Record<AgentReplyFlagReason, string> = {
-  WRONG_INFO: 'Wrong info',
-  WRONG_TONE: 'Wrong tone',
-  SHOULD_HAND_OFF: 'Should have handed off',
-  OTHER: 'Other',
-  WORDING: 'Suggested wording',
-  EDITED: 'Edited before sending',
-}
-
 export function handOffLabel(reason: string): string {
   return HAND_OFF_LABELS.find(([pattern]) => pattern.test(reason))?.[1] ?? 'Needs a look'
 }
@@ -68,12 +59,6 @@ export function handOffReason(found: Pick<InboxCase, 'lastOutcome'>): string | n
 
 export function isUrgent(found: Pick<InboxCase, 'lastOutcome'>): boolean {
   return handOffReason(found) === 'emergency'
-}
-
-export function caseTag(found: { lastOutcome: unknown }): string | null {
-  const outcome = record(found.lastOutcome)
-  const tag = record(outcome?.workflow)?.tag ?? record(outcome?.intent)?.tag
-  return typeof tag === 'string' ? tag : null
 }
 
 function kindLabel(kind: unknown): string | null {
@@ -96,7 +81,7 @@ export function caseLine(
   if (reason && found.status !== 'WAITING_PATIENT') return `Needs a look: ${handOffLabel(reason)}`
   if (found.draftedAt) {
     const label = templateLabel(found.draftTemplateId)
-    return label ? `Draft ready: ${label}` : 'Draft ready'
+    return label ? `Nothing sent. Agent suggests: ${label}` : 'Nothing sent'
   }
   if (!outcome) return 'No reply from the agent yet'
   const done = (Array.isArray(outcome.actions) ? outcome.actions : []).flatMap((action) => {
@@ -141,58 +126,22 @@ export function isFlagged(found: InboxCase): boolean {
   )
 }
 
-export function flaggedCases(cases: InboxCase[]): InboxCase[] {
-  return cases.filter(isFlagged).sort(byUrgencyThenWait)
+export type ActiveTab = Exclude<InboxTab, 'closed' | 'gaps'>
+
+export function activeTab(found: InboxCase): ActiveTab {
+  if (isFlagged(found)) return 'flagged'
+  return found.status === 'WAITING_PATIENT' ? 'patient' : 'open'
+}
+
+export function bucketActive(cases: InboxCase[]): Record<ActiveTab, InboxCase[]> {
+  const buckets: Record<ActiveTab, InboxCase[]> = { flagged: [], open: [], patient: [] }
+  for (const found of cases) buckets[activeTab(found)].push(found)
+  buckets.flagged.sort(byUrgencyThenWait)
+  return buckets
 }
 
 export function waitingOnJason(cases: InboxCase[]): InboxCase[] {
   return cases.filter((found) => found.decisions > 0)
-}
-
-function outcomeAtOrBefore(
-  messages: SupportCaseMessage[],
-  index: number
-): Record<string, unknown> | null {
-  for (let at = index; at >= 0; at--) {
-    const outcome = record(messages[at].outcome)
-    if (outcome) return outcome
-  }
-  return null
-}
-
-export type FlaggedReply = {
-  messageId: string | null
-  replyBody: string
-  tag: string | null
-  templateId: string | null
-}
-
-export function flaggedReply(
-  supportCase: Pick<SupportCase, 'draftBody' | 'draftTemplateId'>,
-  messages: SupportCaseMessage[],
-  messageId: string | null
-): FlaggedReply | null {
-  const index =
-    messageId === null
-      ? messages.length - 1
-      : messages.findIndex(
-          (message) =>
-            message.id === messageId &&
-            message.direction === 'OUTBOUND' &&
-            message.writtenBy === null &&
-            message.from === AGENT_SENDER
-        )
-  const body = messageId === null ? supportCase.draftBody : messages[index]?.body
-  if (body === null || body === undefined || (messageId !== null && index < 0)) return null
-  const outcome = outcomeAtOrBefore(messages, index)
-  const fromOutcome = record(outcome?.reply)?.templateId
-  const stored = messageId === null ? supportCase.draftTemplateId : messages[index].templateId
-  return {
-    messageId,
-    replyBody: body,
-    tag: caseTag({ lastOutcome: outcome }),
-    templateId: stored ?? (typeof fromOutcome === 'string' ? fromOutcome : null),
-  }
 }
 
 export function storedOutcome(value: unknown): Outcome | null {

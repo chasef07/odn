@@ -7,10 +7,18 @@ import { Input } from '@/components/ui/input'
 import { Textarea } from '@/components/ui/textarea'
 import { sendTeamReply } from '@/app/admin/cases/actions'
 
-export function CaseReplyBox({ caseId, subject }: { caseId: string; subject: string }) {
+export function CaseReplyBox({
+  caseId,
+  subject,
+  initialBody = '',
+}: {
+  caseId: string
+  subject: string
+  initialBody?: string
+}) {
   const router = useRouter()
   const [title, setTitle] = useState(subject)
-  const [body, setBody] = useState('')
+  const [body, setBody] = useState(initialBody)
   const [pending, startTransition] = useTransition()
   const [error, setError] = useState<string | null>(null)
 

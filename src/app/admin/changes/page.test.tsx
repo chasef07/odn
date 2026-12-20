@@ -74,62 +74,51 @@ beforeEach(() => {
 })
 
 describe('Customer support issues', () => {
-  it('shows only pending decisions by default, with the patient’s message and honest buttons', async () => {
+  it('lists only pending doctor decisions, each with a Review link, like Pending reviews', async () => {
     const page = await render()
 
     expect(page.querySelector('h1')?.textContent).toBe('Customer support issues')
+    expect(page.textContent).toContain('1 issue waiting on the doctor')
     expect(
-      [...page.querySelectorAll('nav[aria-label="Changes tabs"] a')].map((a) => a.textContent)
+      [...page.querySelectorAll('nav[aria-label="Customer support issues tabs"] a')].map(
+        (a) => a.textContent
+      )
     ).toEqual(['To decide (1)', 'Activity'])
-    expect(page.textContent).toContain('summary dates')
-    expect(page.textContent).toContain('Please fix my dates.')
-    expect(page.textContent).not.toContain('We passed it to the doctor.')
-    expect([...page.querySelectorAll('button')].map((b) => b.textContent)).toEqual([
-      'Change dates and send new note',
-      'Deny and email patient',
-      'Ask patient for more info',
-    ])
-    expect(page.textContent).not.toContain('summary refund')
+    const rows = [...page.querySelectorAll('tbody tr')]
+    expect(rows).toHaveLength(1)
+    expect(rows[0].textContent).toContain('date change')
+    expect(rows[0].querySelector('a')?.getAttribute('href')).toBe('/admin/changes/review?id=dates')
+    expect(page.querySelector('a[href="/admin/changes/review"]')?.textContent).toBe(
+      'Review one at a time'
+    )
     expect(page.textContent).not.toContain('summary handoff')
-    expect(page.textContent).not.toContain('summary done')
   })
 
   it('lists decided and waiting requests on Activity, without hand-offs or buttons', async () => {
+    db.listDecidedChangeRequests.mockResolvedValue([
+      request('done', { status: 'APPROVED', decidedBy: 'doc', decidedAt: at }),
+      request('handled', { kind: 'REVIEW', status: 'APPROVED', decidedBy: 'doc', decidedAt: at }),
+    ])
     const page = await render('activity')
 
     expect(page.textContent).not.toContain('summary handoff')
+    expect(page.textContent).not.toContain('summary handled')
     expect(page.textContent).toContain('summary done')
     expect(page.textContent).toContain("Waiting on the patient's answer (1)")
     expect(page.textContent).toContain('summary refund')
     expect(page.textContent).not.toContain('summary dates')
-    expect(page.querySelectorAll('button')).toHaveLength(0)
+    expect([...page.querySelectorAll('button')].map((b) => b.textContent)).toEqual([
+      'Review one at a time',
+    ])
     expect(db.findSupportCase).not.toHaveBeenCalled()
   })
 
-  it('names the amount on the refund button and shows the order', async () => {
-    db.listChangeRequests.mockImplementation(async (status: string) =>
-      status === 'PENDING'
-        ? [request('refund', { kind: 'REFUND', submissionId: 'abcd1234-0000' })]
-        : []
-    )
-    db.findSubmissionById.mockResolvedValue({
-      id: 'abcd1234-0000',
-      patientFirstName: 'Pat',
-      patientLastName: 'Example',
-      status: 'APPROVED',
-      firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
-      lastDayOff: new Date('2026-12-02T00:00:00.000Z'),
-      paymentAmount: 2495,
-      stripeRefundId: null,
-    })
+  it('says when nothing waits on the doctor', async () => {
+    db.listChangeRequests.mockResolvedValue([request('handoff', { kind: 'REVIEW' })])
 
     const page = await render()
 
-    expect(page.textContent).toContain('Pat Example · #ABCD1234 · APPROVED')
-    expect([...page.querySelectorAll('button')].map((b) => b.textContent)).toEqual([
-      'Refund $24.95 and email patient',
-      'Deny and email patient',
-      'Ask patient for more info',
-    ])
+    expect(page.textContent).toContain('Nothing to decide')
+    expect(page.querySelector('a[href="/admin/changes/review"]')).toBeNull()
   })
 })

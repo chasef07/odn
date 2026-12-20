@@ -74,7 +74,7 @@ beforeEach(() => {
       status: 'WAITING_DOCTOR',
       lastOutcome: { toJason: { reason: 'emergency' }, actions: [] },
     }),
-    found('drafted', {
+    found('suggested', {
       status: 'WAITING_PATIENT',
       draftedAt: at,
       draftTemplateId: 'ask_reference',
@@ -105,21 +105,39 @@ describe('inbox page', () => {
     expect(paused?.getAttribute('title')).toContain('doctor@example.test')
   })
 
-  it('opens on Flagged with counts on its three tabs, and no draft mode link', async () => {
+  it('opens on Flagged with counts on its five tabs, and no draft label anywhere', async () => {
     const page = await render()
 
     const tabs = [...page.querySelectorAll('nav[aria-label="Inbox tabs"] a')].map(
       (a) => a.textContent
     )
-    expect(tabs).toEqual(['Flagged (2)', 'Closed (1)', 'Knowledge gaps (1)'])
-    expect(rows(page)).toEqual(['/admin/cases/urgent', '/admin/cases/drafted'])
+    expect(tabs).toEqual([
+      'Flagged (2)',
+      'Open (2)',
+      'Waiting on patient (1)',
+      'Closed (1)',
+      'Knowledge gaps (1)',
+    ])
+    expect(rows(page)).toEqual(['/admin/cases/urgent', '/admin/cases/suggested'])
     expect(page.textContent).toContain('URGENT')
     expect(page.textContent).toContain('Emergency')
     expect(page.querySelector('ul')?.textContent).not.toContain('emergency')
-    expect(page.textContent).toContain('Draft ready: asked for the reference number')
-    expect(page.textContent).toContain('Knowledge base')
-    expect(page.textContent).not.toContain('Draft mode')
-    expect(page.querySelector('a[href="/admin/inbox/drafts"]')).toBeNull()
+    expect(page.textContent).toContain(
+      'Nothing sent. Agent suggests: asked for the reference number'
+    )
+    expect(page.textContent).not.toMatch(/draft/i)
+    expect([...page.querySelectorAll('h1 + div a')].map((a) => a.getAttribute('href'))).toEqual([
+      '/admin/changes',
+      '/admin/inbox/knowledge',
+    ])
+  })
+
+  it('lists open cases and cases waiting on the patient on their own tabs', async () => {
+    expect(rows(await render({ tab: 'open' }))).toEqual([
+      '/admin/cases/doctor',
+      '/admin/cases/open',
+    ])
+    expect(rows(await render({ tab: 'patient' }))).toEqual(['/admin/cases/patient'])
   })
 
   it('shows the metrics strip for the chosen window', async () => {

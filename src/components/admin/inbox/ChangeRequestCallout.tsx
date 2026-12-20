@@ -3,9 +3,9 @@ import type { ReactNode } from 'react'
 import { SupportIssueButtons } from '@/components/admin/SupportIssueButtons'
 import type { ChangeRequest, Submission } from '@/db/types'
 import { dateOnlyFromUtcDate, formatDateOnlyRange, formatInstantET, instantOf } from '@/lib/dates'
-import { issueKind, type IssueKind } from '@/lib/email-agent/decisions'
+import { formatDollars, issueKind, type IssueKind } from '@/lib/email-agent/decisions'
 import { handOffLabel, requestChanges } from '@/lib/email-agent/inbox'
-import { RawDetails } from './AgentDetails'
+import { refundReasonLabel } from '@/lib/email-agent/labels'
 
 export type IssueOrder = Pick<
   Submission,
@@ -28,7 +28,18 @@ const ISSUE_TITLES: Record<IssueKind, string> = {
 
 export function refundLabel(order: IssueOrder | null): string | null {
   if (!order || order.stripeRefundId !== null || !order.paymentAmount) return null
-  return `Refund $${(order.paymentAmount / 100).toFixed(2)} and email patient`
+  return `Refund ${formatDollars(order.paymentAmount)} and email patient`
+}
+
+function headline(request: ChangeRequest): string {
+  if (request.kind !== 'REFUND') return request.summary
+  const proposed =
+    typeof request.proposed === 'object' &&
+    request.proposed !== null &&
+    !Array.isArray(request.proposed)
+      ? request.proposed
+      : {}
+  return `Refund request. Reason: ${refundReasonLabel(proposed.reason)}`
 }
 
 export function ChangeRequestCallout({
@@ -36,12 +47,14 @@ export function ChangeRequestCallout({
   note,
   patientMessage = null,
   showCaseLink = false,
+  nextHref = null,
   actions,
 }: {
   request: ChangeRequest
   note: IssueOrder | null
   patientMessage?: string | null
   showCaseLink?: boolean
+  nextHref?: string | null
   actions?: ReactNode
 }) {
   const kind = issueKind(request.kind)
@@ -69,13 +82,13 @@ export function ChangeRequestCallout({
           {formatInstantET(instantOf(request.createdAt))}
         </span>
       </div>
-      <p className="font-medium">{request.summary}</p>
+      <p className="font-medium">{headline(request)}</p>
       {kind === 'handOff' && (
         <p className="text-muted-foreground mb-2 text-sm">{handOffLabel(request.reason)}</p>
       )}
       {patientMessage && (
         <section aria-label="Patient's message" className="my-3">
-          <p className="text-muted-foreground mb-1 text-xs">Patient wrote</p>
+          <p className="text-muted-foreground mb-1 text-xs">Patient&apos;s latest message</p>
           <p className="border-l-2 pl-3 text-sm whitespace-pre-wrap">{patientMessage}</p>
         </section>
       )}
@@ -89,7 +102,7 @@ export function ChangeRequestCallout({
               dateOnlyFromUtcDate(note.firstDayOff),
               dateOnlyFromUtcDate(note.lastDayOff)
             )}
-            {note.paymentAmount ? ` · paid $${(note.paymentAmount / 100).toFixed(2)}` : ''}
+            {note.paymentAmount ? ` · paid ${formatDollars(note.paymentAmount)}` : ''}
             {note.stripeRefundId !== null ? ' · already refunded' : ''}
           </p>
         </section>
@@ -120,7 +133,6 @@ export function ChangeRequestCallout({
           </tbody>
         </table>
       )}
-      <RawDetails value={{ reason: request.reason, proposed: request.proposed }} />
       <div className="mb-3 flex flex-wrap gap-4 text-sm">
         {request.submissionId && (
           <Link href={`/admin/search/${request.submissionId}`} className="underline">
@@ -139,6 +151,7 @@ export function ChangeRequestCallout({
           kind={kind}
           refundLabel={refund}
           canAskForInfo={request.status === 'PENDING'}
+          nextHref={nextHref}
         />
       )}
     </article>

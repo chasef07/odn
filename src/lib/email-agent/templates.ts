@@ -212,11 +212,15 @@ export const TEMPLATES = {
     status: DRAFT,
   },
   decision_refund_issued: {
-    body: 'We have issued your refund and voided the note.',
+    body: 'The doctor reviewed your request and we have issued a refund of {amount} to your original payment method. Your note is now voided and can no longer be verified.',
     status: DRAFT,
   },
   decision_refund_declined: {
     body: 'The doctor reviewed your request and is not able to issue a refund for it. Your note stays valid. We apologize for any inconvenience.',
+    status: DRAFT,
+  },
+  decision_question_declined: {
+    body: 'The doctor reviewed your request and is not able to help with it. We apologize for any inconvenience.',
     status: DRAFT,
   },
   decision_doctor_answer: {

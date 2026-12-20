@@ -6,10 +6,9 @@ answers every email to hello@, 24 hours a day, 7 days a week, and sends its repl
 There are two places to work:
 
 - **Customer support issues** is Jason's queue: refunds, date changes and questions only the
-  doctor can answer. Open it from the admin dashboard (**Customer support issues**, with a count),
-  at `/admin/changes`.
-- **Inbox** (`/admin/inbox`) is Acuity's internal view: what the agent flagged, closed cases and
-  knowledge gaps.
+  doctor can answer. It sits beside **Pending Reviews** on the admin dashboard, with a count, at
+  `/admin/changes`.
+- **Inbox** (`/admin/inbox`) is Acuity's internal view of every case.
 
 ## What the agent sends on its own
 
@@ -20,46 +19,46 @@ includes:
   for the doctor.
 - Answers from the knowledge base.
 - The questions and templates of its workflows, for example asking for the correct dates.
-- Telling the patient a refund or date change was passed to the doctor.
+- The holding reply for a refund, a date change or a question for the doctor ("we've passed your
+  request to the doctor"). The request then waits in Customer support issues.
 - **Emergencies**: the emergency reply goes out at once and the case is flagged.
 
-When the agent is unsure, it sends nothing. The case goes to **Flagged** in the Inbox, with the
-reply it would have sent kept as a draft on the case.
+When the agent is unsure, or nothing fits, it sends nothing. The case goes to **Flagged** in the
+Inbox. The reply the agent would have written is shown on the case as a note for the team only;
+the patient never sees it.
 
-Refunds and date changes always wait for Jason. The agent never refunds or changes a note itself,
-and never promises either.
+The agent never refunds or changes a note itself, and never promises either.
 
 ## Customer support issues (Jason)
 
-One card per request. Each card shows the patient's message, the order (name, reference, status,
-dates, amount paid), the change asked for, and links to the intake form and the case. Every button
-does exactly what it says, then emails the patient, and the request leaves the queue.
+It works like Pending Reviews. The list shows each request waiting on the doctor, with a
+**Review** button, and **Review one at a time** opens them in turn. Each one shows the patient's
+latest message, the order (name, reference, status, dates, amount paid), the change asked for, and
+links to the intake form and the case. Next to each button is what it will do, in plain words.
 
-**Refund request**
+| Button | Refund request                                                                                                          | Date change request                                                                                                              | Question for the doctor                                          |
+| ------ | ----------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| ✓      | **Refund $<amount> and email patient**: asks you to confirm the amount, then refunds through Stripe and voids the note. | **Change dates and send new note**: reissues the note with the new dates (the old note stops verifying) and emails the new note. | **Send answer to patient**: type the doctor's answer.            |
+| ✗      | **Deny and email patient**: no refund; the note stays valid.                                                            | **Deny and email patient**: the note stays as it is.                                                                             | **Decline and email patient**: the doctor cannot help with this. |
+| ?      | **Ask patient for more info**: a prewritten message you can edit.                                                       | Same.                                                                                                                            | Same.                                                            |
 
-- **Refund $<amount> and email patient**: asks you to confirm, then refunds the payment through
-  Stripe, voids the note, and emails the patient that the refund was issued. It cannot be undone.
-  If no refundable payment is linked to the request, the card says so and the button is not shown.
-- **Deny and email patient**: tells the patient the doctor cannot issue a refund for this request.
-- **Ask patient for more info**: write your question; it is emailed to the patient. Their answer
-  brings the request back to your queue.
+After ✓ or ✗, exactly one reply goes to the patient in their original email thread and the case
+closes. A refund sends no other email. A date change also emails the new note itself, as every
+reissued note does.
 
-**Date change request** (wrong dates or an extension)
+After ?, the case waits on the patient. Their answer comes back to this queue, and the agent tells
+them the doctor has it.
 
-- **Change dates and send new note**: reissues the note with the new dates (a new note number and
-  QR code; the old note stops verifying), emails the new note, and tells the patient it is on its
-  way.
-- **Deny and email patient**: tells the patient the dates cannot be changed.
-- **Ask patient for more info**: as above.
-
-**Question for the doctor** (a diagnosis request, an answer to your maybe question, a form)
-
-- Type your answer and click **Send answer to patient**.
-
-If a button fails, the card shows why and nothing is sent. If the decision is saved but the email
-does not go out, the card says so and the reply waits as a draft on the case.
+If a button fails, it says why and nothing is sent. If the decision is saved but the email does
+not go out, it says so: send the reply from the case page.
 
 The **Activity** tab lists requests waiting on the patient's answer and the ones decided recently.
+
+## When a closed case gets a new email
+
+A closed case reopens only when the patient asks for something, for example "still waiting" or a
+new request. A plain thank-you or "got it" is recorded on the case, gets no reply, and the case
+stays closed. The agent's decision model judges which one it is.
 
 ## The pause button
 
@@ -67,56 +66,50 @@ The **Pause the agent** button is at the top right of the Inbox. Hover over it t
 paused or resumed the agent, and when.
 
 - **Pause the agent** stops every automatic email and every automatic change at once, the
-  emergency reply included. While it is paused the agent still reads new emails and writes a
-  reply for each one, but keeps it as a draft and flags the case.
+  emergency reply included. While it is paused the agent still reads new emails, and each one
+  goes to Flagged with the agent's suggested reply as a note.
 - **Resume the agent** turns it back on.
 
 Use it any time something looks wrong. It is safe: pausing never loses an email. While paused,
-check **Flagged** for emergencies and send their replies yourself. Jason's buttons in Customer
-support issues still send, because a person pressed them.
+check **Flagged** for emergencies and reply to them yourself. Jason's buttons in Customer support
+issues still send, because a person pressed them.
 
 ## The Inbox tabs (Acuity)
 
-| Tab                | What is in it                                                                                                                                    |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Flagged**        | Cases the agent did not send or could not resolve: emergencies, hand-offs, replies it held as drafts, and cases someone took over. Urgent first. |
-| **Closed**         | Finished cases. Search works here too.                                                                                                           |
-| **Knowledge gaps** | Questions the agent could not answer from the knowledge base.                                                                                    |
+| Tab                    | What is in it                                                                                                                                    |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Flagged**            | Cases the agent did not answer or could not resolve: emergencies, hand-offs, replies it did not send, and cases someone took over. Urgent first. |
+| **Open**               | Cases the agent is handling, including requests waiting on Jason.                                                                                |
+| **Waiting on patient** | Cases where we asked the patient something.                                                                                                      |
+| **Closed**             | Finished cases. Search works here too.                                                                                                           |
+| **Knowledge gaps**     | Questions the agent could not answer from the knowledge base.                                                                                    |
 
 Each row says in plain words what is waiting, for example "Needs a look: Unsure what the patient
-wants" or "Draft ready: asked a clarifying question". Click a row to open the case.
+wants" or "Nothing sent. Agent suggests: asked a clarifying question". Click a row to open the
+case.
 
-The strip above the tabs shows how many cases the agent closed without help, how many are open,
-how many are waiting on Jason, and how many emails came in by topic.
-
-**Knowledge base** (link at the top of the Inbox) lists the saved answers, where you can edit or
-turn them off.
+The links at the top of the Inbox are **Customer support issues**, **Knowledge base** and the
+pause button. The strip above the tabs shows how many cases the agent closed without help, how
+many are open, how many are waiting on Jason, and how many emails came in by topic.
 
 ## A case page
 
 A case page shows, from top to bottom:
 
-1. **Your decision**, if a request is waiting on Jason, with the same buttons as Customer support
-   issues.
-2. **Draft reply awaiting Send**, if the agent held a reply.
+1. **Waiting on a decision**, if a request is waiting on Jason, with the same buttons as Customer
+   support issues.
+2. **Nothing was sent. The agent suggests…**, if the agent held a reply. Only the team sees it. It
+   is copied into the reply box, so you can edit and send it, or write your own.
 3. **Conversation**: every email in and out, oldest first.
 4. On the right, the **Patient** panel: the patient's other email addresses and phone numbers,
    their other open tickets (email and text), and their orders with status and dates.
 
-Under each email the agent handled is a collapsed **Agent details** line, showing how the agent
-read the email. You never need it to do your job.
+Under each email the agent handled is a collapsed **What the agent did** line, in plain words.
 
-## Sending or editing a held draft
+If a red note says the suggestion claims something happened (for example "we resent your note")
+that the agent did not do, do that step on the order first, or change the reply.
 
-1. Read the draft. The heading says what kind of reply it is.
-2. If a red **Before you send** note is shown, the reply says something happened (for example "we
-   resent your note") that the agent did not do. Do that step on the order first, or change the
-   reply.
-3. Edit the text if you want to, then click **Send**. Or click **Discard** and write your own
-   reply under **Reply as Jason**.
-
-Once anyone on the team has replied to a patient, the agent stops sending on that case: it only
-writes drafts there.
+Once anyone on the team has replied to a patient, the agent stops sending on that case.
 
 ## Knowledge gaps
 
@@ -126,12 +119,6 @@ the knowledge base**.
 - Write the answer the agent should give and click **Save to knowledge base**. The agent uses it
   for every patient from then on. Then reply to this patient yourself.
 - Or click **Resolve without an answer** if it should not go in the knowledge base.
-
-## Flag and Suggest wording
-
-Under every agent reply there are two buttons: **Flag this reply** (pick what was wrong and add a
-note) and **Suggest wording** (rewrite it the way you would have). Acuity reads them and updates
-the templates.
 
 ## Closing a case
 

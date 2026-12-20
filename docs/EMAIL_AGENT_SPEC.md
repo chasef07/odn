@@ -46,19 +46,19 @@ Across all threads: 285 auto (28%), 573 need a queue item for Jason (55%), 178 n
 
 ## 2. Decisions already made
 
-| Decision      | Choice                                                                                                                                                                                                                               |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Where it is   | This repo, same Next.js app, same database, same Cloud Run services.                                                                                                                                                                 |
-| Design        | Decision models classify, code decides and acts, an LLM only reads details out and writes free text (section 3). There is no open-ended agent loop.                                                                                  |
-| Classifier    | Telnyx decision models (`telnyx/decision-flash`, `telnyx/decision-pro`), covered by our Telnyx BAA and credits. Same question types as the JEV judges in abita_s2s.                                                                  |
-| LLM           | Vercel AI SDK v7 (`ai`), already used by the data agent in `src/lib/agent`, on Telnyx inference, covered by our BAA (to confirm it covers inference).                                                                                |
-| Launch mode   | Live, auto-send, no draft mode. A reply the agent is confident in sends at once. When it is unsure it sends nothing and the case goes to **Flagged** for Acuity. The global pause holds every automatic send as a draft on the case. |
-| Support cases | Email and SMS share one support case model.                                                                                                                                                                                          |
-| Approver      | Jason is the only approver. Refunds and date changes always wait for him in **Customer support issues**; the agent never offers or promises either. It collects what he needs and queues the request.                                |
-| Hours         | Support runs 24/7. The agent replies at any hour and never adds an offline line.                                                                                                                                                     |
-| Agent scope   | Approved FAQs plus approved workflows. Anything else is flagged for a human.                                                                                                                                                         |
-| SMS           | Stays the existing menu bot. We only add what the client spec asks: linking SMS and email cases, and closing one when the other resolves.                                                                                            |
-| Under 18      | A note for a minor is reissued in the parent or guardian format once the guardian authorizes.                                                                                                                                        |
+| Decision      | Choice                                                                                                                                                                                                                                  |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Where it is   | This repo, same Next.js app, same database, same Cloud Run services.                                                                                                                                                                    |
+| Design        | Decision models classify, code decides and acts, an LLM only reads details out and writes free text (section 3). There is no open-ended agent loop.                                                                                     |
+| Classifier    | Telnyx decision models (`telnyx/decision-flash`, `telnyx/decision-pro`), covered by our Telnyx BAA and credits. Same question types as the JEV judges in abita_s2s.                                                                     |
+| LLM           | Vercel AI SDK v7 (`ai`), already used by the data agent in `src/lib/agent`, on Telnyx inference, covered by our BAA (to confirm it covers inference).                                                                                   |
+| Launch mode   | Live, auto-send, no draft mode. A reply the agent is confident in sends at once. When it is unsure it sends nothing and the case goes to **Flagged** for Acuity. The global pause holds every automatic send; the case goes to Flagged. |
+| Support cases | Email and SMS share one support case model.                                                                                                                                                                                             |
+| Approver      | Jason is the only approver. Refunds and date changes always wait for him in **Customer support issues**; the agent never offers or promises either. It collects what he needs and queues the request.                                   |
+| Hours         | Support runs 24/7. The agent replies at any hour and never adds an offline line.                                                                                                                                                        |
+| Agent scope   | Approved FAQs plus approved workflows. Anything else is flagged for a human.                                                                                                                                                            |
+| SMS           | Stays the existing menu bot. We only add what the client spec asks: linking SMS and email cases, and closing one when the other resolves.                                                                                               |
+| Under 18      | A note for a minor is reissued in the parent or guardian format once the guardian authorizes.                                                                                                                                           |
 
 ## 3. How it works: classify, then run a workflow
 
@@ -151,7 +151,9 @@ Twenty-one options is a lot for one `choice`. If the test on last week's labels 
 
 ### Hours and sending
 
-Support runs 24/7, so there are no business hours and no offline line. The agent sends a reply at once when it is confident: note status and resends, knowledge-base answers, workflow questions and templates, acknowledgements of a queued request, and the emergency reply. It sends nothing, and the case goes to **Flagged** with the reply held as a draft, when it is unsure: a hand-off, a clarifying question after an unsure classification, an action it did not run, a case someone on the team has written on or taken over. The global **Pause the agent** button holds every automatic send, the emergency reply included, as a draft. `draftsReply` in `src/lib/email-agent/cases.ts` is the one rule.
+Support runs 24/7, so there are no business hours and no offline line. The agent sends a reply at once when it is confident: note status and resends, knowledge-base answers, workflow questions and templates, acknowledgements of a queued request, and the emergency reply. It sends nothing, and the case goes to **Flagged**, when it is unsure or nothing fits: a hand-off, a clarifying question after an unsure classification, an action it did not run, a case someone on the team has written on or taken over. The reply it would have written is kept on the case as a note only the team sees, never called a draft. The global **Pause the agent** button holds every automatic send, the emergency reply included. `draftsReply` in `src/lib/email-agent/cases.ts` is the one rule.
+
+A closed case reopens only when the patient asks for something, such as "still waiting" or a new request. When the decision model reads the new message as only a thank-you or an acknowledgement (`ACKNOWLEDGEMENT_QUESTION`, at or above `ACKNOWLEDGES_THRESHOLD` in `src/lib/email-agent/pipeline.ts`), the message is recorded, nothing is sent, and the case stays closed.
 
 ## 4. Request catalog
 
@@ -184,11 +186,14 @@ Support runs 24/7, so there are no business hours and no offline line. The agent
 | Employer verification voice                               | Flag             | Out of scope for v1.                                                                                                                                                                                   |
 | Anything else, technical problems, suspected altered note | Flag             | Acknowledges receipt and flags.                                                                                                                                                                        |
 
-Jason decides each queued item on **Customer support issues** (`/admin/changes`). Every button does what its label says and then emails the patient in their Gmail thread through the normal send path; the request then leaves the queue:
+Jason decides each queued item on **Customer support issues** (`/admin/changes`), which works like the pending review queue: a list with a **Review** button per request, and a one-at-a-time screen (`/admin/changes/review`). On arrival the agent has already sent the holding reply. Each request offers ✓, ✗ and ?, with what each does written beside it. ✓ and ✗ send exactly one email in the patient's original Gmail thread, through the normal send path, and then close the case:
 
-- Refund: **Refund $<amount> and email patient** refunds through the existing Stripe refund path (`denyAndRefund`, reason `Refund (Customer)`, which also voids the note and sends the refund-processed email), then sends "We have issued your refund and voided the note." **Deny and email patient** sends the refund-declined template. **Ask patient for more info** emails Jason's question.
-- Date change or extension: **Change dates and send new note** reissues the note with the new dates (new MRN and QR code, old one revoked, note emailed), then sends "The doctor is sending an updated note now." **Deny and email patient** sends the dates-declined template. **Ask patient for more info** emails Jason's question.
-- Question for the doctor (diagnosis, an answer to his maybe question, a form): Jason types an answer and it is sent.
+- Refund: ✓ **Refund $<amount> and email patient** asks to confirm the amount, then refunds through the existing Stripe refund path (`denyAndRefund`, reason `Refund (Customer)`, which voids the note) without the separate refund-processed email or text, and sends "we have issued a refund of $<amount>". ✗ **Deny and email patient** sends the refund-declined template.
+- Date change or extension: ✓ **Change dates and send new note** reissues the note with the new dates (new MRN and QR code, old one revoked, the new note emailed as every reissue is), then sends "The doctor is sending an updated note now." ✗ **Deny and email patient** sends the dates-declined template.
+- Question for the doctor (diagnosis, an answer to his maybe question, a form): ✓ Jason types an answer and it is sent. ✗ **Decline and email patient** sends the question-declined template.
+- ? **Ask patient for more info** opens a prewritten message Jason can edit, emails it, and the case waits on the patient.
+
+Hand-offs (REVIEW requests) are not in Jason's queue; they are in the Inbox under Flagged.
 
 When the patient answers a question, the request comes back to his queue. When a change is declined and the patient then asks for a refund, that refund still goes to Jason's queue. This differs from the client doc, which says to refund without approval; the decision in section 2 wins.
 
@@ -269,9 +274,9 @@ Form PDFs are the first files we store. They need a private GCS bucket. Open que
 
 Agent-related:
 
-- **Customer support issues** (Jason): works like the pending review queue, with a button and count on the dashboard. One card per request: the patient's message, the order, the requested change and the intake form link. The buttons are listed in section 4; each runs the action, then emails the patient.
+- **Customer support issues** (Jason): works like the pending review queue, with a button and count on the dashboard. A list like pending reviews, then one request at a time: the patient's latest message, the order, the requested change and the intake form link. The buttons are listed in section 4; each runs the action, then emails the patient once.
 - **Forms**: the PDF, the email thread, prefilled patient basics. Jason completes the form, uploads it, and marks it sent to the patient and employer; it is emailed through Resend.
-- **Inbox** (Acuity's internal view): **Flagged** (everything the agent did not send or could not resolve, urgent first), **Closed**, **Knowledge gaps**, the **Pause the agent** button and the knowledge base.
+- **Inbox** (Acuity's internal view): **Flagged** (everything the agent did not send or could not resolve, urgent first), **Open**, **Waiting on patient**, **Closed**, **Knowledge gaps**, and links to Customer support issues, the knowledge base and the **Pause the agent** button.
 - **Case page**: the conversation across email and SMS, the agent's actions, the pause button, and a reply box.
 
 Independent of the agent, can ship first:

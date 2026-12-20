@@ -27,8 +27,8 @@ import {
   todayET,
 } from '@/lib/dates'
 import {
+  bucketActive,
   caseLine,
-  flaggedCases,
   INBOX_TABS,
   isUrgent,
   parseTab,
@@ -63,9 +63,11 @@ export default async function InboxPage({ searchParams }: { searchParams: Search
       tagVolume(since),
       agentPause(),
     ])
-  const flagged = flaggedCases(active)
+  const buckets = bucketActive(active)
   const counts: Record<InboxTab, number> = {
-    flagged: flagged.length,
+    flagged: buckets.flagged.length,
+    open: buckets.open.length,
+    patient: buckets.patient.length,
     closed: closedCount,
     gaps: gaps.length,
   }
@@ -141,7 +143,7 @@ export default async function InboxPage({ searchParams }: { searchParams: Search
       {tab === 'gaps' ? (
         <GapList gaps={gaps} />
       ) : (
-        <CaseList cases={tab === 'closed' ? closed : flagged} at={at} />
+        <CaseList cases={tab === 'closed' ? closed : buckets[tab]} at={at} />
       )}
       {tab === 'closed' && closedCount > closed.length && (
         <p className="text-muted-foreground mt-3 text-sm">

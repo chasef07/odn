@@ -11,12 +11,15 @@ import { adminAction, type AdminSession } from '@/lib/admin-session'
 import { dateOnlyFromUtcDate, now, parseDateOnly } from '@/lib/dates'
 import { deliverApprovalEmail } from '@/lib/email'
 import { reissueNote } from '@/lib/email-agent/actions/reissue-note'
-import { AGENT_SENDER, replySubject, stepAfterDraft } from '@/lib/email-agent/cases'
+import { AGENT_SENDER, replySubject } from '@/lib/email-agent/cases'
 import {
   allowsAction,
+  formatDollars,
   ISSUE_ACTIONS,
+  issueKind,
   issueReply,
   issueTransition,
+  stepAfterDecision,
   takesText,
   type IssueAction,
 } from '@/lib/email-agent/decisions'
@@ -37,13 +40,13 @@ export const resolveIssue = adminAction(
   async (admin, requestId: string, action: IssueAction, text = ''): Promise<IssueResult> => {
     const parsed = actionSchema.safeParse(action)
     if (!parsed.success) return { ok: false, error: 'Unknown action' }
-    const written = takesText(parsed.data) ? textSchema.safeParse(text) : null
-    if (written && !written.success) return { ok: false, error: written.error.issues[0].message }
     const request = await findChangeRequest(requestId)
     if (!request) return { ok: false, error: 'Not updated: the request was not found' }
     if (!allowsAction(request.kind, parsed.data)) {
       return { ok: false, error: 'That action does not fit this request' }
     }
+    const written = takesText(request.kind, parsed.data) ? textSchema.safeParse(text) : null
+    if (written && !written.success) return { ok: false, error: written.error.issues[0].message }
     if (!isUndecided(request.status)) {
       return { ok: false, error: 'Not updated: this request was already decided. Reload the page' }
     }
@@ -51,7 +54,7 @@ export const resolveIssue = adminAction(
     const effect = await runEffect(parsed.data, request, admin)
     if (!effect.ok) return effect
 
-    const reply = issueReply(request.kind, parsed.data, written?.data ?? '')
+    const reply = issueReply(request.kind, parsed.data, written?.data ?? '', effect.refunded)
     const firstSubject = (await listCaseMessages(request.caseId))[0]?.subject ?? ''
     const at = now()
     const decided = await decideChangeRequest(
@@ -78,37 +81,46 @@ export const resolveIssue = adminAction(
       body: reply.text,
       sentBy: admin.email,
       tag: null,
-      step: stepAfterDraft(reply.templateId, await listCaseChangeRequests(request.caseId)),
+      step: stepAfterDecision(parsed.data, await listCaseChangeRequests(request.caseId)),
     })
     revalidateIssue(request.caseId)
     if (!sent.ok) {
       return {
         ok: false,
-        error: `Decision saved, but the email to the patient was not sent: ${sent.error}. It waits as a draft on the case.`,
+        error: `Decision saved, but the email to the patient was not sent: ${sent.error}. Send it from the case page.`,
       }
     }
     return { ok: true }
   }
 )
 
-type Effect = { ok: true; did: string | null } | { ok: false; error: string }
+type Effect =
+  { ok: true; did: string | null; refunded: string | null } | { ok: false; error: string }
 
 async function runEffect(
   action: IssueAction,
   request: ChangeRequest,
   admin: AdminSession
 ): Promise<Effect> {
-  if (action === 'refund') {
+  if (action !== 'approve') return { ok: true, did: null, refunded: null }
+  const kind = issueKind(request.kind)
+  if (kind === 'refund') {
     if (!request.submissionId) return { ok: false, error: 'No order is linked to this request' }
+    const order = await findSubmissionById(request.submissionId)
+    if (!order?.paymentAmount) return { ok: false, error: 'No payment is linked to this request' }
     const refunded = await refundForCustomer(request.submissionId, admin.doctorId, now())
     if (!refunded.success) return { ok: false, error: refunded.error ?? 'The refund failed' }
-    return { ok: true, did: 'The refund was issued' }
+    return {
+      ok: true,
+      did: 'The refund was issued',
+      refunded: formatDollars(order.paymentAmount),
+    }
   }
-  if (action === 'changeDates') {
+  if (kind === 'dates') {
     const changed = await changeDates(request)
-    return changed.ok ? { ok: true, did: 'The new note was sent' } : changed
+    return changed.ok ? { ok: true, did: 'The new note was sent', refunded: null } : changed
   }
-  return { ok: true, did: null }
+  return { ok: true, did: null, refunded: null }
 }
 
 async function changeDates(request: ChangeRequest): Promise<Done> {

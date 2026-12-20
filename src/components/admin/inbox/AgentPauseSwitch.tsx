@@ -28,7 +28,7 @@ export function AgentPauseSwitch({ paused, byline }: { paused: boolean; byline: 
         onClick={toggle}
         title={[
           paused
-            ? 'Paused: every reply waits as a draft, emergency replies included.'
+            ? 'Paused: nothing is sent, emergency replies included. Each new email goes to Flagged.'
             : 'Stops every automatic email and action, emergency replies included.',
           byline,
         ]

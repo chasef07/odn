@@ -6,6 +6,7 @@ import type { IntentTag } from '@/lib/email-agent/classify'
 import { maybeOnlyUpdatesPatient } from '@/lib/maybe-reasons'
 import type { NoteStatusExtraction } from '../extract'
 import { squash, type RequestDetails } from '../extract-request'
+import { refundReasonLabel } from '../labels'
 import { renderTemplate, type TemplateId } from '../templates'
 import type {
   CaseRequest,
@@ -288,7 +289,7 @@ function refund(request: Request): WorkflowResult {
   return queue(request, reply, {
     kind: 'REFUND',
     proposed: { reason: refundReason, details: refundDetails },
-    summary: `Refund request: ${refundReason}`,
+    summary: `Refund request: ${refundReasonLabel(refundReason)}`,
     reason: 'patient asked for a refund',
   })
 }

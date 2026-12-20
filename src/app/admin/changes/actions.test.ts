@@ -64,6 +64,7 @@ beforeEach(() => {
   m.mail.mockResolvedValue({ ok: true })
   m.findSubmission.mockResolvedValue({
     id: 'sub_1',
+    paymentAmount: 2495,
     firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
     lastDayOff: new Date('2026-12-02T00:00:00.000Z'),
   })
@@ -71,8 +72,8 @@ beforeEach(() => {
 })
 
 describe('resolveIssue', () => {
-  it('refunds through the existing refund path, records the approval and emails the patient', async () => {
-    expect(await resolveIssue('req_1', 'refund')).toEqual({ ok: true })
+  it('refunds through the existing refund path, records the approval, emails the patient once and closes the case', async () => {
+    expect(await resolveIssue('req_1', 'approve')).toEqual({ ok: true })
 
     expect(m.refund).toHaveBeenCalledWith('sub_1', 'doctor_123', expect.any(Date))
     const [transition, id, decision, draft] = m.decide.mock.calls[0]
@@ -84,6 +85,7 @@ describe('resolveIssue', () => {
     expect(draft).toMatchObject({
       subject: 'Re: Refund please',
       templateId: 'decision_refund_issued',
+      body: expect.stringContaining('a refund of $24.95'),
     })
     expect(m.mail).toHaveBeenCalledWith('case_1', {
       at: expect.any(Date),
@@ -100,7 +102,7 @@ describe('resolveIssue', () => {
   it('records nothing and sends nothing when the refund fails', async () => {
     m.refund.mockResolvedValue({ success: false, error: 'Failed to process refund: card' })
 
-    expect(await resolveIssue('req_1', 'refund')).toEqual({
+    expect(await resolveIssue('req_1', 'approve')).toEqual({
       ok: false,
       error: 'Failed to process refund: card',
     })
@@ -108,12 +110,22 @@ describe('resolveIssue', () => {
     expect(m.mail).not.toHaveBeenCalled()
   })
 
+  it('refuses a refund with no payment on the order', async () => {
+    m.findSubmission.mockResolvedValue({ id: 'sub_1', paymentAmount: null })
+
+    expect(await resolveIssue('req_1', 'approve')).toEqual({
+      ok: false,
+      error: 'No payment is linked to this request',
+    })
+    expect(m.refund).not.toHaveBeenCalled()
+  })
+
   it('reissues the note with the requested dates, keeping the day that does not change', async () => {
     m.findRequest.mockResolvedValue(
       request({ kind: 'EXTENSION', proposed: { lastDay: '2026-12-04' } })
     )
 
-    expect(await resolveIssue('req_1', 'changeDates')).toEqual({ ok: true })
+    expect(await resolveIssue('req_1', 'approve')).toEqual({ ok: true })
     expect(m.reissue).toHaveBeenCalledWith(
       {
         submissionId: 'sub_1',
@@ -128,7 +140,7 @@ describe('resolveIssue', () => {
   it('refuses dates that run backwards, without touching the note', async () => {
     m.findRequest.mockResolvedValue(request({ kind: 'DATES', proposed: { lastDay: '2026-11-20' } }))
 
-    expect(await resolveIssue('req_1', 'changeDates')).toEqual({
+    expect(await resolveIssue('req_1', 'approve')).toEqual({
       ok: false,
       error: 'The last day is before the first day',
     })
@@ -145,6 +157,7 @@ describe('resolveIssue', () => {
     m.findRequest.mockResolvedValue(request({ kind: 'DATES' }))
     await resolveIssue('req_1', 'deny')
     expect(m.decide.mock.calls[1][3]).toMatchObject({ templateId: 'decision_dates_declined' })
+    expect(m.mail.mock.calls[1][1].step).toBe('close')
   })
 
   it('emails Jason’s question and waits on the patient', async () => {
@@ -165,12 +178,16 @@ describe('resolveIssue', () => {
   it('sends Jason’s answer to a question for the doctor', async () => {
     m.findRequest.mockResolvedValue(request({ kind: 'FORM' }))
 
-    expect(await resolveIssue('req_1', 'answer', 'We cannot complete that form.')).toEqual({
+    expect(await resolveIssue('req_1', 'approve', 'We cannot complete that form.')).toEqual({
       ok: true,
     })
     expect(m.decide.mock.calls[0][3]).toMatchObject({
       templateId: 'decision_doctor_answer',
       body: expect.stringContaining('We cannot complete that form.'),
+    })
+    expect(await resolveIssue('req_1', 'approve', '')).toEqual({
+      ok: false,
+      error: 'Write the message for the patient',
     })
   })
 
@@ -183,18 +200,18 @@ describe('resolveIssue', () => {
   })
 
   it('refuses an action that does not fit, an unknown one, or a decided request', async () => {
-    expect(await resolveIssue('req_1', 'changeDates')).toEqual({
+    expect(await resolveIssue('req_1', 'handled')).toEqual({
       ok: false,
       error: 'That action does not fit this request',
     })
-    expect(await resolveIssue('req_1', 'apply' as 'refund')).toEqual({
+    expect(await resolveIssue('req_1', 'apply' as 'approve')).toEqual({
       ok: false,
       error: 'Unknown action',
     })
     m.findRequest.mockResolvedValue(request({ status: 'APPROVED' }))
-    expect(await resolveIssue('req_1', 'refund')).toMatchObject({ ok: false })
+    expect(await resolveIssue('req_1', 'approve')).toMatchObject({ ok: false })
     m.findRequest.mockResolvedValue(null)
-    expect(await resolveIssue('req_1', 'refund')).toEqual({
+    expect(await resolveIssue('req_1', 'approve')).toEqual({
       ok: false,
       error: 'Not updated: the request was not found',
     })
@@ -205,27 +222,27 @@ describe('resolveIssue', () => {
   it('says the refund went through when the request moved underneath it', async () => {
     m.decide.mockResolvedValue({ ok: false, refusal: { reason: 'status', status: 'APPROVED' } })
 
-    expect(await resolveIssue('req_1', 'refund')).toEqual({
+    expect(await resolveIssue('req_1', 'approve')).toEqual({
       ok: false,
       error: 'The refund was issued, but the request was not updated: the status is APPROVED',
     })
     expect(m.mail).not.toHaveBeenCalled()
   })
 
-  it('keeps the reply as a draft and says so when the email does not go out', async () => {
+  it('says so when the email does not go out', async () => {
     m.mail.mockResolvedValue({ ok: false, error: 'Not sent: Gmail refused it (400)' })
 
     expect(await resolveIssue('req_1', 'deny')).toEqual({
       ok: false,
       error:
-        'Decision saved, but the email to the patient was not sent: Not sent: Gmail refused it (400). It waits as a draft on the case.',
+        'Decision saved, but the email to the patient was not sent: Not sent: Gmail refused it (400). Send it from the case page.',
     })
   })
 
   it('redirects a visitor who is not an admin', async () => {
     m.getSession.mockResolvedValue(null)
 
-    await expect(resolveIssue('req_1', 'refund')).rejects.toThrow('redirected')
+    await expect(resolveIssue('req_1', 'approve')).rejects.toThrow('redirected')
     expect(m.refund).not.toHaveBeenCalled()
   })
 })

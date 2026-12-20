@@ -31,6 +31,7 @@ function render(id: TemplateId): string {
     answer: 'A',
     reference: '#A1B2C3D4',
     email: 'pat@example.com',
+    amount: '$24.95',
   }).text
 }
 
