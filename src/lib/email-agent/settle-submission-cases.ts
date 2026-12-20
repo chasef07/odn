@@ -1,3 +1,5 @@
+import { refundState } from '@/db/submission-lifecycle'
+import { findSubmissionById } from '@/db/submissions'
 import {
   closeCase,
   decideChangeRequest,
@@ -52,6 +54,12 @@ export async function settleSupportCasesForSubmission({
     listOpenChangeRequestsForSubmission(submissionId),
     listOpenCasesForSubmission(submissionId),
   ])
+  if (openRequests.length === 0 && openCases.length === 0) return []
+
+  const hasConfirmedRefund =
+    outcome === 'denied' && openRequests.some((request) => request.kind === 'REFUND')
+      ? refundState((await findSubmissionById(submissionId))?.stripeRefundId ?? null) === 'refunded'
+      : false
   const candidateCaseIds = new Set<string>(openCases.map((supportCase) => supportCase.id))
 
   for (const request of openRequests) {
@@ -63,6 +71,7 @@ export async function settleSupportCasesForSubmission({
     }
 
     if (request.kind === 'REFUND') {
+      if (!hasConfirmedRefund) continue
       const decided = await decideChangeRequest('approve', request.id, { at, decidedBy: by })
       if (decided.ok) candidateCaseIds.add(request.caseId)
       continue

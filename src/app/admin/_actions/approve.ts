@@ -30,7 +30,6 @@ export const approveSubmission = adminAction(
         const approved = await transition(allowed.value, review)
         if (!approved.ok) return refused('approve', approved.refusal)
 
-        await settleOrderSupportCases(submissionId, 'approved', email, review.at)
         revalidate(QUEUE_PATHS)
 
         return { success: true }

@@ -94,9 +94,9 @@ describe('settleSupportCasesForSubmission', () => {
     expect(await findSupportCase(refund.supportCase.id)).toMatchObject({ status: 'WAITING_DOCTOR' })
   })
 
-  it('settles refund requests as approved and note requests as declined on denial and closes cases', async () => {
+  it('settles refund requests as approved and note requests as declined on denial when a Stripe refund is recorded', async () => {
     const sub = await seedSubmission(
-      { status: SubmissionStatus.PENDING_REVIEW, refund: 'none' },
+      { status: SubmissionStatus.DENIED, refund: 'refunded' },
       { email: 'pat@example.com' }
     )
     const first = await openWithRequest(sub.id, {
@@ -127,6 +127,41 @@ describe('settleSupportCasesForSubmission', () => {
     expect(await findSupportCase(first.supportCase.id)).toMatchObject({ status: 'CLOSED' })
     expect(await findSupportCase(second.supportCase.id)).toMatchObject({ status: 'CLOSED' })
     expect(mockMarkCaseThreadRead).toHaveBeenCalledTimes(2)
+  })
+
+  it('leaves refund requests open on denial when no Stripe refund is recorded while declining note requests', async () => {
+    const sub = await seedSubmission(
+      { status: SubmissionStatus.DENIED, refund: 'none' },
+      { email: 'pat@example.com' }
+    )
+    const refund = await openWithRequest(sub.id, {
+      submissionId: sub.id,
+      kind: 'REFUND',
+      proposed: {},
+      summary: 'Refund request',
+      reason: 'patient asked',
+    })
+    const note = await openWithRequest(sub.id, {
+      submissionId: sub.id,
+      kind: 'DATES',
+      proposed: {},
+      summary: 'Dates request',
+      reason: 'patient asked',
+    })
+
+    const closedIds = await settleSupportCasesForSubmission({
+      submissionId: sub.id,
+      outcome: 'denied',
+      by: 'doctor@example.test',
+      at,
+    })
+
+    expect(closedIds).toEqual([note.supportCase.id])
+    expect(await findChangeRequest(refund.request.id)).toMatchObject({ status: 'PENDING' })
+    expect(await findSupportCase(refund.supportCase.id)).toMatchObject({ status: 'WAITING_DOCTOR' })
+    expect(await findChangeRequest(note.request.id)).toMatchObject({ status: 'DECLINED' })
+    expect(await findSupportCase(note.supportCase.id)).toMatchObject({ status: 'CLOSED' })
+    expect(mockMarkCaseThreadRead).toHaveBeenCalledExactlyOnceWith(note.supportCase.id)
   })
 })
 

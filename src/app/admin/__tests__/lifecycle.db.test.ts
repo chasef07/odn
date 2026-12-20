@@ -1101,4 +1101,90 @@ describe('the approval', () => {
     expect(await findChangeRequest(turnThree.request.id)).toMatchObject({ status: 'APPROVED' })
     expect(await findSupportCase(turnThree.supportCase.id)).toMatchObject({ status: 'CLOSED' })
   })
+
+  it('does not settle note requests on manual approval or refund requests on manual denial without a Stripe refund', async () => {
+    const openedAt = new Date('2026-12-01T15:00:00.000Z')
+    const manualToApprove = await seedSubmission({
+      status: SubmissionStatus.MANUAL,
+      refund: 'none',
+    })
+    const noteTurn = await recordCaseTurn(
+      {
+        open: {
+          channel: 'PLAYGROUND',
+          patientEmail: manualToApprove.email,
+          submissionId: manualToApprove.id,
+        },
+      },
+      {
+        at: openedAt,
+        inbound: {
+          from: manualToApprove.email,
+          subject: 'Update dates',
+          body: 'Please update my dates',
+          sentAt: openedAt,
+        },
+        outcome: {},
+        reply: null,
+        request: {
+          submissionId: manualToApprove.id,
+          kind: 'DATES',
+          proposed: { lastDay: '2026-12-05' },
+          summary: 'Update dates',
+          reason: 'patient asked',
+        },
+        step: 'awaitDoctor',
+        draft: false,
+        reopen: false,
+      }
+    )
+    if (!noteTurn.request) throw new Error('expected manual note request')
+
+    expect(await approveSubmission(manualToApprove.id)).toEqual({ success: true })
+    expect(await findChangeRequest(noteTurn.request.id)).toMatchObject({ status: 'PENDING' })
+    expect(await findSupportCase(noteTurn.supportCase.id)).toMatchObject({
+      status: 'WAITING_DOCTOR',
+    })
+
+    const manualToDeny = await seedSubmission({ status: SubmissionStatus.MANUAL, refund: 'none' })
+    const refundTurn = await recordCaseTurn(
+      {
+        open: {
+          channel: 'PLAYGROUND',
+          patientEmail: manualToDeny.email,
+          submissionId: manualToDeny.id,
+        },
+      },
+      {
+        at: openedAt,
+        inbound: {
+          from: manualToDeny.email,
+          subject: 'Refund please',
+          body: 'Please refund me',
+          sentAt: openedAt,
+        },
+        outcome: {},
+        reply: null,
+        request: {
+          submissionId: manualToDeny.id,
+          kind: 'REFUND',
+          proposed: {},
+          summary: 'Refund please',
+          reason: 'patient asked',
+        },
+        step: 'awaitDoctor',
+        draft: false,
+        reopen: false,
+      }
+    )
+    if (!refundTurn.request) throw new Error('expected manual refund request')
+
+    expect(await denySubmission(manualToDeny.id, { reason: 'Legal', note: null })).toEqual({
+      success: true,
+    })
+    expect(await findChangeRequest(refundTurn.request.id)).toMatchObject({ status: 'PENDING' })
+    expect(await findSupportCase(refundTurn.supportCase.id)).toMatchObject({
+      status: 'WAITING_DOCTOR',
+    })
+  })
 })

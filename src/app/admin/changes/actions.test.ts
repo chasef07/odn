@@ -18,6 +18,7 @@ const m = vi.hoisted(() => ({
   approveOrReapprove: vi.fn(),
   denyPending: vi.fn(),
   moveToMaybe: vi.fn(),
+  settleCases: vi.fn(),
   findSubmission: vi.fn(),
   updateDetails: vi.fn(),
   mail: vi.fn(),
@@ -50,6 +51,7 @@ vi.mock('@/app/admin/_actions/shared', () => ({
   approveOrReapproveOrder: m.approveOrReapprove,
   denyPendingOrder: m.denyPending,
   moveSubmissionToMaybe: m.moveToMaybe,
+  settleOrderSupportCases: m.settleCases,
 }))
 vi.mock('@/db/submissions', () => ({
   findSubmissionById: m.findSubmission,
@@ -112,6 +114,7 @@ beforeEach(() => {
   m.approveOrReapprove.mockResolvedValue({ success: true })
   m.denyPending.mockResolvedValue({ success: true })
   m.moveToMaybe.mockResolvedValue({ success: true })
+  m.settleCases.mockResolvedValue(undefined)
   m.mail.mockResolvedValue({ ok: true })
   m.markThreadRead.mockResolvedValue(undefined)
   m.findSubmission.mockResolvedValue(order())
@@ -143,6 +146,12 @@ describe('resolveIssue', () => {
       tag: null,
       step: null,
     })
+    expect(m.settleCases).toHaveBeenCalledWith(
+      'sub_1',
+      'denied',
+      'doctor@example.test',
+      expect.any(Date)
+    )
     expect(m.revalidate).toHaveBeenCalledWith('/admin/changes')
   })
 
@@ -196,6 +205,12 @@ describe('resolveIssue', () => {
       at: expect.any(Date),
       by: 'doctor@example.test',
     })
+    expect(m.settleCases).toHaveBeenCalledWith(
+      'sub_1',
+      'approved',
+      'doctor@example.test',
+      expect.any(Date)
+    )
     expect(m.markThreadRead).toHaveBeenCalledWith('case_1')
   })
 
@@ -288,6 +303,12 @@ describe('resolveIssue', () => {
     expect(m.decide.mock.calls[0][3]).toBeNull()
     expect(m.mail).not.toHaveBeenCalled()
     expect(m.closeCase).toHaveBeenCalledOnce()
+    expect(m.settleCases).toHaveBeenCalledWith(
+      'sub_1',
+      'denied',
+      'doctor@example.test',
+      expect.any(Date)
+    )
     expect(m.markThreadRead).toHaveBeenCalledWith('case_1')
   })
 

@@ -8,6 +8,7 @@ import {
   denyPendingOrder,
   moveSubmissionToMaybe,
   refundForCustomer,
+  settleOrderSupportCases,
 } from '@/app/admin/_actions/shared'
 import { refundState } from '@/db/submission-lifecycle'
 import {
@@ -190,6 +191,16 @@ export const resolveIssue = adminAction(
         await markCaseThreadRead(request.caseId)
       } else if (!effect.followUp) {
         await closeCaseIfSettled(request.caseId, admin.email, now())
+        if (usesStandardDeny && order) {
+          await settleOrderSupportCases(order.id, 'denied', admin.email, now())
+        } else if (
+          parsed.data === 'approve' &&
+          (kind === 'dates' || kind === 'note') &&
+          order &&
+          order.status !== SubmissionStatus.MANUAL
+        ) {
+          await settleOrderSupportCases(order.id, 'approved', admin.email, now())
+        }
       }
       revalidateIssue(request.caseId, request.submissionId)
       return { ok: true, warning: effect.warning }
@@ -204,6 +215,9 @@ export const resolveIssue = adminAction(
       tag: null,
       step: null,
     })
+    if (parsed.data === 'approve' && kind === 'refund' && order) {
+      await settleOrderSupportCases(order.id, 'denied', admin.email, now())
+    }
     revalidateIssue(request.caseId, request.submissionId)
     const warnings = [
       effect.warning,
