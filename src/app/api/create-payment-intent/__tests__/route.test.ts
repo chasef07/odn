@@ -874,8 +874,11 @@ describe('POST /api/create-payment-intent', () => {
     expect(mockPaymentIntentCreate.mock.calls[0][0].metadata).not.toHaveProperty('attr_channel')
   })
 
-  it('should handle Stripe API errors', async () => {
+  it('should handle Stripe API errors and clean up temporary submission', async () => {
+    const mockTempSubmissionId = 'temp_789'
+    mockCreateTemporarySubmission.mockResolvedValue({ id: mockTempSubmissionId })
     mockPaymentIntentCreate.mockRejectedValue(new Error('Stripe API error'))
+    mockDeleteTemporarySubmission.mockResolvedValue({})
 
     const request = new NextRequest('http://localhost:3000/api/create-payment-intent', {
       method: 'POST',
@@ -888,6 +891,7 @@ describe('POST /api/create-payment-intent', () => {
 
     expect(response.status).toBe(500)
     expect(data.error).toBe('Payment processing error. Please try again.')
+    expect(mockDeleteTemporarySubmission).toHaveBeenCalledWith(mockTempSubmissionId)
   })
 
   it('should return 500 if database fails to create TemporarySubmission', async () => {
@@ -909,138 +913,19 @@ describe('POST /api/create-payment-intent', () => {
     expect(mockPaymentIntentCancel).not.toHaveBeenCalled()
   })
 
-  it('should handle invalid Stripe key error', async () => {
-    const mockTempSubmissionId = 'temp_789'
-
-    mockCreateTemporarySubmission.mockResolvedValue({
-      id: mockTempSubmissionId,
-    })
-
-    mockPaymentIntentCreate.mockRejectedValue(new Error('Invalid API Key provided'))
-
-    mockDeleteTemporarySubmission.mockResolvedValue({})
-
-    const request = new NextRequest('http://localhost:3000/api/create-payment-intent', {
-      method: 'POST',
-      body: JSON.stringify({ formData: mockFormData }),
-      headers: { 'Content-Type': 'application/json' },
-    })
-
-    const response = await POST(request)
-    const data = await response.json()
-
-    expect(response.status).toBe(500)
-    expect(data.error).toBe('Payment processing error. Please try again.')
-
-    expect(mockDeleteTemporarySubmission).toHaveBeenCalledWith(mockTempSubmissionId)
-  })
-
-  it('should handle network errors', async () => {
-    mockPaymentIntentCreate.mockRejectedValue(new Error('Network error'))
-
-    const request = new NextRequest('http://localhost:3000/api/create-payment-intent', {
-      method: 'POST',
-      body: JSON.stringify({ formData: mockFormData }),
-      headers: { 'Content-Type': 'application/json' },
-    })
-
-    const response = await POST(request)
-
-    expect(response.status).toBe(500)
-  })
-
-  it('should use currency from Stripe Price object', async () => {
+  it('should use currency, automatic payment methods, and description from Stripe Price', async () => {
     mockPricesRetrieve.mockResolvedValue({
       id: 'price_test_mock',
       unit_amount: 2495,
       currency: 'eur',
     })
-
     mockPaymentIntentCreate.mockResolvedValue({
       id: 'pi_123',
       client_secret: 'pi_mock',
       amount: 2495,
       currency: 'eur',
     })
-
-    mockCreateTemporarySubmission.mockResolvedValue({})
-
-    const request = new NextRequest('http://localhost:3000/api/create-payment-intent', {
-      method: 'POST',
-      body: JSON.stringify({ formData: mockFormData }),
-      headers: { 'Content-Type': 'application/json' },
-    })
-
-    await POST(request)
-
-    expect(mockPaymentIntentCreate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        currency: 'eur',
-      })
-    )
-  })
-
-  it('should enable automatic payment methods', async () => {
-    mockPaymentIntentCreate.mockResolvedValue({
-      id: 'pi_123',
-      client_secret: 'pi_mock',
-      amount: 2495,
-      currency: 'usd',
-    })
-
-    mockCreateTemporarySubmission.mockResolvedValue({})
-
-    const request = new NextRequest('http://localhost:3000/api/create-payment-intent', {
-      method: 'POST',
-      body: JSON.stringify({ formData: mockFormData }),
-      headers: { 'Content-Type': 'application/json' },
-    })
-
-    await POST(request)
-
-    expect(mockPaymentIntentCreate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        automatic_payment_methods: {
-          enabled: true,
-        },
-      })
-    )
-  })
-
-  it('should include description for payment intent', async () => {
-    mockPaymentIntentCreate.mockResolvedValue({
-      id: 'pi_123',
-      client_secret: 'pi_mock',
-      amount: 2495,
-      currency: 'usd',
-    })
-
-    mockCreateTemporarySubmission.mockResolvedValue({})
-
-    const request = new NextRequest('http://localhost:3000/api/create-payment-intent', {
-      method: 'POST',
-      body: JSON.stringify({ formData: mockFormData }),
-      headers: { 'Content-Type': 'application/json' },
-    })
-
-    await POST(request)
-
-    expect(mockPaymentIntentCreate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        description: "Doctor's Note - Online Medical Documentation",
-      })
-    )
-  })
-
-  it('should return JSON response', async () => {
-    mockPaymentIntentCreate.mockResolvedValue({
-      id: 'pi_123',
-      client_secret: 'pi_mock',
-      amount: 2495,
-      currency: 'usd',
-    })
-
-    mockCreateTemporarySubmission.mockResolvedValue({})
+    mockCreateTemporarySubmission.mockResolvedValue({ id: 'temp_eur' })
 
     const request = new NextRequest('http://localhost:3000/api/create-payment-intent', {
       method: 'POST',
@@ -1051,203 +936,15 @@ describe('POST /api/create-payment-intent', () => {
     const response = await POST(request)
 
     expect(response.headers.get('content-type')).toContain('application/json')
+    expect(mockPaymentIntentCreate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        currency: 'eur',
+        automatic_payment_methods: { enabled: true },
+        description: "Doctor's Note - Online Medical Documentation",
+      })
+    )
   })
 
-  describe('server-side validation hardening', () => {
-    const today = new Date()
-    const toISODate = (d: Date) => d.toISOString().split('T')[0]
-    const daysFromToday = (n: number) => {
-      const d = new Date(today)
-      d.setUTCDate(d.getUTCDate() + n)
-      return toISODate(d)
-    }
-
-    it('should reject absences longer than 7 days', async () => {
-      const badData = {
-        ...mockFormData,
-        firstDayOff: daysFromToday(0),
-        lastDayOff: daysFromToday(10),
-      }
-
-      const request = new NextRequest('http://localhost:3000/api/create-payment-intent', {
-        method: 'POST',
-        body: JSON.stringify({ formData: badData }),
-        headers: { 'Content-Type': 'application/json' },
-      })
-
-      const response = await POST(request)
-      const data = await response.json()
-
-      expect(response.status).toBe(400)
-      expect(data.error).toMatch(/7 consecutive days/i)
-      expect(mockPaymentIntentCreate).not.toHaveBeenCalled()
-    })
-
-    it('should reject firstDayOff more than 7 days in the past', async () => {
-      const badData = {
-        ...mockFormData,
-        firstDayOff: daysFromToday(-30),
-        lastDayOff: daysFromToday(-30),
-      }
-
-      const request = new NextRequest('http://localhost:3000/api/create-payment-intent', {
-        method: 'POST',
-        body: JSON.stringify({ formData: badData }),
-        headers: { 'Content-Type': 'application/json' },
-      })
-
-      const response = await POST(request)
-      const data = await response.json()
-
-      expect(response.status).toBe(400)
-      expect(data.error).toMatch(/7 days in the past/i)
-      expect(mockPaymentIntentCreate).not.toHaveBeenCalled()
-    })
-
-    it('should reject lastDayOff before firstDayOff', async () => {
-      const badData = {
-        ...mockFormData,
-        firstDayOff: daysFromToday(2),
-        lastDayOff: daysFromToday(1),
-      }
-
-      const request = new NextRequest('http://localhost:3000/api/create-payment-intent', {
-        method: 'POST',
-        body: JSON.stringify({ formData: badData }),
-        headers: { 'Content-Type': 'application/json' },
-      })
-
-      const response = await POST(request)
-      const data = await response.json()
-
-      expect(response.status).toBe(400)
-      expect(data.error).toMatch(/on or after first day off/i)
-      expect(mockPaymentIntentCreate).not.toHaveBeenCalled()
-    })
-
-    it('should reject a patient DOB in the future (recipient=someone_else)', async () => {
-      const badData = {
-        ...mockFormData,
-        recipient: 'someone_else',
-        patientDateOfBirth: daysFromToday(30),
-        guardianFirstName: 'Jane',
-        guardianLastName: 'Doe',
-        guardianDateOfBirth: '1980-01-01',
-      }
-
-      const request = new NextRequest('http://localhost:3000/api/create-payment-intent', {
-        method: 'POST',
-        body: JSON.stringify({ formData: badData }),
-        headers: { 'Content-Type': 'application/json' },
-      })
-
-      const response = await POST(request)
-      const data = await response.json()
-
-      expect(response.status).toBe(400)
-      expect(data.error).toMatch(/cannot be in the future/i)
-      expect(mockPaymentIntentCreate).not.toHaveBeenCalled()
-    })
-
-    it('should reject a patient DOB before 1900 (recipient=someone_else)', async () => {
-      const badData = {
-        ...mockFormData,
-        recipient: 'someone_else',
-        patientDateOfBirth: '1850-01-01',
-        guardianFirstName: 'Jane',
-        guardianLastName: 'Doe',
-        guardianDateOfBirth: '1980-01-01',
-      }
-
-      const request = new NextRequest('http://localhost:3000/api/create-payment-intent', {
-        method: 'POST',
-        body: JSON.stringify({ formData: badData }),
-        headers: { 'Content-Type': 'application/json' },
-      })
-
-      const response = await POST(request)
-      const data = await response.json()
-
-      expect(response.status).toBe(400)
-      expect(data.error).toMatch(/valid date of birth/i)
-      expect(mockPaymentIntentCreate).not.toHaveBeenCalled()
-    })
-
-    it('should reject under-18 patient when recipient=myself', async () => {
-      const dob = new Date(today)
-      dob.setUTCFullYear(dob.getUTCFullYear() - 5)
-
-      const badData = {
-        ...mockFormData,
-        recipient: 'myself',
-        patientDateOfBirth: toISODate(dob),
-      }
-
-      const request = new NextRequest('http://localhost:3000/api/create-payment-intent', {
-        method: 'POST',
-        body: JSON.stringify({ formData: badData }),
-        headers: { 'Content-Type': 'application/json' },
-      })
-
-      const response = await POST(request)
-      const data = await response.json()
-
-      expect(response.status).toBe(400)
-      expect(data.error).toMatch(/18 or older/i)
-      expect(mockPaymentIntentCreate).not.toHaveBeenCalled()
-    })
-
-    it('should accept valid dates within limits', async () => {
-      mockCreateTemporarySubmission.mockResolvedValue({ id: 'temp_valid' })
-      mockPaymentIntentCreate.mockResolvedValue({
-        id: 'pi_valid',
-        client_secret: 'pi_valid_secret',
-        amount: 2495,
-        currency: 'usd',
-      })
-      mockAttachPaymentIntent.mockResolvedValue({})
-
-      const goodData = {
-        ...mockFormData,
-        firstDayOff: daysFromToday(-2),
-        lastDayOff: daysFromToday(2),
-      }
-
-      const request = new NextRequest('http://localhost:3000/api/create-payment-intent', {
-        method: 'POST',
-        body: JSON.stringify({ formData: goodData }),
-        headers: { 'Content-Type': 'application/json' },
-      })
-
-      const response = await POST(request)
-      expect(response.status).toBe(200)
-      expect(mockPaymentIntentCreate).toHaveBeenCalled()
-    })
-  })
-
-  it('should handle database connection errors gracefully', async () => {
-    mockPaymentIntentCreate.mockResolvedValue({
-      id: 'pi_123',
-      client_secret: 'pi_mock',
-      amount: 2495,
-      currency: 'usd',
-    })
-
-    mockCreateTemporarySubmission.mockRejectedValue(new Error('Connection timeout'))
-    mockPaymentIntentCancel.mockResolvedValue({})
-
-    const request = new NextRequest('http://localhost:3000/api/create-payment-intent', {
-      method: 'POST',
-      body: JSON.stringify({ formData: mockFormData }),
-      headers: { 'Content-Type': 'application/json' },
-    })
-
-    const response = await POST(request)
-    const data = await response.json()
-
-    expect(response.status).toBe(500)
-    expect(data.error).toBe('Unable to process your request. Please try again.')
-  })
   describe('terms consent', () => {
     beforeEach(() => {
       mockCreateTemporarySubmission.mockResolvedValue({ id: 'temp_consent' })

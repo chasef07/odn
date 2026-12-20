@@ -23,13 +23,11 @@ function base64url(text: string): string {
 }
 
 describe('emailAddress', () => {
-  it.each([
-    ['Jane Roe <Jane.Roe@Example.com>', 'jane.roe@example.com'],
-    ['jane@example.com', 'jane@example.com'],
-    ['"Roe, Jane" <jane@example.com>', 'jane@example.com'],
-    ['', ''],
-  ])('reads %o as %o', (header, address) => {
-    expect(emailAddress(header)).toBe(address)
+  it('extracts and lowercases email addresses from header formats', () => {
+    expect(emailAddress('Jane Roe <Jane.Roe@Example.com>')).toBe('jane.roe@example.com')
+    expect(emailAddress('jane@example.com')).toBe('jane@example.com')
+    expect(emailAddress('"Roe, Jane" <jane@example.com>')).toBe('jane@example.com')
+    expect(emailAddress('')).toBe('')
   })
 })
 
@@ -155,16 +153,15 @@ describe('dmarcVerdict', () => {
     expect(dmarcVerdict({ 'authentication-results': results }, 'jane@example.com')).toBe('fail')
   })
 
-  it.each([
-    ['no header', {}],
-    ['a header not written by Google', { 'authentication-results': `evil.example; ${pass}` }],
-    ['no dmarc result', { 'authentication-results': 'mx.google.com; spf=pass' }],
-    [
-      'dmarc none',
+  it('returns none when authentication-results are missing, non-Google, or have no DMARC verdict', () => {
+    for (const headers of [
+      {},
+      { 'authentication-results': `evil.example; ${pass}` },
+      { 'authentication-results': 'mx.google.com; spf=pass' },
       { 'authentication-results': 'mx.google.com; dmarc=none header.from=example.com' },
-    ],
-  ])('is none for %s', (_name, headers: Record<string, string>) => {
-    expect(dmarcVerdict(headers, 'jane@example.com')).toBe('none')
+    ] as Record<string, string>[]) {
+      expect(dmarcVerdict(headers, 'jane@example.com')).toBe('none')
+    }
   })
 })
 

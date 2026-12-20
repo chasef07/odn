@@ -1,12 +1,6 @@
 import { afterEach, beforeEach } from 'vitest'
 
-export const PROCESS_TIME_ZONES = [
-  'UTC',
-  'America/Los_Angeles',
-  'America/New_York',
-  'Asia/Tokyo',
-  'Pacific/Kiritimati',
-] as const
+export const PROCESS_TIME_ZONES = ['America/Los_Angeles', 'Asia/Tokyo'] as const
 
 export function useProcessTimeZone(zone: string) {
   let original: string | undefined

@@ -38,56 +38,49 @@ function at(iso: string) {
 }
 
 describe('parseDateOnly', () => {
-  it('accepts real calendar days, leap days included', () => {
+  it('accepts real calendar days including leap days and years below 100', () => {
     expect(parseDateOnly('2026-10-17')).toBe('2026-10-17')
     expect(parseDateOnly('2024-02-29')).toBe('2024-02-29')
     expect(parseDateOnly('2000-02-29')).toBe('2000-02-29')
-  })
-
-  it('accepts years below 100 as written', () => {
     expect(parseDateOnly('0050-02-28')).toBe('0050-02-28')
     expect(parseDateOnly('0004-02-29')).toBe('0004-02-29')
     expect(parseDateOnly('0001-01-01')).toBe('0001-01-01')
-    expect(parseDateOnly('0003-02-29')).toBeNull()
-    expect(parseDateOnly('0000-01-01')).toBeNull()
   })
 
-  it('rejects impossible days instead of rolling them into the next month', () => {
-    expect(parseDateOnly('2023-02-29')).toBeNull()
-    expect(parseDateOnly('2100-02-29')).toBeNull()
-    expect(parseDateOnly('2026-02-30')).toBeNull()
-    expect(parseDateOnly('2026-04-31')).toBeNull()
-    expect(parseDateOnly('2026-13-01')).toBeNull()
-    expect(parseDateOnly('2026-00-10')).toBeNull()
-  })
-
-  it('rejects anything that is not yyyy-MM-dd', () => {
-    expect(parseDateOnly('')).toBeNull()
-    expect(parseDateOnly('10/17/2026')).toBeNull()
-    expect(parseDateOnly('2026-10-17T00:00:00Z')).toBeNull()
-    expect(parseDateOnly('2026-1-7')).toBeNull()
-    expect(parseDateOnly(' 2026-10-17')).toBeNull()
+  it('rejects impossible days and non-yyyy-MM-dd strings', () => {
+    for (const bad of [
+      '0003-02-29',
+      '0000-01-01',
+      '2023-02-29',
+      '2100-02-29',
+      '2026-02-30',
+      '2026-04-31',
+      '2026-13-01',
+      '2026-00-10',
+      '',
+      '10/17/2026',
+      '2026-10-17T00:00:00Z',
+      '2026-1-7',
+      ' 2026-10-17',
+    ]) {
+      expect(parseDateOnly(bad)).toBeNull()
+    }
   })
 })
 
-describe.each(PROCESS_TIME_ZONES)('in process time zone %s', (zone) => {
-  useProcessTimeZone(zone)
-
+describe('date arithmetic and ET formatting', () => {
   it('round-trips a database date column without shifting the day', () => {
     const column = new Date('2026-11-01T00:00:00.000Z')
     expect(dateOnlyFromUtcDate(column)).toBe('2026-11-01')
     expect(utcDateFromDateOnly(day('2026-11-01')).toISOString()).toBe('2026-11-01T00:00:00.000Z')
   })
 
-  it('adds days across both DST changes and a leap day', () => {
+  it('adds days and counts days inclusively across DST changes and leap days', () => {
     expect(addDays(day('2026-03-07'), 2)).toBe('2026-03-09')
     expect(addDays(day('2026-10-31'), 2)).toBe('2026-11-02')
     expect(addDays(day('2024-02-28'), 1)).toBe('2024-02-29')
     expect(addDays(day('2023-02-28'), 1)).toBe('2023-03-01')
     expect(addDays(day('2026-01-01'), -1)).toBe('2025-12-31')
-  })
-
-  it('counts days inclusively across DST changes and leap days', () => {
     expect(inclusiveDayCount(day('2026-11-01'), day('2026-11-08'))).toBe(8)
     expect(inclusiveDayCount(day('2026-03-01'), day('2026-03-09'))).toBe(9)
     expect(inclusiveDayCount(day('2024-02-27'), day('2024-03-01'))).toBe(4)
@@ -104,34 +97,19 @@ describe.each(PROCESS_TIME_ZONES)('in process time zone %s', (zone) => {
     expect(todayET(at('2026-01-17T05:00:00Z'))).toBe('2026-01-17')
   })
 
-  it('reads the viewer day in the runtime zone', () => {
-    const instant = at('2026-10-17T03:30:00Z')
-    const expected = new Intl.DateTimeFormat('en-CA', { timeZone: zone }).format(instant)
-    expect(todayInViewerZone(instant)).toBe(expected)
-  })
-
-  it('formats a calendar day as that day', () => {
+  it('formats calendar days, ranges, and ET instants', () => {
     expect(formatDateOnly(day('2026-11-01'))).toBe('November 1, 2026')
     expect(formatDateOnly(day('2026-11-01'), 'long', 'es')).toBe('1 de noviembre de 2026')
     expect(formatDateOnly(day('2024-02-29'), 'medium')).toBe('Feb 29, 2024')
     expect(formatDateOnly(day('2026-01-01'), 'numeric')).toBe('01/01/2026')
     expect(formatDateOnly(day('2026-01-01'), 'short')).toBe('01/01/26')
-  })
-
-  it('formats a range of calendar days', () => {
     expect(formatDateOnlyRange(day('2026-10-09'), day('2026-10-09'))).toBe('Oct 9, 2026')
     expect(formatDateOnlyRange(day('2026-10-09'), day('2026-10-12'))).toBe('Oct 9-12, 2026')
     expect(formatDateOnlyRange(day('2026-10-30'), day('2026-11-02'))).toBe('Oct 30 - Nov 2, 2026')
-  })
-
-  it('formats an instant in ET with the zone named', () => {
     expect(formatInstantET(at('2026-10-17T01:30:00Z'))).toBe('Oct 16, 2026, 9:30 PM EDT')
     expect(formatInstantET(at('2026-12-01T17:05:00Z'), { includeYear: false })).toBe(
       'Dec 1, 12:05 PM EST'
     )
-  })
-
-  it('stamps an instant in ET as a numeric date and time', () => {
     expect(formatInstantETStamp(at('2026-09-30T11:50:00Z'))).toBe('09/30/2026 | 7:50 AM ET')
     expect(formatInstantETStamp(at('2026-12-01T04:05:00Z'))).toBe('11/30/2026 | 11:05 PM ET')
   })
@@ -152,6 +130,16 @@ describe.each(PROCESS_TIME_ZONES)('in process time zone %s', (zone) => {
     expect(businessDayStart(at('2026-11-01T11:00:00Z')).toISOString()).toBe(
       '2026-11-01T11:00:00.000Z'
     )
+  })
+})
+
+describe.each(PROCESS_TIME_ZONES)('todayInViewerZone in %s', (zone) => {
+  useProcessTimeZone(zone)
+
+  it('reads the viewer day in the runtime zone', () => {
+    const instant = at('2026-10-17T03:30:00Z')
+    const expected = new Intl.DateTimeFormat('en-CA', { timeZone: zone }).format(instant)
+    expect(todayInViewerZone(instant)).toBe(expected)
   })
 })
 

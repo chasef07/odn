@@ -9,8 +9,10 @@ afterAll(() => {
   vi.useRealTimers()
 })
 
-describe('intake verdict per fixture: valid persists as PENDING_REVIEW, rule_failure persists as MAYBE and is a 400 only when INTAKE_VALIDATION_ENFORCED, shape_failure is a 400 before payment and a retryable 500 at the webhook', () => {
-  it.each(cases)('%s', (_label, draft, expected) => {
-    expect(parseIntake(draft).kind).toBe(expected)
+describe('intake verdicts', () => {
+  it('assigns valid, rule_failure, and shape_failure verdicts for every intake fixture', () => {
+    for (const [label, draft, expected] of cases) {
+      expect(parseIntake(draft).kind, label).toBe(expected)
+    }
   })
 })

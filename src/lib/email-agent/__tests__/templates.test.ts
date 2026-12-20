@@ -37,20 +37,12 @@ function render(id: TemplateId): string {
 }
 
 describe('templates', () => {
-  it('marks every template as a draft for the client to confirm', () => {
+  it('marks every template as a draft and wraps rendered output in greeting and sign-off', () => {
     for (const template of Object.values(TEMPLATES)) expect(template.status).toBe(DRAFT)
-  })
-
-  it('wraps the body in the greeting and the team sign-off', () => {
     const text = renderTemplate('note_resent', { email: 'pat@example.com' }).text
     expect(text.startsWith("Hi there,\n\nWe've resent ")).toBe(true)
+    expect(text).toContain('to the email address on your request (pat@example.com).')
     expect(text.endsWith('\n\nThank you,\nThe OnlineDoctorNote Team')).toBe(true)
-  })
-
-  it('names the address the note was resent to', () => {
-    expect(renderTemplate('note_resent', { email: 'pat@example.com' }).text).toContain(
-      'to the email address on your request (pat@example.com).'
-    )
   })
 
   it('fills slots and refuses a missing one', () => {
@@ -60,14 +52,15 @@ describe('templates', () => {
     expect(() => renderTemplate('maybe_repeat')).toThrow('needs the slot question')
   })
 
-  it.each(Object.keys(TEMPLATES) as TemplateId[])('%s claims nothing it cannot back', (id) => {
-    const text = render(id)
-    if (id !== 'note_resent') expect(text).not.toMatch(/resent|sent you/i)
-    if (!MENTIONS_REFUND.includes(id)) expect(text).not.toMatch(/refund|money back/i)
-    for (const phrase of BANNED_PROMISES) expect(text).not.toMatch(phrase)
-  })
-
-  it.each(REFUND_VOIDS_NOTE)('%s says a refund voids the note', (id) => {
-    expect(render(id)).toContain('if a refund is made, your note is voided')
+  it('enforces refund-void notice and zero banned or unbacked claims across every template', () => {
+    for (const id of Object.keys(TEMPLATES) as TemplateId[]) {
+      const text = render(id)
+      if (id !== 'note_resent') expect(text, id).not.toMatch(/resent|sent you/i)
+      if (!MENTIONS_REFUND.includes(id)) expect(text, id).not.toMatch(/refund|money back/i)
+      for (const phrase of BANNED_PROMISES) expect(text, id).not.toMatch(phrase)
+    }
+    for (const id of REFUND_VOIDS_NOTE) {
+      expect(render(id), id).toContain('if a refund is made, your note is voided')
+    }
   })
 })

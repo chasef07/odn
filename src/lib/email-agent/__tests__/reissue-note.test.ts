@@ -225,9 +225,8 @@ describe('reissueNote', () => {
     nothingWritten()
   })
 
-  it.each(['PENDING_REVIEW', 'MAYBE', 'DENIED', 'MANUAL'])(
-    'refuses a %s submission',
-    async (status) => {
+  it('refuses non-APPROVED submissions without writing anything', async () => {
+    for (const status of ['PENDING_REVIEW', 'MAYBE', 'DENIED', 'MANUAL'] as const) {
       mocks.findSubmissionById.mockResolvedValue(submission({ status } as Partial<Submission>))
       await expect(
         reissueNote(
@@ -237,7 +236,7 @@ describe('reissueNote', () => {
       ).rejects.toThrow(`Submission is ${status}, not APPROVED`)
       nothingWritten()
     }
-  )
+  })
 
   it('refuses a corrected DOB that makes the patient a minor without a guardian', async () => {
     await expect(
@@ -345,27 +344,31 @@ describe('reissueNote', () => {
 })
 
 describe('isSpellingFix', () => {
-  it.each([
-    ['Jon', 'Exampel', 'John', 'Example'],
-    ['sara', 'smith', 'Sarah', 'Smith'],
-    ['Mohammed', 'Example', 'Muhammad', 'Example'],
-    ['Mary Ann', 'Example', 'Mary-Ann', 'Example'],
-  ])('accepts %s %s -> %s %s', (firstName, lastName, nextFirst, nextLast) => {
-    expect(
-      isSpellingFix({ firstName, lastName }, { firstName: nextFirst, lastName: nextLast })
-    ).toBe(true)
-  })
+  it('accepts close spelling fixes and rejects different names, unchanged names, or blanks', () => {
+    const accepted = [
+      ['Jon', 'Exampel', 'John', 'Example'],
+      ['sara', 'smith', 'Sarah', 'Smith'],
+      ['Mohammed', 'Example', 'Muhammad', 'Example'],
+      ['Mary Ann', 'Example', 'Mary-Ann', 'Example'],
+    ] as const
+    for (const [firstName, lastName, nextFirst, nextLast] of accepted) {
+      expect(
+        isSpellingFix({ firstName, lastName }, { firstName: nextFirst, lastName: nextLast })
+      ).toBe(true)
+    }
 
-  it.each([
-    ['Jon', 'Example', 'Ian', 'Example'],
-    ['Jon', 'Example', 'Jon', 'Sample'],
-    ['Jon', 'Example', 'Alexander', 'Example'],
-    ['Jon', 'Example', 'Jon', 'Example'],
-    ['Jon', 'Example', '', 'Example'],
-  ])('rejects %s %s -> %s %s', (firstName, lastName, nextFirst, nextLast) => {
-    expect(
-      isSpellingFix({ firstName, lastName }, { firstName: nextFirst, lastName: nextLast })
-    ).toBe(false)
+    const rejected = [
+      ['Jon', 'Example', 'Ian', 'Example'],
+      ['Jon', 'Example', 'Jon', 'Sample'],
+      ['Jon', 'Example', 'Alexander', 'Example'],
+      ['Jon', 'Example', 'Jon', 'Example'],
+      ['Jon', 'Example', '', 'Example'],
+    ] as const
+    for (const [firstName, lastName, nextFirst, nextLast] of rejected) {
+      expect(
+        isSpellingFix({ firstName, lastName }, { firstName: nextFirst, lastName: nextLast })
+      ).toBe(false)
+    }
   })
 
   it('counts edits', () => {

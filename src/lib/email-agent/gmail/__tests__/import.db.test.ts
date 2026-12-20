@@ -161,8 +161,10 @@ beforeEach(async () => {
 })
 
 describe('storeGmailEmail', () => {
-  it('stores a patient email once by Gmail message id', async () => {
-    const first = email('m1')
+  it('stores a patient email once without quoted thread, and skips when the agent is off', async () => {
+    const first = email('m1', {
+      bodyText: 'Any news?\n\nOn Mon, Dec 14 Support wrote:\n> old',
+    })
     expect(await storeGmailEmail(first, MAILBOX, true)).toEqual({ stored: true })
     expect(await storeGmailEmail(first, MAILBOX, true)).toEqual({
       stored: false,
@@ -174,24 +176,14 @@ describe('storeGmailEmail', () => {
       dmarc: 'pass',
       fromHeader: `Fake Pending <${PATIENT}>`,
       rfcMessageId: '<m1@mail.example.com>',
+      bodyText: 'Any news?',
     })
+
+    await storeGmailEmail(email('m2'), MAILBOX, false)
+    expect(await row('m2')).toMatchObject({ status: 'SKIPPED' })
   })
 
-  it('stores without importing when the agent is off', async () => {
-    await storeGmailEmail(email('m1'), MAILBOX, false)
-    expect(await row('m1')).toMatchObject({ status: 'SKIPPED' })
-  })
-
-  it('stores the reply without the quoted thread', async () => {
-    await storeGmailEmail(
-      email('m1', { bodyText: 'Any news?\n\nOn Mon, Dec 14 Support wrote:\n> old' }),
-      MAILBOX,
-      true
-    )
-    expect(await row('m1')).toMatchObject({ bodyText: 'Any news?' })
-  })
-
-  it('skips a reply the app sent through the Gmail API', async () => {
+  it('stores team Gmail replies while skipping app own-sends and other own-domain mail', async () => {
     const own = email('own', {
       fromAddress: MAILBOX,
       labelIds: ['SENT'],
@@ -201,9 +193,7 @@ describe('storeGmailEmail', () => {
       stored: false,
       reason: 'own-send',
     })
-  })
 
-  it('stores a team reply sent from Gmail and skips other own-domain mail', async () => {
     await storeGmailEmail(
       email('team', { fromAddress: MAILBOX, labelIds: ['SENT'] }),
       MAILBOX,
