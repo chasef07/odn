@@ -6,7 +6,7 @@ import { maybeOnlyUpdatesPatient, maybeQuestionText } from '@/lib/maybe-reasons'
 import type { PatientSnapshot } from '@/db/patient-snapshot'
 import { isTeamSender } from '../senders'
 import type { NoteStatusExtraction } from '../extract'
-import { renderTemplate, withoutAfterHoursNotice, type Reply } from '../templates'
+import { renderTemplate, type Reply } from '../templates'
 import type { ActionRecord, InboundEmail, Mode, WorkflowDeps, WorkflowResult } from '../types'
 
 export const REFERENCE_LENGTH = 8
@@ -68,7 +68,7 @@ export async function verifySender(
 
 function alreadyAsked(email: InboundEmail, reply: Reply): boolean {
   return (email.history ?? []).some(
-    (message) => message.from === 'us' && withoutAfterHoursNotice(message.text) === reply.text
+    (message) => message.from === 'us' && message.text === reply.text
   )
 }
 

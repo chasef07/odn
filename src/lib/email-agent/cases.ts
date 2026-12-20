@@ -19,7 +19,13 @@ import { isAfterHoursET, parseInstant, type Instant } from '@/lib/dates'
 import { INTENT_TAGS, type GateConfig, type IntentTag } from '@/lib/email-agent/classify'
 import { processEmail } from './pipeline'
 import { REPLY_EFFECT, stepAfterReply } from './reply-effects'
-import { TEMPLATES, withAfterHoursNotice, type Reply, type TemplateId } from './templates'
+import {
+  TEMPLATES,
+  withAfterHoursNotice,
+  withoutAfterHoursNotice,
+  type Reply,
+  type TemplateId,
+} from './templates'
 import type {
   CaseRequest,
   CaseState,
@@ -202,7 +208,7 @@ export function toHistory(messages: SupportCaseMessage[]): HistoryMessage[] {
         }
       : {
           from: isTeamSender(message.from) ? 'team' : 'us',
-          text: message.body,
+          text: withoutAfterHoursNotice(message.body),
           sentAt: message.sentAt.toISOString(),
         }
   )

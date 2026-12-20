@@ -371,7 +371,7 @@ function htmlLine(line: string): string {
   return `<div>${linked}</div>`
 }
 
-export function replyHtml(body: string): string {
+function replyHtml(body: string): string {
   const lines = body.split(/\r?\n/).map(htmlLine).join('')
   return `<div dir="ltr" style="font-family: Tahoma, sans-serif">${lines}</div>`
 }

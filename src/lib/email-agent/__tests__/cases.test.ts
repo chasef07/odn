@@ -15,7 +15,8 @@ import {
   type CaseMessage,
 } from '../cases'
 import { NO_DETAILS } from '../extract-request'
-import { renderTemplate, type TemplateId } from '../templates'
+import { renderTemplate, withAfterHoursNotice, type TemplateId } from '../templates'
+import { patientMessagesAfter, timesSent } from '../workflows/queue'
 import type { Outcome, WorkflowDeps } from '../types'
 
 const db = vi.hoisted(() => ({
@@ -656,6 +657,27 @@ describe('toHistory', () => {
       const [message] = toHistory([stored({ direction: 'OUTBOUND', from })])
       expect(message.from).toBe(who)
     }
+  })
+  it('reads an agent reply sent after hours as the plain template, so the workflows still find it', () => {
+    const asked = renderTemplate('diagnosis_privacy')
+    const history = toHistory([
+      stored({
+        id: 'm2',
+        direction: 'OUTBOUND',
+        from: AGENT_SENDER,
+        body: withAfterHoursNotice(asked, 'answered').text,
+        sentAt: at('2026-12-07T08:00:00.000Z'),
+      }),
+      stored({ id: 'm3', body: 'Yes, please add it.', sentAt: at('2026-12-07T15:00:00.000Z') }),
+    ])
+    expect(history[0].text).toBe(asked.text)
+
+    const email = { ...MESSAGE, history }
+    expect(timesSent(email, 'diagnosis_privacy')).toBe(1)
+    expect(patientMessagesAfter(email, 'diagnosis_privacy')).toEqual([
+      { text: 'Yes, please add it.', sentAt: '2026-12-07T15:00:00.000Z' },
+      { text: MESSAGE.bodyText, sentAt: MESSAGE.receivedAt },
+    ])
   })
 })
 

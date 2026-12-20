@@ -241,9 +241,9 @@ export type TemplateId = keyof typeof TEMPLATES
 
 export type Reply = { templateId: TemplateId; slots: Record<string, string>; text: string }
 
-export type AfterHoursNotice = 'answered' | 'queued'
+type AfterHoursNotice = 'answered' | 'queued'
 
-export const AFTER_HOURS_NOTICES: Record<Language, Record<AfterHoursNotice, string>> = {
+const AFTER_HOURS_NOTICES: Record<Language, Record<AfterHoursNotice, string>> = {
   en: {
     answered:
       "Thank you for your email. You have reached us outside of our regular business hours, but we're happy to help right away.",
