@@ -151,6 +151,10 @@ async function importOne(row: SupportEmailMessage, deps: ImportDeps): Promise<Im
 async function importTeamReply(row: SupportEmailMessage): Promise<Imported> {
   const caseId = await findThreadCaseId(row.gmailThreadId)
   if (!caseId) return skipped(null, 'team email on a thread with no case')
+  const found = await findSupportCase(caseId)
+  if (found && !row.toAddress.toLowerCase().includes(found.patientEmail.toLowerCase())) {
+    return skipped(caseId, 'team email not addressed to the patient')
+  }
   const recorded = await recordTeamReply(caseId, {
     at: row.receivedAt,
     from: row.fromHeader,

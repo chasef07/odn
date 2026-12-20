@@ -636,24 +636,18 @@ describe('processEmail: who and what the patient is answering', () => {
   const us = { from: 'us' as const, text: 'Could you tell us more?', sentAt: IN_HOURS }
   const patient = { from: 'patient' as const, text: 'Thanks', sentAt: IN_HOURS }
 
-  it('sends a reply to a team member to the team without running a workflow', async () => {
+  it('routes a reply to a team member on the whole thread, like any other email', async () => {
     const deps = fakeDeps()
-    const outcome = await processEmail({ ...EMAIL, history: [us, team, patient] }, deps, live)
-    expect(outcome.workflow).toBeNull()
-    expect(outcome.reply).toBeNull()
-    expect(outcome.toJason).toEqual({ reason: 'patient replied to a team member' })
-    expect(deps.extract).not.toHaveBeenCalled()
+    const outcome = await processEmail({ ...EMAIL, history: [us, team, patient] }, deps, dryRun)
+    expect(outcome.workflow).toEqual({ tag: 'note_status', by: 'model' })
+    expect(outcome.toJason).toBeNull()
+    expect(classifierMessages(deps).slice(0, 3)).toEqual([us, { ...team, from: 'us' }, patient])
   })
 
   it('shows a team message to the models as ours', async () => {
     const deps = fakeDeps()
     await processEmail({ ...EMAIL, history: [team] }, deps, dryRun)
     expect(classifierMessages(deps)[0]).toEqual({ ...team, from: 'us' })
-  })
-
-  it('runs workflows when our latest message was automated', async () => {
-    const outcome = await processEmail({ ...EMAIL, history: [team, us] }, fakeDeps(), dryRun)
-    expect(outcome.workflow).toEqual({ tag: 'note_status', by: 'model' })
   })
 
   it('sends a date-family answer to a waiting MAYBE order to maybe_reply', async () => {

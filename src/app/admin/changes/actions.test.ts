@@ -391,6 +391,24 @@ describe('resolveIssue', () => {
     expect(m.markThreadRead).toHaveBeenCalledWith('case_1')
   })
 
+  it("emails Jason's answer to a hand-off in the patient's thread", async () => {
+    m.findRequest.mockResolvedValue(request({ kind: 'REVIEW' }))
+
+    expect(await resolveIssue('req_1', 'approve', 'We resent your note.')).toEqual({
+      ok: true,
+      warning: null,
+    })
+    expect(m.decide.mock.calls[0][3]).toMatchObject({
+      templateId: 'decision_doctor_answer',
+      body: expect.stringContaining('We resent your note.'),
+    })
+    expect(m.mail).toHaveBeenCalled()
+    expect(await resolveIssue('req_1', 'approve', '')).toEqual({
+      ok: false,
+      error: 'Write the message for the patient',
+    })
+  })
+
   it.each([
     [
       'another request is still open',

@@ -252,10 +252,14 @@ async function stepAfterDecision(
   tx: Db
 ): Promise<CaseTransition | null> {
   if (name === 'needInfo') return 'awaitPatient'
+  return (await hasUndecided(caseId, tx)) ? null : 'closeDecided'
+}
+
+async function hasUndecided(caseId: string, tx: Db): Promise<boolean> {
   const undecided = await tx.rows(
     sql`SELECT ${select(changeRequests, ['id'])} FROM change_requests WHERE ${and(sql`case_id = ${caseId}`, sql`status = ANY(${array(UNDECIDED_REQUEST_STATUSES)})`)}`
   )
-  return undecided.length === 0 ? 'closeDecided' : null
+  return undecided.length > 0
 }
 
 export type NewCase = {
@@ -677,6 +681,13 @@ export async function recordTeamReply(
       outcome: null,
       writtenBy: reply.writtenBy,
     })
+    await tx.affected(
+      sql`UPDATE change_requests SET ${set<ChangeRequest>(changeRequests, requests.approve.write({ at: reply.at, decidedBy: reply.writtenBy }))} WHERE ${and(sql`case_id = ${caseId}`, sql`kind = ${'REVIEW'}`, admitting(requests.approve))}`
+    )
+    if (live?.status !== SUPPORT_CASE_STATUS.CLOSED && !(await hasUndecided(caseId, tx))) {
+      const moved = await transitionCase('close', caseId, { at: reply.at }, tx)
+      if (!moved.ok) throw new Error(`The team reply could not close case ${caseId}`)
+    }
     return { ok: true, value: message }
   })
 }

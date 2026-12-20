@@ -154,6 +154,11 @@ describe('handOffLabel', () => {
     ['note_status at 0.41 is below its threshold 0.6', 'Unsure what the patient wants'],
     ['still unclear after a clarifying question: no workflow', 'Still unclear after asking'],
     ['submission not found', 'Order not found on record'],
+    ['agent reply held for review', 'Agent held its reply for you'],
+    [
+      'patient already answered ask_which_submission and is still not matched',
+      'Patient answered, but no order matched',
+    ],
     [
       'note email failed: resend the note from the order page',
       "The new note's email failed: resend it",

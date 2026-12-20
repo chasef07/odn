@@ -876,7 +876,19 @@ describe('recordTeamReply', () => {
     writtenBy: 'doc@example.com',
   }
 
-  it('stores the reply on the case, attributed to the admin, without moving the case', async () => {
+  async function itemOn(caseId: string, kind: 'REVIEW' | 'REFUND', status: ChangeRequestStatus) {
+    const row = await db.one(
+      sql`${insert(changeRequests, { kind, submissionId: null, proposed: {}, summary: kind, reason: 'patient asked', caseId, status, createdAt: openedAt })} RETURNING ${selectAll(changeRequests)}`
+    )
+    if (!row) throw new Error('no request')
+    return row
+  }
+
+  async function requestStatus(id: string) {
+    return (await allRequests()).find((row) => row.id === id)
+  }
+
+  it('stores the reply on the case, attributed to the admin, and closes the case', async () => {
     const opened = await caseIn('WAITING_DOCTOR')
 
     const sent = await recordTeamReply(opened.id, written)
@@ -897,7 +909,72 @@ describe('recordTeamReply', () => {
         createdAt: expect.any(Date),
       },
     })
-    expect(await findSupportCase(opened.id)).toEqual(opened)
+    expect(await findSupportCase(opened.id)).toEqual({
+      ...opened,
+      status: 'CLOSED',
+      closedAt: at,
+      updatedAt: at,
+    })
+  })
+
+  it.each(['OPEN', 'WAITING_PATIENT', 'NEEDS_HUMAN'] as const)(
+    'closes a %s case',
+    async (status) => {
+      const opened = await caseIn(status)
+
+      await recordTeamReply(opened.id, written)
+
+      expect(await findSupportCase(opened.id)).toMatchObject({ status: 'CLOSED', closedAt: at })
+    }
+  )
+
+  it("marks this case's open hand-offs handled by the admin, then closes it", async () => {
+    const opened = await caseIn('WAITING_DOCTOR')
+    const other = await caseIn('WAITING_DOCTOR')
+    const handOff = await itemOn(opened.id, 'REVIEW', 'PENDING')
+    const dismissed = await itemOn(opened.id, 'REVIEW', 'DECLINED')
+    const elsewhere = await itemOn(other.id, 'REVIEW', 'PENDING')
+
+    await recordTeamReply(opened.id, written)
+
+    expect(await requestStatus(handOff.id)).toMatchObject({
+      status: 'APPROVED',
+      decidedBy: 'doc@example.com',
+      decidedAt: at,
+    })
+    expect(await requestStatus(dismissed.id)).toEqual(dismissed)
+    expect(await requestStatus(elsewhere.id)).toEqual(elsewhere)
+    expect(await findSupportCase(opened.id)).toMatchObject({ status: 'CLOSED' })
+    expect(await findSupportCase(other.id)).toEqual(other)
+  })
+
+  it.each(['PENDING', 'NEEDS_INFO'] as const)(
+    "keeps the case open while a doctor decision is %s, and leaves it in Jason's queue",
+    async (status) => {
+      const opened = await caseIn('WAITING_DOCTOR')
+      const refund = await itemOn(opened.id, 'REFUND', status)
+      const handOff = await itemOn(opened.id, 'REVIEW', 'PENDING')
+
+      await recordTeamReply(opened.id, written)
+
+      expect(await requestStatus(refund.id)).toEqual(refund)
+      expect(await requestStatus(handOff.id)).toMatchObject({ status: 'APPROVED' })
+      expect(await findSupportCase(opened.id)).toMatchObject({
+        status: 'WAITING_DOCTOR',
+        closedAt: null,
+      })
+    }
+  )
+
+  it("closes the case when another case's doctor decision or this case's decided one is open", async () => {
+    const opened = await caseIn('WAITING_DOCTOR')
+    const other = await caseIn('WAITING_DOCTOR')
+    await itemOn(other.id, 'REFUND', 'PENDING')
+    await itemOn(opened.id, 'REFUND', 'APPROVED')
+
+    await recordTeamReply(opened.id, written)
+
+    expect(await findSupportCase(opened.id)).toMatchObject({ status: 'CLOSED' })
   })
 
   it('refuses a closed case and a missing case', async () => {
@@ -1034,7 +1111,7 @@ describe('draft history and decisions', () => {
       draftBody: null,
       draftedAt: null,
       draftTemplateId: null,
-      status: found.status,
+      status: 'CLOSED',
     })
     expect(await findSupportCase(bystander.id)).toEqual(bystander)
     expect(await allReplaced()).toEqual([archived(found.id, 'TEAM_REPLIED', 'doc@example.com')])

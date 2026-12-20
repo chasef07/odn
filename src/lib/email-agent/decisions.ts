@@ -36,14 +36,16 @@ export function isDoctorDecision(kind: ChangeRequestKind): boolean {
 }
 
 export function allowsAction(kind: ChangeRequestKind, action: IssueAction): boolean {
-  return isDoctorDecision(kind) ? action !== 'handled' : action === 'handled'
+  return isDoctorDecision(kind)
+    ? action !== 'handled'
+    : action === 'handled' || action === 'approve'
 }
 
 export function takesText(kind: ChangeRequestKind, action: IssueAction, hasOrder = true): boolean {
   if (action === 'askInfo') return true
   if (action !== 'approve') return false
   const issue = issueKind(kind)
-  return issue === 'question' || (issue === 'note' && !hasOrder)
+  return issue === 'question' || issue === 'handOff' || (issue === 'note' && !hasOrder)
 }
 
 const ASK_ANYTHING_ELSE = 'Is there anything else the doctor should know about your request?'

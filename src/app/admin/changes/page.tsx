@@ -7,6 +7,7 @@ import type { ChangeRequest, Submission } from '@/db/types'
 import { requireAdminSession } from '@/lib/admin-session'
 import { formatInstantET, instantOf } from '@/lib/dates'
 import { isDoctorDecision } from '@/lib/email-agent/decisions'
+import { handOffLabel } from '@/lib/email-agent/inbox'
 import { REQUEST_KIND_LABELS } from '@/lib/email-agent/labels'
 
 export const dynamic = 'force-dynamic'
@@ -108,7 +109,8 @@ function IssueTable({
       <div className="rounded-lg border border-gray-200 bg-white py-16 text-center">
         <h2 className="mb-2 text-2xl font-bold">Nothing to decide</h2>
         <p className="text-muted-foreground">
-          Refunds, date changes and questions for the doctor appear here
+          Refunds, date changes, questions for the doctor and anything the agent could not finish
+          appear here
         </p>
       </div>
     )
@@ -132,7 +134,9 @@ function IssueTable({
             return (
               <tr key={issue.id} className="hover:bg-blue-50">
                 <td className="px-4 py-4 text-sm font-medium first-letter:uppercase">
-                  {REQUEST_KIND_LABELS[issue.kind]}
+                  {issue.kind === 'REVIEW'
+                    ? `Needs a look: ${handOffLabel(issue.reason)}`
+                    : REQUEST_KIND_LABELS[issue.kind]}
                 </td>
                 <td className="px-4 py-4 text-sm">
                   {order ? `${order.patientFirstName} ${order.patientLastName}` : 'No order linked'}

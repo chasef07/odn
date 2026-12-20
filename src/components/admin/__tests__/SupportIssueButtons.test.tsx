@@ -242,6 +242,30 @@ describe('SupportIssueButtons', () => {
     expect(resolveIssue).not.toHaveBeenCalled()
   })
 
+  it('answers a hand-off in an editable box, or marks it handled without an email', async () => {
+    const user = userEvent.setup()
+    render(
+      <SupportIssueButtons
+        requestId="req_1"
+        kind="handOff"
+        refundLabel={null}
+        canAskForInfo={false}
+        askText=""
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Answer the patient' }))
+    await user.type(
+      screen.getByRole('textbox', { name: 'Your answer to the patient' }),
+      'We resent your note.'
+    )
+    await user.click(screen.getByRole('button', { name: 'Send answer to patient' }))
+    expect(resolveIssue).toHaveBeenCalledWith('req_1', 'approve', 'We resent your note.', undefined)
+
+    await user.click(screen.getByRole('button', { name: 'Mark as handled' }))
+    expect(resolveIssue).toHaveBeenLastCalledWith('req_1', 'handled', '', undefined)
+  })
+
   it('says a refund that started without a known outcome is not a finished refund', () => {
     render(
       <ChangeRequestCallout

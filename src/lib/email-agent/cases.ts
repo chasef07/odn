@@ -28,6 +28,7 @@ import type {
   Mode,
   Outcome,
   PatientCaseStatus,
+  QueueRequest,
   WorkflowDeps,
 } from './types'
 import { senderAddress } from './workflows/note-status'
@@ -97,6 +98,7 @@ export async function handleCaseMessage(
 
   const at = deps.now()
   const draft = draftsReply(outcome, existing, opts.drafts !== false, hold)
+  const request = outcome.queue ?? (draft && !hold.paused ? heldReply(message.subject) : null)
   const recorded = await recordCaseTurn(
     existing
       ? { caseId: existing.id, seen: { status: existing.status, updatedAt: existing.updatedAt } }
@@ -112,8 +114,8 @@ export async function handleCaseMessage(
         sentAt: at,
         templateId: outcome.reply.templateId,
       },
-      request: outcome.queue && { ...outcome.queue, proposed: asJson(outcome.queue.proposed) },
-      step: caseStep(outcome, draft),
+      request: request && { ...request, proposed: asJson(request.proposed) },
+      step: request ? 'awaitDoctor' : caseStep(outcome, draft),
       draft,
       reopen: outcome.patientCase.status !== 'CLOSED',
     }
@@ -132,6 +134,18 @@ export async function handleCaseMessage(
     history,
     outcome,
     recorded,
+  }
+}
+
+const HELD_REPLY_REASON = 'agent reply held for review'
+
+function heldReply(subject: string): QueueRequest {
+  return {
+    kind: 'REVIEW',
+    submissionId: null,
+    proposed: {},
+    summary: subject.trim() === '' ? '(no subject)' : subject.trim(),
+    reason: HELD_REPLY_REASON,
   }
 }
 
