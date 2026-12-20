@@ -13,6 +13,7 @@ import { NO_DETAILS } from '../extract-request'
 import { AGENT_SENDER } from '../senders'
 import { renderTemplate } from '../templates'
 import {
+  ACKNOWLEDGES_THRESHOLD,
   EMERGENCY_THRESHOLD,
   processEmail,
   type InboundEmail,
@@ -82,6 +83,7 @@ function submission(overrides: Partial<EmailAgentSubmission> = {}): EmailAgentSu
     firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
     lastDayOff: new Date('2026-12-03T00:00:00.000Z'),
     denialReason: null,
+    stripeRefundId: null,
     state: 'CA',
     notePurpose: 'work',
     createdAt: instantOf(at('2026-12-01T15:00:00.000Z')),
@@ -270,6 +272,61 @@ describe('processEmail: safety, classify, gate', () => {
     expect(outcome.gate).toEqual({ pass: true, tag: 'technical_issue' })
     expect(outcome.toJason).toEqual({ reason: 'no workflow' })
     expect(deps.extract).not.toHaveBeenCalled()
+  })
+})
+
+describe('processEmail: a message on a closed case', () => {
+  const closed = {
+    ...EMAIL,
+    bodyText: 'Thank you so much!',
+    caseState: {
+      status: 'CLOSED' as const,
+      tag: 'refund' as const,
+      lastReply: 'decision_refund_issued' as const,
+      clarified: false,
+    },
+  }
+
+  it('keeps the case closed and sends nothing when the decision model reads only thanks', async () => {
+    const deps = fakeDeps()
+    deps.acknowledgesOnly.mockResolvedValue(ACKNOWLEDGES_THRESHOLD)
+
+    const outcome = await processEmail(closed, deps, live)
+
+    expect(deps.acknowledgesOnly).toHaveBeenCalledWith(expect.objectContaining(closed))
+    expect(outcome.patientCase).toEqual({ status: 'CLOSED' })
+    expect(outcome.reply).toBeNull()
+    expect(outcome.toJason).toBeNull()
+    expect(outcome.queue).toBeNull()
+    expect(outcome).not.toHaveProperty('staysClosed')
+    expect(deps.classifyIntent).not.toHaveBeenCalled()
+  })
+
+  it('reopens and handles the message when the patient asks for something', async () => {
+    const deps = fakeDeps({ rows: { email: [] } })
+    deps.acknowledgesOnly.mockResolvedValue(ACKNOWLEDGES_THRESHOLD - 0.01)
+
+    const outcome = await processEmail(
+      { ...closed, bodyText: 'I am still waiting for my refund.' },
+      deps,
+      live
+    )
+
+    expect(outcome.patientCase.status).not.toBe('CLOSED')
+    expect(deps.classifyIntent).toHaveBeenCalledOnce()
+  })
+
+  it('asks the decision model only on a closed case, and checks safety first', async () => {
+    const deps = fakeDeps({ emergency: EMERGENCY_THRESHOLD })
+    deps.acknowledgesOnly.mockResolvedValue(1)
+
+    const emergency = await processEmail(closed, deps, live)
+    expect(emergency.toJason).toEqual({ reason: 'emergency' })
+    expect(deps.acknowledgesOnly).not.toHaveBeenCalled()
+
+    const open = fakeDeps({ rows: { email: [] } })
+    await processEmail(EMAIL, open, live)
+    expect(open.acknowledgesOnly).not.toHaveBeenCalled()
   })
 })
 
@@ -1104,24 +1161,18 @@ describe('processEmail: APPROVED', () => {
 })
 
 describe('processEmail: other statuses', () => {
-  it('says PENDING_REVIEW is awaiting review, without the offline line in hours', async () => {
-    const deps = fakeDeps({ rows: { email: [submission({ status: 'PENDING_REVIEW' })] } })
-    const outcome = await processEmail(EMAIL, deps, dryRun)
-    expect(outcome.reply?.templateId).toBe('awaiting_review')
-    expect(outcome.reply?.slots).toEqual({ offlineLine: '' })
-    expect(outcome.reply?.text).not.toContain('offline')
-    expect(outcome.actions).toEqual([])
-  })
-
-  it('adds the offline line out of hours', async () => {
-    const deps = fakeDeps({
-      rows: { email: [submission({ status: 'PENDING_REVIEW' })] },
-      now: AFTER_MIDNIGHT,
-    })
-    const outcome = await processEmail(EMAIL, deps, dryRun)
-    expect(outcome.reply?.text).toContain(
-      'Our team is offline right now and will be back at 8am Eastern on December 6, 2026.'
-    )
+  it('says PENDING_REVIEW is awaiting review, with no offline line at any hour', async () => {
+    for (const now of [undefined, AFTER_MIDNIGHT]) {
+      const deps = fakeDeps({
+        rows: { email: [submission({ status: 'PENDING_REVIEW' })] },
+        ...(now && { now }),
+      })
+      const outcome = await processEmail(EMAIL, deps, dryRun)
+      expect(outcome.reply?.templateId).toBe('awaiting_review')
+      expect(outcome.reply?.slots).toEqual({})
+      expect(outcome.reply?.text).not.toContain('offline')
+      expect(outcome.actions).toEqual([])
+    }
   })
 
   it('repeats the maybe question we sent', async () => {

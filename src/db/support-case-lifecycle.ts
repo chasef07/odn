@@ -77,6 +77,10 @@ function closed(input: Stamped): Patch<CaseWritten> {
   }
 }
 
+function closedKeepingReply(input: Stamped): Patch<CaseWritten> {
+  return { status: SUPPORT_CASE_STATUS.CLOSED, closedAt: input.at }
+}
+
 function reopenedFromClosed(_input: Stamped): Patch<CaseWritten> {
   return { status: SUPPORT_CASE_STATUS.OPEN, closedAt: null }
 }
@@ -88,6 +92,7 @@ const cases = {
   takeOver: { from: AGENT_MOVABLE_STATUSES, write: takenOver },
   handBack: { from: [SUPPORT_CASE_STATUS.NEEDS_HUMAN], write: reopened },
   close: { from: UNCLOSED_STATUSES, write: closed },
+  closeDecided: { from: UNCLOSED_STATUSES, write: closedKeepingReply },
   reopenClosed: { from: [SUPPORT_CASE_STATUS.CLOSED], write: reopenedFromClosed },
 } as const
 
@@ -171,14 +176,26 @@ export async function transitionCase(
 
 export type DecisionDraft = DraftFields & { readonly templateId: string }
 
+export type FollowUp = Pick<ChangeRequest, 'summary' | 'reason'>
+
+export const DECISION_REPLY_PREFIX = 'decision_'
+
+export function holdsDecisionReply(found: Pick<SupportCase, 'draftTemplateId'>): boolean {
+  return found.draftTemplateId?.startsWith(DECISION_REPLY_PREFIX) === true
+}
+
 export async function decideChangeRequest(
   name: Exclude<RequestTransition, 'answered'>,
   requestId: string,
   input: Decision,
-  draft: DecisionDraft | null = null
+  draft: DecisionDraft | null = null,
+  followUp: FollowUp | null = null
 ): Promise<Outcome<ChangeRequest, ChangeRequestStatus>> {
   const rule = requestRules[name]
   return db.transaction(async (tx) => {
+    await tx.one(
+      sql`SELECT id FROM support_cases WHERE id = (SELECT case_id FROM change_requests WHERE id = ${requestId}) FOR UPDATE`
+    )
     const row = await tx.one(
       sql`UPDATE change_requests SET ${set<ChangeRequest>(changeRequests, rule.write(input))} WHERE ${and(sql`id = ${requestId}`, admitting(rule))} RETURNING ${selectAll(changeRequests)}`
     )
@@ -188,16 +205,57 @@ export async function decideChangeRequest(
       )
       return refusalFor(rule, live)
     }
+    if (followUp) {
+      await tx.affected(
+        sql`${insert(changeRequests, {
+          kind: 'REVIEW',
+          submissionId: row.submissionId,
+          proposed: {},
+          summary: followUp.summary,
+          reason: followUp.reason,
+          caseId: row.caseId,
+          status: CHANGE_REQUEST_STATUS.PENDING,
+          createdAt: input.at,
+        })}`
+      )
+    }
     if (draft) {
-      await replaceDraft(row.caseId, draft, {
+      if (!draft.templateId.startsWith(DECISION_REPLY_PREFIX)) {
+        throw new Error(`A decision reply needs a ${DECISION_REPLY_PREFIX} template`)
+      }
+      const drafted = await replaceDraft(row.caseId, draft, {
         at: input.at,
         reason: 'REDRAFTED',
         by: input.decidedBy,
         tx,
       })
+      const step = await stepAfterDecision(name, row.caseId, tx)
+      const settled =
+        drafted.status === SUPPORT_CASE_STATUS.NEEDS_HUMAN ||
+        drafted.status === SUPPORT_CASE_STATUS.CLOSED
+      if (step && !settled) {
+        const moved = await transitionCase(step, row.caseId, { at: input.at }, tx)
+        if (!moved.ok) {
+          throw new Error(
+            `The decision could not ${step} case ${row.caseId}: ${describeRefusal(moved.refusal)}`
+          )
+        }
+      }
     }
     return { ok: true, value: row }
   })
+}
+
+async function stepAfterDecision(
+  name: Exclude<RequestTransition, 'answered'>,
+  caseId: string,
+  tx: Db
+): Promise<CaseTransition | null> {
+  if (name === 'needInfo') return 'awaitPatient'
+  const undecided = await tx.rows(
+    sql`SELECT ${select(changeRequests, ['id'])} FROM change_requests WHERE ${and(sql`case_id = ${caseId}`, sql`status = ANY(${array(UNDECIDED_REQUEST_STATUSES)})`)}`
+  )
+  return undecided.length === 0 ? 'closeDecided' : null
 }
 
 export type NewCase = {
@@ -235,6 +293,7 @@ export type CaseTurn = Stamped & {
   readonly request: NewChangeRequest | null
   readonly step: CaseTransition
   readonly draft: boolean
+  readonly reopen: boolean
 }
 
 export type StatusMove =
@@ -251,7 +310,64 @@ export type RecordedTurn = {
   readonly move: StatusMove
 }
 
-export type TurnTarget = { readonly caseId: string } | { readonly open: NewCase }
+export type SeenCase = Pick<SupportCase, 'status' | 'updatedAt'>
+
+export type TurnTarget =
+  { readonly caseId: string; readonly seen?: SeenCase } | { readonly open: NewCase }
+
+export const UNSENT_DECISION_REASON = 'patient wrote while a decision email is unsent'
+export const CASE_CHANGED_REASON = 'the case changed while the agent read it'
+
+function changedSince(found: SupportCase, target: TurnTarget): boolean {
+  if (!('caseId' in target) || !target.seen) return false
+  return (
+    found.status !== target.seen.status ||
+    found.updatedAt.getTime() !== target.seen.updatedAt.getTime()
+  )
+}
+
+async function flagInstead(
+  found: SupportCase,
+  turn: CaseTurn,
+  reason: string,
+  tx: Db
+): Promise<RecordedTurn> {
+  const supportCase =
+    found.status === SUPPORT_CASE_STATUS.CLOSED ? await reopenClosed(found, turn.at, tx) : found
+  const inbound = await addCaseMessage({
+    ...turn.inbound,
+    caseId: supportCase.id,
+    direction: SUPPORT_MESSAGE_DIRECTION.INBOUND,
+    outcome: turn.outcome,
+    writtenBy: null,
+  })
+  const pending = await tx.rows(
+    sql`SELECT ${select(changeRequests, ['id'])} FROM change_requests WHERE ${and(sql`case_id = ${supportCase.id}`, sql`status = ${CHANGE_REQUEST_STATUS.PENDING}`)}`
+  )
+  const request =
+    pending.length > 0
+      ? null
+      : await tx.one(
+          sql`${insert(changeRequests, {
+            kind: 'REVIEW',
+            submissionId: turn.request?.submissionId ?? supportCase.submissionId,
+            proposed: turn.request ? { queued: turn.request.kind, ...turn.request.proposed } : {},
+            summary: turn.request?.summary ?? turn.inbound.subject,
+            reason,
+            caseId: supportCase.id,
+            status: CHANGE_REQUEST_STATUS.PENDING,
+            createdAt: turn.at,
+          })} RETURNING ${selectAll(changeRequests)}`
+        )
+  return {
+    supportCase,
+    inbound,
+    reply: null,
+    drafted: false,
+    request,
+    move: { kind: 'held', status: supportCase.status },
+  }
+}
 
 async function lockOrOpen(target: TurnTarget, at: Date, tx: Db): Promise<SupportCase> {
   if ('open' in target) return openSupportCase({ ...target.open, at })
@@ -262,8 +378,7 @@ async function lockOrOpen(target: TurnTarget, at: Date, tx: Db): Promise<Support
   return locked
 }
 
-async function reopenIfClosed(found: SupportCase, at: Date, tx: Db): Promise<SupportCase> {
-  if (found.status !== SUPPORT_CASE_STATUS.CLOSED) return found
+async function reopenClosed(found: SupportCase, at: Date, tx: Db): Promise<SupportCase> {
   const reopenedCase = await transitionCase('reopenClosed', found.id, { at }, tx)
   if (!reopenedCase.ok) throw new Error(`Support case ${found.id} could not be reopened`)
   return reopenedCase.value
@@ -281,7 +396,28 @@ function heldReview(turn: CaseTurn, status: SupportCaseStatus): NewChangeRequest
 
 export async function recordCaseTurn(target: TurnTarget, turn: CaseTurn): Promise<RecordedTurn> {
   return db.transaction(async (tx) => {
-    const supportCase = await reopenIfClosed(await lockOrOpen(target, turn.at, tx), turn.at, tx)
+    const found = await lockOrOpen(target, turn.at, tx)
+    if (found.status === SUPPORT_CASE_STATUS.CLOSED && !turn.reopen) {
+      const inbound = await addCaseMessage({
+        ...turn.inbound,
+        caseId: found.id,
+        direction: SUPPORT_MESSAGE_DIRECTION.INBOUND,
+        outcome: turn.outcome,
+        writtenBy: null,
+      })
+      return {
+        supportCase: found,
+        inbound,
+        reply: null,
+        drafted: false,
+        request: null,
+        move: { kind: 'held', status: found.status },
+      }
+    }
+    if (holdsDecisionReply(found)) return flagInstead(found, turn, UNSENT_DECISION_REASON, tx)
+    if (changedSince(found, target)) return flagInstead(found, turn, CASE_CHANGED_REASON, tx)
+    const supportCase =
+      found.status === SUPPORT_CASE_STATUS.CLOSED ? await reopenClosed(found, turn.at, tx) : found
     const caseId = supportCase.id
     const pending = await tx.rows(
       sql`SELECT ${select(changeRequests, ['id'])} FROM change_requests WHERE case_id = ${caseId} AND status = ${CHANGE_REQUEST_STATUS.PENDING}`
@@ -434,9 +570,13 @@ export async function closeCase(
   })
 }
 
-function unwritable(live: Pick<SupportCase, 'status'> | null): Refusal<SupportCaseStatus> | null {
+function unwritable(
+  live: Pick<SupportCase, 'status' | 'draftTemplateId'> | null
+): Refusal<SupportCaseStatus> | null {
   if (!live) return { reason: 'missing' }
-  if (live.status === SUPPORT_CASE_STATUS.CLOSED) return { reason: 'status', status: live.status }
+  if (live.status === SUPPORT_CASE_STATUS.CLOSED && !holdsDecisionReply(live)) {
+    return { reason: 'status', status: live.status }
+  }
   return null
 }
 
@@ -470,6 +610,7 @@ export async function sendDraft(
       })} WHERE id = ${caseId}`
     )
     const edited = input.body !== live.draftBody
+    const decision = holdsDecisionReply(live)
     const message = await addCaseMessage({
       caseId,
       direction: SUPPORT_MESSAGE_DIRECTION.OUTBOUND,
@@ -481,7 +622,7 @@ export async function sendDraft(
       writtenBy: edited ? input.sentBy : null,
       templateId: live.draftTemplateId,
     })
-    if (edited && live.draftBody !== null) {
+    if (edited && !decision && live.draftBody !== null) {
       await addAgentReplyFlag({
         caseId,
         messageId: message.id,
@@ -495,31 +636,11 @@ export async function sendDraft(
         at: input.at,
       })
     }
-    if (input.step && live.status !== SUPPORT_CASE_STATUS.NEEDS_HUMAN) {
+    if (input.step && !decision && live.status !== SUPPORT_CASE_STATUS.NEEDS_HUMAN) {
       const moved = await transitionCase(input.step, caseId, { at: input.at }, tx)
       if (!moved.ok) throw new Error(`sendDraft could not ${input.step} case ${caseId}`)
     }
     return { ok: true, value: message }
-  })
-}
-
-export async function discardDraft(
-  caseId: string,
-  input: Stamped & { readonly draftedAt: Date; readonly by: string }
-): Promise<Outcome<SupportCase, SupportCaseStatus>> {
-  return db.transaction(async (tx) => {
-    const live = await lockCase(caseId, tx)
-    if (!live) return { ok: false, refusal: { reason: 'missing' } }
-    if (live.draftedAt?.getTime() !== input.draftedAt.getTime()) {
-      return { ok: false, refusal: { reason: 'stale' } }
-    }
-    const row = await replaceDraft(caseId, null, {
-      at: input.at,
-      reason: 'DISCARDED',
-      by: input.by,
-      tx,
-    })
-    return { ok: true, value: row }
   })
 }
 

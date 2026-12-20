@@ -73,6 +73,7 @@ function row(s: WorldSubmission, scenario: Scenario): EmailAgentSubmission {
     firstDayOff: noteDay(s.firstDayOff, s, scenario),
     lastDayOff: noteDay(s.lastDayOff, s, scenario),
     denialReason: null,
+    stripeRefundId: null,
     createdAt: instant(s.createdAt, scenario),
     state: 'CA',
     notePurpose: 'work',
@@ -114,6 +115,7 @@ export function buildWorld(scenario: Scenario): World {
       },
       statesRefundReason: async () => 1,
       emptyReply: async () => 1,
+      acknowledgesOnly: async () => 0,
       knowledgeEntries: async () => KNOWLEDGE_BASE,
       judgeKnowledge: async () => {
         throw new Error(`${scenario.id}: the workflow eval models note_status only`)

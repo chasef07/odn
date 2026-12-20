@@ -69,6 +69,7 @@ function fakeModels(turn: ConversationTurn): ModelDeps {
       followUp: (extracted.followUp ?? null) as ReplyDetails['followUp'],
     }),
     emptyReply: async () => (turn.extracted?.maybeAnswerSummary ? 0.1 : 0.9),
+    acknowledgesOnly: async () => 0.1,
     statesRefundReason: async () => (turn.extracted?.refundReason ? 0.9 : 0.1),
     judgeKnowledge: async () => turn.knowledge?.answered ?? 0.9,
     answerFromKnowledge: async () => ({

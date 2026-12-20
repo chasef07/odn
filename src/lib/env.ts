@@ -23,25 +23,6 @@ const emailList = z
   )
   .pipe(z.array(z.email()).min(1, 'must name at least one email'))
 
-const serviceAccountKey = z
-  .string()
-  .transform((value, context) => {
-    try {
-      return JSON.parse(value) as unknown
-    } catch {
-      context.addIssue({ code: 'custom', message: 'must be a service account key in JSON' })
-      return z.NEVER
-    }
-  })
-  .pipe(
-    z
-      .object({ client_email: z.email(), private_key: nonEmpty })
-      .transform(({ client_email, private_key }) => ({
-        clientEmail: client_email,
-        privateKey: private_key,
-      }))
-  )
-
 const schema = {
   DATABASE_URL: nonEmpty,
   ANALYTICS_DATABASE_URL: nonEmpty.optional(),
@@ -73,7 +54,8 @@ const schema = {
   GOOGLE_ADS_CUSTOMER_ID: nonEmpty.regex(/^\d{10}$/, 'must be 10 digits without dashes').optional(),
   GOOGLE_ADS_QUOTA_PROJECT: nonEmpty.optional(),
   GMAIL_POLL_MAILBOX: z.email().optional(),
-  GMAIL_SERVICE_ACCOUNT_KEY: serviceAccountKey.optional(),
+  GMAIL_SERVICE_ACCOUNT_EMAIL: z.email().optional(),
+  GMAIL_AGENT_ENABLED: switchFlag.default(false),
   TELNYX_WEBHOOK_ENABLED: switchFlag.default(true),
   INTAKE_VALIDATION_ENFORCED: switchFlag.default(false),
 } satisfies Record<string, z.ZodType>
@@ -118,16 +100,28 @@ export function googleAdsAccount(): GoogleAdsAccount | null {
   return { customerId, quotaProject }
 }
 
-export type GmailMailbox = { mailbox: string; clientEmail: string; privateKey: string }
+export type GmailMailbox = { mailbox: string; serviceAccountEmail: string }
 
 export function gmailPollMailbox(): GmailMailbox | null {
   const mailbox = env.GMAIL_POLL_MAILBOX
-  const key = env.GMAIL_SERVICE_ACCOUNT_KEY
-  if (!mailbox && !key) return null
-  if (!mailbox || !key) {
-    throw new Error('GMAIL_POLL_MAILBOX and GMAIL_SERVICE_ACCOUNT_KEY must be set together')
+  const serviceAccountEmail = env.GMAIL_SERVICE_ACCOUNT_EMAIL
+  if (!mailbox && !serviceAccountEmail) return null
+  if (!mailbox || !serviceAccountEmail) {
+    throw new Error('GMAIL_POLL_MAILBOX and GMAIL_SERVICE_ACCOUNT_EMAIL must be set together')
   }
-  return { mailbox, ...key }
+  return { mailbox, serviceAccountEmail }
+}
+
+export function gmailAgentMailbox(): GmailMailbox | null {
+  if (!env.GMAIL_AGENT_ENABLED) return null
+  const account = gmailPollMailbox()
+  if (!account) {
+    throw new Error('GMAIL_AGENT_ENABLED needs GMAIL_POLL_MAILBOX and GMAIL_SERVICE_ACCOUNT_EMAIL')
+  }
+  if (!env.TELNYX_INFERENCE_API_KEY) {
+    throw new Error('GMAIL_AGENT_ENABLED needs TELNYX_INFERENCE_API_KEY for the agent models')
+  }
+  return account
 }
 
 const checks: (() => unknown)[] = [
@@ -135,6 +129,7 @@ const checks: (() => unknown)[] = [
   telnyxSmsSender,
   googleAdsAccount,
   gmailPollMailbox,
+  gmailAgentMailbox,
 ]
 
 export function serverEnvProblems(): string[] {

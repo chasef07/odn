@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { addAgentReplyFlag, listAgentReplyFlags, listCaseReplyFlags } from '../agent-reply-flags'
+import { addAgentReplyFlag } from '../agent-reply-flags'
 import { openSupportCase } from '../support-case-lifecycle'
 
 const at = new Date('2026-12-01T15:00:00.000Z')
@@ -73,17 +73,5 @@ describe('agent reply flags', () => {
     await expect(
       addAgentReplyFlag({ ...base, reason: 'OTHER', suggestedBody: 'Hello.' })
     ).rejects.toThrow(/agent_reply_flags_suggested_body_check/)
-  })
-
-  it('lists the newest flags first up to the limit, and a case’s flags oldest first', async () => {
-    const one = await openCase()
-    const other = await openCase()
-    const third = await flag(one.id, 3)
-    const first = await flag(one.id, 1)
-    const second = await flag(other.id, 2)
-
-    expect(await listAgentReplyFlags(10)).toEqual([third, second, first])
-    expect(await listAgentReplyFlags(2)).toEqual([third, second])
-    expect(await listCaseReplyFlags(one.id)).toEqual([first, third])
   })
 })

@@ -701,6 +701,8 @@ export type NoteReissueUpdate = {
   guardianFirstName?: string | null
   guardianLastName?: string | null
   guardianDateOfBirth?: Date | null
+  firstDayOff?: Date
+  lastDayOff?: Date
 }
 
 export type NoteReissueCommitResult = 'submission_changed' | 'updated'

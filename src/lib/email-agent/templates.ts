@@ -24,7 +24,7 @@ export const TEMPLATES = {
     status: DRAFT,
   },
   awaiting_review: {
-    body: "Your doctor's note request is in the queue for physician review. As soon as the doctor has reviewed it, we'll email you with an update.{offlineLine}",
+    body: "Your doctor's note request is in the queue for physician review. As soon as the doctor has reviewed it, we'll email you with an update.",
     status: DRAFT,
   },
   maybe_repeat: {
@@ -113,6 +113,10 @@ export const TEMPLATES = {
   },
   queued_refund: {
     body: 'Thank you for letting us know, your refund request is being reviewed.\n\nPlease note: if a refund is made, your note is voided and can no longer be used or verified.',
+    status: DRAFT,
+  },
+  refund_already_started: {
+    body: "Our records show a refund for this request has already been started. It goes back to your original payment method and can take several business days to show on your statement. If you still don't see it after that, reply here and we'll look into it.",
     status: DRAFT,
   },
   queued_maybe_reply: {
@@ -212,7 +216,19 @@ export const TEMPLATES = {
     status: DRAFT,
   },
   decision_refund_issued: {
-    body: 'We have issued your refund and voided the note.',
+    body: 'The doctor reviewed your request and we have issued a refund of {amount} to your original payment method. Your note is now voided and can no longer be verified.',
+    status: DRAFT,
+  },
+  decision_refund_declined: {
+    body: 'The doctor reviewed your request and is not able to issue a refund for it. Your note stays valid. We apologize for any inconvenience.',
+    status: DRAFT,
+  },
+  decision_question_declined: {
+    body: 'The doctor reviewed your request and is not able to help with it. We apologize for any inconvenience.',
+    status: DRAFT,
+  },
+  decision_doctor_answer: {
+    body: 'The doctor reviewed your message:\n\n{answer}',
     status: DRAFT,
   },
   request_declined: {

@@ -110,6 +110,7 @@ describe('findEmailAgentSubmissionsByReference', () => {
         createdAt: createdOn(1),
         state: 'CA',
         notePurpose: 'work',
+        stripeRefundId: null,
       },
     ])
   })

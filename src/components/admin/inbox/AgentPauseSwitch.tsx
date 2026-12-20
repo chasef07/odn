@@ -19,23 +19,25 @@ export function AgentPauseSwitch({ paused, byline }: { paused: boolean; byline: 
     })
   }
 
+  const label = paused ? 'Resume the agent' : 'Pause the agent'
   return (
     <div className="flex flex-col items-end">
       <Button
+        aria-label={label}
         size="sm"
         variant={paused ? 'default' : 'destructive'}
         disabled={pending}
         onClick={toggle}
         title={[
           paused
-            ? 'Paused: every reply waits as a draft, emergency replies included.'
+            ? 'Paused: nothing is sent, emergency replies included. Each new email goes to Flagged.'
             : 'Stops every automatic email and action, emergency replies included.',
           byline,
         ]
           .filter(Boolean)
           .join(' ')}
       >
-        {paused ? 'Resume the agent' : 'Pause the agent'}
+        {label}
       </Button>
       {error && <p className="text-destructive text-sm">{error}</p>}
     </div>

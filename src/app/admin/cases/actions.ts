@@ -2,11 +2,9 @@
 
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
-import { addAgentReplyFlag } from '@/db/agent-reply-flags'
-import { setAutoSend } from '@/db/email-agent-auto-send'
 import { answerKnowledgeGap, updateKnowledgeEntry } from '@/db/knowledge-entries'
 import { resolveKnowledgeGap } from '@/db/knowledge-gaps'
-import { findSupportCase, listCaseChangeRequests, listCaseMessages } from '@/db/support-cases'
+import { findSupportCase, listCaseChangeRequests } from '@/db/support-cases'
 import { setAgentPause } from '@/db/email-agent-pause'
 import { loadPatientPanel } from '@/db/patient-panel'
 import { takeOver as takeOverSmsTicket } from '@/db/sms-support-lifecycle'
@@ -15,18 +13,13 @@ import {
   closeCase,
   decideChangeRequest,
   describeRefusal,
-  discardDraft,
-  recordTeamReply,
-  sendDraft,
   transitionCase,
   type Refusal,
 } from '@/db/support-case-lifecycle'
 import { adminAction } from '@/lib/admin-session'
-import { now, parseInstant } from '@/lib/dates'
-import { INTENT_TAGS } from '@/lib/email-agent/classify'
-import { AGENT_SENDER, TEAM_SENDER, stepAfterDraft } from '@/lib/email-agent/cases'
-import { caseTag, flaggedReply } from '@/lib/email-agent/inbox'
-import { ADMIN_FLAG_REASONS } from '@/db/types'
+import { mailTeamReply } from '@/lib/email-agent/gmail/send'
+import { now } from '@/lib/dates'
+import { TEAM_SENDER } from '@/lib/email-agent/cases'
 
 export type CaseActionResult = { ok: true } | { ok: false; error: string }
 
@@ -72,7 +65,7 @@ export const closeSupportCase = adminAction(
     if (!picked.success) return { ok: false, error: 'Unknown tickets' }
     const supportCase = await findSupportCase(caseId)
     if (!supportCase) return { ok: false, error: 'Not updated: the row was not found' }
-    const panel = await loadPatientPanel(supportCase.patientEmail)
+    const panel = await loadPatientPanel(supportCase.patientEmail, supportCase.submissionId)
     const caseIds = new Set(panel.openCases.map((found) => found.id))
     const ticketIds = new Set(panel.openSmsTickets.map((ticket) => ticket.id))
     if (
@@ -106,41 +99,6 @@ export const closeSupportCase = adminAction(
   }
 )
 
-export const sendCaseDraft = adminAction(
-  async (admin, caseId: string, draftedAt: string, body: string): Promise<CaseActionResult> => {
-    const at = parseInstant(draftedAt)
-    if (!at) return { ok: false, error: 'Unknown draft' }
-    const text = bodySchema.safeParse(body)
-    if (!text.success) return { ok: false, error: text.error.issues[0].message }
-    const [supportCase, messages, requests] = await Promise.all([
-      findSupportCase(caseId),
-      listCaseMessages(caseId),
-      listCaseChangeRequests(caseId),
-    ])
-    if (!supportCase) return { ok: false, error: 'Not updated: the row was not found' }
-    const lastTurn = messages.findLast((message) => message.outcome !== null)
-    const sent = await sendDraft(caseId, {
-      at: now(),
-      draftedAt: at,
-      from: AGENT_SENDER,
-      body: text.data,
-      sentBy: admin.email,
-      tag: caseTag({ lastOutcome: lastTurn?.outcome ?? null }),
-      step: stepAfterDraft(supportCase.draftTemplateId, requests),
-    })
-    return sent.ok ? changed(caseId) : refused(sent.refusal)
-  }
-)
-
-export const discardCaseDraft = adminAction(
-  async (admin, caseId: string, draftedAt: string): Promise<CaseActionResult> => {
-    const at = parseInstant(draftedAt)
-    if (!at) return { ok: false, error: 'Unknown draft' }
-    const discarded = await discardDraft(caseId, { at: now(), draftedAt: at, by: admin.email })
-    return discarded.ok ? changed(caseId) : refused(discarded.refusal)
-  }
-)
-
 export const setAgentPaused = adminAction(
   async (admin, paused: boolean): Promise<CaseActionResult> => {
     await setAgentPause(paused === true, { by: admin.email, at: now() })
@@ -155,14 +113,14 @@ export const sendTeamReply = adminAction(
     if (!parsedSubject.success) return { ok: false, error: parsedSubject.error.issues[0].message }
     const text = bodySchema.safeParse(body)
     if (!text.success) return { ok: false, error: text.error.issues[0].message }
-    const sent = await recordTeamReply(caseId, {
+    const sent = await mailTeamReply(caseId, {
       at: now(),
       from: TEAM_SENDER,
       subject: parsedSubject.data,
       body: text.data,
       writtenBy: admin.email,
     })
-    return sent.ok ? changed(caseId) : refused(sent.refusal)
+    return sent.ok ? changed(caseId) : sent
   }
 )
 
@@ -172,88 +130,6 @@ export const resolveGap = adminAction(async (admin, gapId: string): Promise<Case
   revalidatePath('/admin/inbox')
   return { ok: true }
 })
-
-const tagSchema = z.enum(INTENT_TAGS)
-
-export const setTagAutoSend = adminAction(
-  async (admin, tag: string, on: boolean): Promise<CaseActionResult> => {
-    const parsed = tagSchema.safeParse(tag)
-    if (!parsed.success) return { ok: false, error: 'Unknown tag' }
-    await setAutoSend(parsed.data, on === true, { by: admin.email, at: now() })
-    revalidatePath('/admin/inbox/drafts')
-    return { ok: true }
-  }
-)
-
-const flagSchema = z.object({
-  reason: z.enum(ADMIN_FLAG_REASONS),
-  note: z.string().trim().max(2000),
-})
-
-const wordingSchema = z.object({
-  text: z.string().trim().min(1, 'Write the wording you suggest').max(5000),
-  note: z.string().trim().max(2000),
-})
-
-export const suggestWording = adminAction(
-  async (
-    admin,
-    caseId: string,
-    messageId: string | null,
-    text: string,
-    note: string
-  ): Promise<CaseActionResult> => {
-    const parsed = wordingSchema.safeParse({ text, note })
-    if (!parsed.success) return { ok: false, error: parsed.error.issues[0].message }
-    const supportCase = await findSupportCase(caseId)
-    if (!supportCase) return { ok: false, error: 'Not saved: the case was not found' }
-    const reply = flaggedReply(supportCase, await listCaseMessages(caseId), messageId)
-    if (!reply) return { ok: false, error: 'Not saved: that agent reply was not found' }
-    if (reply.replyBody.trim() === parsed.data.text) {
-      return { ok: false, error: 'Not saved: the wording is unchanged' }
-    }
-    await addAgentReplyFlag({
-      caseId,
-      ...reply,
-      reason: 'WORDING',
-      note: parsed.data.note,
-      suggestedBody: parsed.data.text,
-      flaggedBy: admin.email,
-      at: now(),
-    })
-    return changed(caseId)
-  }
-)
-
-export const flagAgentReply = adminAction(
-  async (
-    admin,
-    caseId: string,
-    messageId: string | null,
-    reason: string,
-    note: string
-  ): Promise<CaseActionResult> => {
-    const parsed = flagSchema.safeParse({ reason, note })
-    if (!parsed.success) return { ok: false, error: 'Pick a reason' }
-    if (parsed.data.reason === 'OTHER' && parsed.data.note === '') {
-      return { ok: false, error: 'Say what was wrong' }
-    }
-    const supportCase = await findSupportCase(caseId)
-    if (!supportCase) return { ok: false, error: 'Not flagged: the case was not found' }
-    const reply = flaggedReply(supportCase, await listCaseMessages(caseId), messageId)
-    if (!reply) return { ok: false, error: 'Not flagged: that agent reply was not found' }
-    await addAgentReplyFlag({
-      caseId,
-      ...reply,
-      reason: parsed.data.reason,
-      note: parsed.data.note,
-      suggestedBody: null,
-      flaggedBy: admin.email,
-      at: now(),
-    })
-    return changed(caseId)
-  }
-)
 
 const entrySchema = z.object({
   question: z.string().trim().min(1, 'Write the question').max(1000),

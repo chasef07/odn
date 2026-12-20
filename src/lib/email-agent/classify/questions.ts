@@ -115,6 +115,11 @@ export const EMPTY_REPLY_QUESTIONS: readonly NoulQuestion[] = [
   },
 ]
 
+export const ACKNOWLEDGEMENT_QUESTION: NoulQuestion = {
+  type: 'noul',
+  instructions: `${THREAD_CONTEXT} Our team already resolved this thread and closed it. Does the patient's newest message only thank us, acknowledge our reply, or say goodbye, and ask for nothing? Answer no if it asks a question, says they are still waiting, reports a problem, or makes any request.`,
+}
+
 export const STATES_REFUND_REASON_QUESTION: NoulQuestion = {
   type: 'noul',
   instructions: `${THREAD_CONTEXT} The patient asks for a refund. Do the patient's own messages say why they want it, for example that they no longer need the note, that their request was denied, or that they were charged twice? Answer no when they only ask for a refund, such as "I want a refund", without giving a reason.`,

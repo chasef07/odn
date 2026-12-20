@@ -1,6 +1,7 @@
 import type { ChangeRequestKind, SupportCaseStatus } from '@/db/types'
 import type { SmsSupportStatus } from '@/lib/sms-support-types'
 import type { IntentTag } from './classify'
+import type { RefundReason } from './extract-request'
 import type { TemplateId } from './templates'
 
 export const TAG_LABELS: Record<IntentTag, string> = {
@@ -63,6 +64,7 @@ export const TEMPLATE_LABELS: Record<TemplateId, string> = {
   queued_dates: 'date change passed to the doctor',
   queued_diagnosis: 'diagnosis request passed to the doctor',
   queued_refund: 'refund request passed to the doctor',
+  refund_already_started: 'refund already started',
   queued_maybe_reply: 'answer passed to the doctor',
   queued_form: 'form passed to the doctor',
   still_reviewing: 'doctor is still reviewing',
@@ -88,6 +90,9 @@ export const TEMPLATE_LABELS: Record<TemplateId, string> = {
   decision_note_updated: 'updated note on its way',
   decision_dates_declined: 'dates cannot change',
   decision_refund_issued: 'refund issued',
+  decision_refund_declined: 'refund declined',
+  decision_question_declined: 'declined by the doctor',
+  decision_doctor_answer: "the doctor's answer",
   note_kept: 'note kept as it is',
 }
 
@@ -113,12 +118,32 @@ export const ACTION_LABELS: Record<string, { done: string; planned: string }> = 
   },
 }
 
+export const REFUND_REASON_LABELS: Record<RefundReason, string> = {
+  no_longer_needed: 'no longer needs the note',
+  denied_wants_changes: 'request was denied and they want changes',
+  denied_wants_money_back: 'request was denied and they want their money back',
+  duplicate_charge: 'charged twice',
+  other: 'another reason (see their message)',
+}
+
+export function refundReasonLabel(reason: unknown): string {
+  return typeof reason === 'string' && Object.hasOwn(REFUND_REASON_LABELS, reason)
+    ? REFUND_REASON_LABELS[reason as RefundReason]
+    : 'no reason given'
+}
+
 export const CASE_STATUS_LABELS: Record<SupportCaseStatus, string> = {
   OPEN: 'Open',
   WAITING_PATIENT: 'Waiting on patient',
   WAITING_DOCTOR: 'Waiting on the doctor',
   NEEDS_HUMAN: 'Taken over by the team',
   CLOSED: 'Closed',
+}
+
+export function caseStatusLabel(status: SupportCaseStatus, doctorDecisions: number): string {
+  return status === 'WAITING_DOCTOR' && doctorDecisions === 0
+    ? 'Waiting on the team'
+    : CASE_STATUS_LABELS[status]
 }
 
 export const SMS_STATUS_LABELS: Record<SmsSupportStatus, string> = {

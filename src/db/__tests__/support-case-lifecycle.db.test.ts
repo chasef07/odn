@@ -15,7 +15,6 @@ import {
   closeCase,
   decideChangeRequest,
   describeRefusal,
-  discardDraft,
   recordTeamReply,
   sendDraft,
   openSupportCase,
@@ -250,6 +249,74 @@ describe('decideChangeRequest', () => {
     })
   })
 
+  it('decides one request among requests on other cases', async () => {
+    const first = await requestIn('PENDING')
+    const target = await requestIn('PENDING')
+    const last = await requestIn('PENDING')
+
+    const decided = await decideChangeRequest('approve', target.id, { at, decidedBy: 'doc-1' })
+
+    expect(decided).toEqual({
+      ok: true,
+      value: { ...target, status: 'APPROVED', decidedBy: 'doc-1', decidedAt: at },
+    })
+    expect(await allRequests()).toEqual(expect.arrayContaining([first, last]))
+  })
+
+  it('opens a follow-up hand-off with the decision and keeps the case open for it', async () => {
+    const target = await requestIn('PENDING')
+    const followUp = { summary: 'Resend the new note', reason: 'note email failed' }
+
+    const decided = await decideChangeRequest(
+      'approve',
+      target.id,
+      { at, decidedBy: 'doc-1' },
+      {
+        subject: 'Re: dates',
+        body: 'The doctor is sending an updated note now.',
+        templateId: 'decision_note_updated',
+      },
+      followUp
+    )
+
+    expect(decided.ok).toBe(true)
+    const opened = (await allRequests()).filter((row) => row.id !== target.id)
+    expect(opened).toEqual([
+      {
+        id: expect.any(String),
+        caseId: target.caseId,
+        submissionId: target.submissionId,
+        kind: 'REVIEW',
+        proposed: {},
+        summary: 'Resend the new note',
+        reason: 'note email failed',
+        status: 'PENDING',
+        decidedBy: null,
+        decidedAt: null,
+        createdAt: at,
+      },
+    ])
+    expect(await findSupportCase(target.caseId)).toMatchObject({ status: 'WAITING_DOCTOR' })
+  })
+
+  it('opens no follow-up without one and closes the decided case', async () => {
+    const target = await requestIn('PENDING')
+
+    await decideChangeRequest(
+      'approve',
+      target.id,
+      { at, decidedBy: 'doc-1' },
+      {
+        subject: 'Re: dates',
+        body: 'The doctor is sending an updated note now.',
+        templateId: 'decision_note_updated',
+      }
+    )
+
+    expect(await allRequests()).toHaveLength(1)
+    expect(await findSupportCase(target.caseId)).toMatchObject({ status: 'CLOSED' })
+  })
+
   it('refuses a request that does not exist', async () => {
     await requestIn('PENDING')
 
@@ -292,6 +359,7 @@ describe('recordCaseTurn', () => {
       request: null,
       step: 'reopen',
       draft: false,
+      reopen: true,
       ...change,
     }
   }
@@ -396,6 +464,37 @@ describe('recordCaseTurn', () => {
     expect(recorded.supportCase.status).not.toBe('CLOSED')
     expect(recorded.supportCase.closedAt).toBeNull()
     expect(await findSupportCase(closed.id)).toEqual(recorded.supportCase)
+  })
+
+  it('keeps a closed case closed when the turn does not reopen it, recording only the message', async () => {
+    const closed = await caseIn('CLOSED')
+    const asked = await requestOn(closed.id, 'NEEDS_INFO')
+
+    const recorded = await recordCaseTurn(
+      { caseId: closed.id },
+      turn({ request: dates, reopen: false })
+    )
+
+    expect(recorded).toEqual({
+      supportCase: closed,
+      inbound: inboundRow(closed.id, true),
+      reply: null,
+      drafted: false,
+      request: null,
+      move: { kind: 'held', status: 'CLOSED' },
+    })
+    expect(await findSupportCase(closed.id)).toEqual(closed)
+    expect(await allMessages()).toEqual([recorded.inbound])
+    expect(await allRequests()).toEqual([asked])
+  })
+
+  it('records an open case turn as usual when the turn would not reopen a closed one', async () => {
+    const opened = await caseIn('OPEN')
+
+    const recorded = await recordCaseTurn({ caseId: opened.id }, turn({ reopen: false }))
+
+    expect(recorded.reply).toMatchObject(replyRow(opened.id))
+    expect(recorded.move).toEqual({ kind: 'moved' })
   })
 
   it('holds a NEEDS_HUMAN case and queues a REVIEW instead of the turn request', async () => {
@@ -553,6 +652,7 @@ describe('drafts', () => {
     request: null,
     step: 'awaitPatient',
     draft: true,
+    reopen: true,
   }
   const later = new Date('2026-12-01T15:30:00.000Z')
 
@@ -765,52 +865,6 @@ describe('drafts', () => {
       expect(await allMessages()).toHaveLength(1)
     })
   })
-
-  describe('discardDraft', () => {
-    it('clears only the draft that was read', async () => {
-      const { found } = await drafted()
-      const bystander = await drafted()
-
-      expect(
-        await discardDraft(found.id, { at: later, draftedAt: at, by: 'doc@example.com' })
-      ).toEqual({
-        ok: true,
-        value: {
-          ...found,
-          draftSubject: null,
-          draftBody: null,
-          draftedAt: null,
-          draftTemplateId: null,
-          updatedAt: later,
-        },
-      })
-      expect(await findSupportCase(bystander.found.id)).toEqual(bystander.found)
-    })
-
-    it('refuses a replaced draft and a missing case', async () => {
-      const { found } = await drafted()
-
-      expect(
-        await discardDraft(found.id, { at: later, draftedAt: openedAt, by: 'doc@example.com' })
-      ).toEqual({
-        ok: false,
-        refusal: { reason: 'stale' },
-      })
-      expect(
-        await discardDraft(found.id, { at: later, draftedAt: later, by: 'doc@example.com' })
-      ).toEqual({
-        ok: false,
-        refusal: { reason: 'stale' },
-      })
-      expect(await findSupportCase(found.id)).toEqual(found)
-      expect(
-        await discardDraft('missing', { at: later, draftedAt: at, by: 'doc@example.com' })
-      ).toEqual({
-        ok: false,
-        refusal: { reason: 'missing' },
-      })
-    })
-  })
 })
 
 describe('recordTeamReply', () => {
@@ -885,6 +939,7 @@ describe('draft history and decisions', () => {
     request: null,
     step: 'awaitPatient',
     draft: true,
+    reopen: true,
   }
 
   async function draftedCase(status: SupportCaseStatus = 'OPEN') {
@@ -960,14 +1015,6 @@ describe('draft history and decisions', () => {
     await recordCaseTurn({ caseId: opened.id }, { ...drafting, at: later, reply: null })
 
     expect(await allReplaced()).toEqual([])
-  })
-
-  it('keeps a discarded draft in history with who discarded it', async () => {
-    const found = await draftedCase()
-
-    await discardDraft(found.id, { at: later, draftedAt: at, by: 'doc@example.com' })
-
-    expect(await allReplaced()).toEqual([archived(found.id, 'DISCARDED', 'doc@example.com')])
   })
 
   it('drops the draft into history when the team replies', async () => {
@@ -1069,10 +1116,12 @@ describe('draft history and decisions', () => {
       templateId: 'decision_note_updated',
     }
 
-    it('records the decision and drafts the reply on its case, keeping the old draft', async () => {
+    it('records the decision, drafts the reply on its case keeping the old draft, and closes it', async () => {
       const found = await draftedCase('WAITING_DOCTOR')
       const other = await draftedCase('WAITING_DOCTOR')
       const request = await requestOn(found.id, 'PENDING')
+      await requestOn(found.id, 'DECLINED')
+      await requestOn(other.id, 'PENDING')
 
       const decided = await decideChangeRequest(
         'approve',
@@ -1087,6 +1136,8 @@ describe('draft history and decisions', () => {
       })
       expect(await findSupportCase(found.id)).toEqual({
         ...found,
+        status: 'CLOSED',
+        closedAt: later,
         draftSubject: decisionDraft.subject,
         draftBody: decisionDraft.body,
         draftedAt: later,
@@ -1095,6 +1146,212 @@ describe('draft history and decisions', () => {
       })
       expect(await findSupportCase(other.id)).toEqual(other)
       expect(await allReplaced()).toEqual([archived(found.id, 'REDRAFTED', 'doc@example.com')])
+    })
+
+    it('moves the case to waiting on the patient when Jason asks for more', async () => {
+      const opened = await caseIn('WAITING_DOCTOR')
+      const request = await requestOn(opened.id, 'PENDING')
+
+      await decideChangeRequest(
+        'needInfo',
+        request.id,
+        { at: later, decidedBy: 'doc@example.com' },
+        { ...decisionDraft, templateId: 'decision_needs_info' }
+      )
+
+      expect(await findSupportCase(opened.id)).toMatchObject({
+        status: 'WAITING_PATIENT',
+        closedAt: null,
+        draftTemplateId: 'decision_needs_info',
+      })
+    })
+
+    it.each(['PENDING', 'NEEDS_INFO'] as const)(
+      'keeps the case open while another request is %s',
+      async (status) => {
+        const opened = await caseIn('WAITING_DOCTOR')
+        const request = await requestOn(opened.id, 'PENDING')
+        await requestOn(opened.id, status)
+
+        await decideChangeRequest(
+          'decline',
+          request.id,
+          { at: later, decidedBy: 'doc@example.com' },
+          decisionDraft
+        )
+
+        expect(await findSupportCase(opened.id)).toMatchObject({
+          status: 'WAITING_DOCTOR',
+          draftTemplateId: 'decision_note_updated',
+        })
+      }
+    )
+
+    it.each(['NEEDS_HUMAN', 'CLOSED'] as const)('leaves a %s case where it is', async (status) => {
+      const opened = await caseIn(status)
+      const request = await requestOn(opened.id, 'PENDING')
+
+      await decideChangeRequest(
+        'needInfo',
+        request.id,
+        { at: later, decidedBy: 'doc@example.com' },
+        decisionDraft
+      )
+
+      expect(await findSupportCase(opened.id)).toMatchObject({ status })
+    })
+
+    it('refuses a reply that is not a decision template', async () => {
+      const opened = await caseIn('WAITING_DOCTOR')
+      const request = await requestOn(opened.id, 'PENDING')
+
+      await expect(
+        decideChangeRequest(
+          'approve',
+          request.id,
+          { at: later, decidedBy: 'doc@example.com' },
+          { ...decisionDraft, templateId: 'note_resent' }
+        )
+      ).rejects.toThrow('decision_')
+      expect(await allRequests()).toEqual([request])
+    })
+
+    it('sends the unsent reply of a closed case without moving it or flagging the agent', async () => {
+      const opened = await caseIn('WAITING_DOCTOR')
+      const request = await requestOn(opened.id, 'PENDING')
+      await decideChangeRequest(
+        'approve',
+        request.id,
+        { at: later, decidedBy: 'doc@example.com' },
+        decisionDraft
+      )
+
+      const sent = await sendDraft(opened.id, {
+        at: latest,
+        draftedAt: later,
+        from: 'Agent',
+        body: 'Edited by Jason.',
+        sentBy: 'doc@example.com',
+        tag: null,
+        step: 'reopen',
+      })
+
+      expect(sent).toMatchObject({ ok: true, value: { body: 'Edited by Jason.' } })
+      expect(await findSupportCase(opened.id)).toMatchObject({
+        status: 'CLOSED',
+        closedAt: later,
+        draftedAt: null,
+      })
+      expect(await allFlags()).toEqual([])
+    })
+
+    it('lets the team write its own reply instead on a closed case holding an unsent decision', async () => {
+      const opened = await caseIn('WAITING_DOCTOR')
+      const request = await requestOn(opened.id, 'PENDING')
+      await decideChangeRequest(
+        'approve',
+        request.id,
+        { at: later, decidedBy: 'doc@example.com' },
+        decisionDraft
+      )
+
+      const sent = await recordTeamReply(opened.id, {
+        at: latest,
+        from: 'Jason',
+        subject: 'Re: Dates',
+        body: 'Done.',
+        writtenBy: 'doc@example.com',
+      })
+
+      expect(sent).toMatchObject({ ok: true, value: { body: 'Done.' } })
+      expect(await findSupportCase(opened.id)).toMatchObject({ status: 'CLOSED', draftedAt: null })
+    })
+
+    async function closedWithUnsentDecision() {
+      const opened = await caseIn('WAITING_DOCTOR')
+      const request = await requestOn(opened.id, 'PENDING')
+      await decideChangeRequest(
+        'approve',
+        request.id,
+        { at: later, decidedBy: 'doc@example.com' },
+        { ...decisionDraft, templateId: 'decision_refund_issued' }
+      )
+      const found = await findSupportCase(opened.id)
+      if (!found) throw new Error('no case')
+      return found
+    }
+
+    it("keeps Jason's unsent decision email when the patient writes, sends nothing and flags the case", async () => {
+      const found = await closedWithUnsentDecision()
+      const sending = { ...drafting, at: latest, draft: false, step: 'awaitDoctor' as const }
+
+      const recorded = await recordCaseTurn(
+        { caseId: found.id, seen: { status: 'WAITING_DOCTOR', updatedAt: openedAt } },
+        sending
+      )
+
+      expect(recorded.reply).toBeNull()
+      expect(recorded.request).toMatchObject({
+        kind: 'REVIEW',
+        status: 'PENDING',
+        reason: 'patient wrote while a decision email is unsent',
+      })
+      expect(await findSupportCase(found.id)).toMatchObject({
+        status: 'OPEN',
+        closedAt: null,
+        draftBody: decisionDraft.body,
+        draftTemplateId: 'decision_refund_issued',
+        draftedAt: later,
+      })
+      expect(await allReplaced()).toEqual([])
+      expect((await allMessages()).map((message) => message.direction)).toEqual(['INBOUND'])
+    })
+
+    it('adds no second hand-off while one is already pending', async () => {
+      const found = await closedWithUnsentDecision()
+      await requestOn(found.id, 'PENDING')
+
+      const recorded = await recordCaseTurn(
+        { caseId: found.id },
+        { ...drafting, at: latest, draft: false }
+      )
+
+      expect(recorded.request).toBeNull()
+      expect(
+        (await allRequests()).filter((row) => row.caseId === found.id && row.status === 'PENDING')
+      ).toHaveLength(1)
+    })
+
+    it('flags instead of replying when the case changed after the agent read it', async () => {
+      const opened = await caseIn('WAITING_DOCTOR')
+      const other = await caseIn('OPEN')
+
+      const recorded = await recordCaseTurn(
+        { caseId: opened.id, seen: { status: 'OPEN', updatedAt: openedAt } },
+        { ...drafting, at: latest, draft: false }
+      )
+      const moved = await recordCaseTurn(
+        { caseId: other.id, seen: { status: 'OPEN', updatedAt: later } },
+        { ...drafting, at: latest, draft: false }
+      )
+
+      expect(recorded.reply).toBeNull()
+      expect(recorded.request?.reason).toBe('the case changed while the agent read it')
+      expect(await findSupportCase(opened.id)).toMatchObject({ status: 'WAITING_DOCTOR' })
+      expect(moved.reply).toBeNull()
+      expect(moved.request?.reason).toBe('the case changed while the agent read it')
+    })
+
+    it('replies as usual when the case is as the agent read it', async () => {
+      const opened = await caseIn('OPEN')
+
+      const recorded = await recordCaseTurn(
+        { caseId: opened.id, seen: { status: 'OPEN', updatedAt: openedAt } },
+        { ...drafting, at: latest, draft: false }
+      )
+
+      expect(recorded.reply).not.toBeNull()
+      expect(recorded.request).toBeNull()
     })
 
     it('drafts nothing when the decision is refused', async () => {
@@ -1155,14 +1412,6 @@ describe('draft history and decisions', () => {
         await refuseDraftWrites(() => closeCase(found.id, { at: later, by: 'doc@example.com' }))
         expect(await allReplaced()).toEqual([])
         expect(await findSupportCase(found.id)).toEqual(found)
-      })
-
-      it('keeps the draft out of history on discard', async () => {
-        const found = await withDraft()
-        await refuseDraftWrites(() =>
-          discardDraft(found.id, { at: later, draftedAt: at, by: 'doc@example.com' })
-        )
-        expect(await allReplaced()).toEqual([])
       })
 
       it('records neither the team reply nor the history', async () => {

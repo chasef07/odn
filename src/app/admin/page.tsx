@@ -4,12 +4,14 @@ import { AdminStats } from '@/components/admin/AdminStats'
 import { Button } from '@/components/ui/button'
 import { LogoutButton } from '@/components/admin/LogoutButton'
 import { getDashboardStats } from '@/app/admin/_actions/queues'
+import { listSupportIssues } from '@/components/admin/inbox/notes'
 import { requireAdminSession } from '@/lib/admin-session'
 
 export default async function AdminDashboardPage() {
   const admin = await requireAdminSession()
 
-  const statsResult = await getDashboardStats()
+  const [statsResult, issues] = await Promise.all([getDashboardStats(), listSupportIssues()])
+  const supportIssues = issues.length
 
   if (!statsResult.success || !statsResult.data) {
     return (
@@ -86,9 +88,17 @@ export default async function AdminDashboardPage() {
                 </Button>
               </Link>
               <Link href="/admin/changes">
-                <Button variant="outline" className="w-full gap-2 sm:w-auto">
+                <Button variant="outline" className="relative w-full gap-2 sm:w-auto">
                   <ClipboardCheck data-icon="inline-start" />
-                  Changes for Review
+                  Customer support issues
+                  {supportIssues > 0 && (
+                    <span
+                      aria-label={`${supportIssues} customer support issues to decide`}
+                      className="ml-1 inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1.5 text-xs font-semibold text-white"
+                    >
+                      {supportIssues > 99 ? '99+' : supportIssues}
+                    </span>
+                  )}
                 </Button>
               </Link>
               <Link href="/admin/support">
@@ -114,6 +124,7 @@ export default async function AdminDashboardPage() {
             deniedToday={deniedToday}
             maybeCount={maybeCount}
             manualCount={manualCount}
+            supportIssueCount={supportIssues}
           />
 
           {pendingCount > 0 && (
@@ -121,6 +132,16 @@ export default async function AdminDashboardPage() {
               <Link href="/admin/review" className="w-full sm:w-auto">
                 <Button size="lg" className="h-14 w-full px-12 text-lg sm:w-auto">
                   Start Reviewing Submissions
+                </Button>
+              </Link>
+            </div>
+          )}
+
+          {supportIssues > 0 && (
+            <div className="flex justify-center">
+              <Link href="/admin/changes/review" className="w-full sm:w-auto">
+                <Button size="lg" variant="outline" className="h-14 w-full px-12 text-lg sm:w-auto">
+                  Review {supportIssues} Customer Support {supportIssues === 1 ? 'Issue' : 'Issues'}
                 </Button>
               </Link>
             </div>

@@ -1,6 +1,7 @@
 import type { KnowledgeEntry } from '../knowledge-base'
 import { decideChoice, decideNoul, type DecisionModel } from './decision-client'
 import {
+  ACKNOWLEDGEMENT_QUESTION,
   EMPTY_REPLY_QUESTIONS,
   EMERGENCY_QUESTION,
   STATES_REFUND_REASON_QUESTION,
@@ -79,6 +80,18 @@ export async function judgeRefundReason(
     opts?.model ?? DEFAULT_DECISION_MODEL,
     decisionState(input),
     STATES_REFUND_REASON_QUESTION
+  )
+  return answer.noul
+}
+
+export async function judgeAcknowledgement(
+  input: ClassifyInput,
+  opts?: { model?: DecisionModel }
+): Promise<number> {
+  const answer = await decideNoul(
+    opts?.model ?? DEFAULT_DECISION_MODEL,
+    decisionState(input),
+    ACKNOWLEDGEMENT_QUESTION
   )
   return answer.noul
 }

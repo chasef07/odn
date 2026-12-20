@@ -1,28 +1,96 @@
 import { describe, expect, it } from 'vitest'
-import { decisionReply, draftsOnDecision } from '../decisions'
+import {
+  allowsAction,
+  askForInfo,
+  formatDollars,
+  isDoctorDecision,
+  issueKind,
+  issueReply,
+  issueTransition,
+  takesText,
+} from '../decisions'
 
-describe('decisionReply', () => {
-  it('drafts the client wording for each decision that has one', () => {
-    expect(decisionReply('DATES', 'approve', null)?.templateId).toBe('decision_note_updated')
-    expect(decisionReply('EXTENSION', 'decline', null)?.templateId).toBe('decision_dates_declined')
-    expect(decisionReply('DIAGNOSIS', 'decline', null)?.templateId).toBe('request_declined')
-    expect(decisionReply('REFUND', 'approve', null)?.text).toContain(
-      'We have issued your refund and voided the note.'
+describe('support issue decisions', () => {
+  it('sorts each request into the card Jason sees', () => {
+    expect(issueKind('REFUND')).toBe('refund')
+    expect(issueKind('DATES')).toBe('dates')
+    expect(issueKind('EXTENSION')).toBe('dates')
+    expect(issueKind('DIAGNOSIS')).toBe('question')
+    expect(issueKind('MAYBE_REPLY')).toBe('question')
+    expect(issueKind('FORM')).toBe('question')
+    expect(issueKind('REVIEW')).toBe('handOff')
+  })
+
+  it("keeps hand-offs out of Jason's queue", () => {
+    expect(isDoctorDecision('REFUND')).toBe(true)
+    expect(isDoctorDecision('FORM')).toBe(true)
+    expect(isDoctorDecision('REVIEW')).toBe(false)
+  })
+
+  it('gives every doctor decision approve, deny and ask, and a hand-off only handled', () => {
+    for (const kind of ['REFUND', 'DATES', 'DIAGNOSIS'] as const) {
+      expect(allowsAction(kind, 'approve')).toBe(true)
+      expect(allowsAction(kind, 'deny')).toBe(true)
+      expect(allowsAction(kind, 'askInfo')).toBe(true)
+      expect(allowsAction(kind, 'handled')).toBe(false)
+    }
+    expect(allowsAction('REVIEW', 'handled')).toBe(true)
+    expect(allowsAction('REVIEW', 'approve')).toBe(false)
+  })
+
+  it('needs written text only to ask for info or to answer a question', () => {
+    expect(takesText('REFUND', 'askInfo')).toBe(true)
+    expect(takesText('FORM', 'approve')).toBe(true)
+    expect(takesText('REFUND', 'approve')).toBe(false)
+    expect(takesText('DATES', 'deny')).toBe(false)
+  })
+
+  it('records approve, decline or needs info', () => {
+    expect(issueTransition('approve')).toBe('approve')
+    expect(issueTransition('handled')).toBe('approve')
+    expect(issueTransition('deny')).toBe('decline')
+    expect(issueTransition('askInfo')).toBe('needInfo')
+  })
+
+  it('emails the agreed wording for each action', () => {
+    expect(issueReply('REFUND', 'approve', '', '$24.95')?.text).toContain(
+      'we have issued a refund of $24.95'
     )
-  })
-
-  it('drafts nothing where no wording is agreed, and says so', () => {
-    expect(decisionReply('REFUND', 'decline', null)).toBeNull()
-    expect(decisionReply('FORM', 'approve', null)).toBeNull()
-    expect(draftsOnDecision('REFUND', 'decline')).toBe(false)
-    expect(draftsOnDecision('REFUND', 'approve')).toBe(true)
-    expect(draftsOnDecision('MAYBE_REPLY', 'approve')).toBe(false)
-  })
-
-  it('puts the doctor’s question in the needs-info draft and requires one', () => {
-    expect(decisionReply('DATES', 'needInfo', 'Which day did you return?')?.text).toContain(
+    expect(() => issueReply('REFUND', 'approve', '')).toThrow('amount')
+    expect(issueReply('DATES', 'approve', '')?.templateId).toBe('decision_note_updated')
+    expect(issueReply('REFUND', 'deny', '')?.templateId).toBe('decision_refund_declined')
+    expect(issueReply('EXTENSION', 'deny', '')?.templateId).toBe('decision_dates_declined')
+    expect(issueReply('FORM', 'deny', '')?.templateId).toBe('decision_question_declined')
+    expect(issueReply('DATES', 'askInfo', 'Which day did you return?')?.text).toContain(
       'Which day did you return?'
     )
-    expect(() => decisionReply('DATES', 'needInfo', null)).toThrow()
+    expect(issueReply('FORM', 'approve', 'We do not fill out that form.')?.text).toContain(
+      'We do not fill out that form.'
+    )
+    expect(issueReply('REVIEW', 'handled', '')).toBeNull()
+  })
+
+  it('formats cents as dollars', () => {
+    expect(formatDollars(2495)).toBe('$24.95')
+  })
+})
+
+describe('askForInfo', () => {
+  it('asks for the dates only when the request has none', () => {
+    expect(askForInfo('DATES', {})).toMatch(/exact first and last day/)
+    const dated = askForInfo('DATES', { firstDay: '2026-12-08', lastDay: '2026-12-10' })
+    expect(dated).not.toMatch(/first and last day/)
+    expect(dated).toMatch(/why the dates on your note need to change/)
+    const extension = askForInfo('EXTENSION', { reason: 'still sick', lastDay: '2026-12-12' })
+    expect(extension).not.toMatch(/first and last day|why/)
+  })
+
+  it('asks why a refund is wanted only when the reason is missing', () => {
+    expect(askForInfo('REFUND', { reason: null })).toMatch(/why you would like a refund/)
+    expect(askForInfo('REFUND', { reason: 'duplicate_charge' })).not.toMatch(/why/)
+  })
+
+  it('asks a question for the doctor to say more', () => {
+    expect(askForInfo('DIAGNOSIS', { diagnosis: 'flu' })).toMatch(/tell us a little more/)
   })
 })

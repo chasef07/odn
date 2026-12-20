@@ -2,20 +2,17 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { AdminPageShell } from '@/components/admin/AdminPageShell'
 import { ActionButton } from '@/components/admin/inbox/ActionButton'
-import { AgentDetails, RawDetails } from '@/components/admin/inbox/AgentDetails'
-import { CaseDraftPanel } from '@/components/admin/inbox/CaseDraftPanel'
+import { AgentDetails } from '@/components/admin/inbox/AgentDetails'
 import { CaseReplyBox } from '@/components/admin/inbox/CaseReplyBox'
 import { ChangeRequestCallout } from '@/components/admin/inbox/ChangeRequestCallout'
 import { CloseCaseButton, type OtherTicket } from '@/components/admin/inbox/CloseCaseButton'
-import { FlagReplyButton } from '@/components/admin/inbox/FlagReplyButton'
 import { GapAnswerForm } from '@/components/admin/inbox/GapAnswerForm'
 import { PatientPanel } from '@/components/admin/inbox/PatientPanel'
-import { SuggestWordingButton } from '@/components/admin/inbox/SuggestWordingButton'
-import { listCaseReplyFlags } from '@/db/agent-reply-flags'
+import { UnsentDecisionReply } from '@/components/admin/inbox/UnsentDecisionReply'
 import { agentPause } from '@/db/email-agent-pause'
 import { listKnowledgeGaps } from '@/db/knowledge-gaps'
 import { loadPatientPanel, type PatientPanel as Panel } from '@/db/patient-panel'
-import { isUndecided } from '@/db/support-case-lifecycle'
+import { DECISION_REPLY_PREFIX, holdsDecisionReply, isUndecided } from '@/db/support-case-lifecycle'
 import {
   findSupportCase,
   listCaseChangeRequests,
@@ -23,14 +20,15 @@ import {
   listReplacedDrafts,
 } from '@/db/support-cases'
 import { notesFor } from '@/components/admin/inbox/notes'
-import type { AgentReplyFlag, ReplacedDraft, SupportCaseMessage } from '@/db/types'
+import type { ReplacedDraft, SupportCaseMessage } from '@/db/types'
 import { moveCase, resolveGap } from '@/app/admin/cases/actions'
 import { requireAdminSession } from '@/lib/admin-session'
 import { formatInstantET, instantOf } from '@/lib/dates'
 import { AGENT_SENDER, RECORDED_SENDER, replySubject } from '@/lib/email-agent/cases'
-import { FLAG_REASON_LABELS, plannedActions, storedOutcome } from '@/lib/email-agent/inbox'
+import { plannedActions, storedOutcome } from '@/lib/email-agent/inbox'
+import { isDoctorDecision } from '@/lib/email-agent/decisions'
 import {
-  CASE_STATUS_LABELS,
+  caseStatusLabel,
   REQUEST_KIND_LABELS,
   SMS_STATUS_LABELS,
   templateLabel,
@@ -39,7 +37,7 @@ import {
 export const dynamic = 'force-dynamic'
 
 const REPLACED_REASONS: Record<ReplacedDraft['reason'], string> = {
-  REDRAFTED: 'replaced by a newer draft',
+  REDRAFTED: 'replaced by a newer suggestion',
   AGENT_SENT: 'replaced when the agent replied',
   TEAM_REPLIED: 'dropped when the team replied',
   DISCARDED: 'discarded',
@@ -51,12 +49,11 @@ export default async function SupportCasePage({ params }: { params: Promise<{ id
   const { id } = await params
   const supportCase = await findSupportCase(id)
   if (!supportCase) notFound()
-  const [messages, requests, gaps, panel, flags, replaced, pause] = await Promise.all([
+  const [messages, requests, gaps, panel, replaced, pause] = await Promise.all([
     listCaseMessages(id),
     listCaseChangeRequests(id),
     listKnowledgeGaps(),
-    loadPatientPanel(supportCase.patientEmail),
-    listCaseReplyFlags(id),
+    loadPatientPanel(supportCase.patientEmail, supportCase.submissionId),
     listReplacedDrafts(id),
     agentPause(),
   ])
@@ -88,7 +85,8 @@ export default async function SupportCasePage({ params }: { params: Promise<{ id
     <AdminPageShell email={admin.email} back={{ href: '/admin/inbox', label: 'Back to Inbox' }}>
       {pause?.paused && (
         <p className="mb-4 rounded-md border border-red-300 bg-red-50 p-2 text-sm text-red-900">
-          The agent is paused. It sends nothing on its own; replies wait here as drafts.
+          The agent is paused. It sends nothing on its own; each new email goes to Flagged with the
+          agent&apos;s suggestion.
         </p>
       )}
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
@@ -98,7 +96,12 @@ export default async function SupportCasePage({ params }: { params: Promise<{ id
           </h1>
           <p className="text-muted-foreground text-sm">
             <span className="font-medium text-gray-900">
-              {CASE_STATUS_LABELS[supportCase.status]}
+              {caseStatusLabel(
+                supportCase.status,
+                undecided.filter(
+                  (request) => request.status === 'PENDING' && isDoctorDecision(request.kind)
+                ).length
+              )}
             </span>
             {' · '}opened {formatInstantET(instantOf(supportCase.createdAt))}
             {supportCase.submissionId && (
@@ -132,7 +135,7 @@ export default async function SupportCasePage({ params }: { params: Promise<{ id
 
       {undecided.length > 0 && (
         <section aria-label="Decisions" className="mb-6">
-          <h2 className="mb-2 text-lg font-semibold">Your decision ({undecided.length})</h2>
+          <h2 className="mb-2 text-lg font-semibold">Waiting on a decision ({undecided.length})</h2>
           <div className="flex flex-col gap-3">
             {undecided.map((request) => (
               <ChangeRequestCallout
@@ -146,22 +149,33 @@ export default async function SupportCasePage({ params }: { params: Promise<{ id
         </section>
       )}
 
-      {supportCase.draftedAt && supportCase.draftSubject && supportCase.draftBody && (
-        <CaseDraftPanel
-          key={supportCase.draftedAt.toISOString()}
-          caseId={id}
-          subject={supportCase.draftSubject}
-          body={supportCase.draftBody}
-          draftedAt={supportCase.draftedAt.toISOString()}
-          about={templateLabel(supportCase.draftTemplateId)}
-          warnings={warnings.map((warning) => warning.warning)}
-          feedback={
-            <>
-              <SuggestWordingButton caseId={id} messageId={null} body={supportCase.draftBody} />
-              <FlagReplyButton caseId={id} messageId={null} />
-            </>
-          }
-        />
+      <UnsentDecisionReply supportCase={supportCase} />
+
+      {supportCase.draftedAt && supportCase.draftBody && !holdsDecisionReply(supportCase) && (
+        <section
+          aria-label="Agent's suggestion"
+          className="mb-6 rounded-lg border-2 border-amber-300 bg-amber-50 p-4"
+        >
+          <p className="text-sm font-semibold text-amber-900">
+            Nothing was sent. The agent suggests
+            {templateLabel(supportCase.draftTemplateId) &&
+              `: ${templateLabel(supportCase.draftTemplateId)}`}
+          </p>
+          <p className="text-muted-foreground mb-2 text-xs">
+            Only the team sees this. It is copied into the reply box below; edit it and send it, or
+            write your own.
+          </p>
+          {warnings.map((warning) => (
+            <p
+              key={warning.name}
+              role="alert"
+              className="mb-2 rounded-md border border-red-300 bg-white p-2 text-sm text-red-900"
+            >
+              {warning.warning}
+            </p>
+          ))}
+          <p className="text-sm whitespace-pre-wrap">{supportCase.draftBody}</p>
+        </section>
       )}
 
       {gapCase && (
@@ -193,24 +207,19 @@ export default async function SupportCasePage({ params }: { params: Promise<{ id
           <h2 className="mb-2 text-lg font-semibold">Conversation</h2>
           <ol className="mb-6 flex flex-col gap-3">
             {messages.map((message) => (
-              <MessageItem
-                key={message.id}
-                caseId={id}
-                message={message}
-                flags={flags.filter((flag) => flag.messageId === message.id)}
-              />
+              <MessageItem key={message.id} message={message} />
             ))}
           </ol>
           {replaced.length > 0 && (
             <details className="mb-6 text-sm">
               <summary className="text-muted-foreground cursor-pointer">
-                Earlier drafts ({replaced.length})
+                Earlier agent suggestions ({replaced.length})
               </summary>
               <ol className="mt-2 flex flex-col gap-2">
                 {replaced.map((draft) => (
                   <li key={draft.id} className="rounded-md border border-dashed bg-gray-50 p-3">
                     <p className="text-muted-foreground mb-1 text-xs">
-                      Drafted {formatInstantET(instantOf(draft.draftedAt))},{' '}
+                      Suggested {formatInstantET(instantOf(draft.draftedAt))},{' '}
                       {REPLACED_REASONS[draft.reason]}
                       {draft.replacedBy && ` by ${draft.replacedBy}`}
                     </p>
@@ -220,9 +229,14 @@ export default async function SupportCasePage({ params }: { params: Promise<{ id
               </ol>
             </details>
           )}
-          {!closed && (
+          {(!closed || holdsDecisionReply(supportCase)) && (
             <div id="reply">
-              <CaseReplyBox caseId={id} subject={replySubject(firstSubject)} />
+              <CaseReplyBox
+                key={supportCase.draftedAt?.toISOString() ?? 'none'}
+                caseId={id}
+                subject={replySubject(firstSubject)}
+                initialBody={supportCase.draftBody ?? ''}
+              />
             </div>
           )}
         </section>
@@ -254,7 +268,7 @@ function otherTickets(panel: Panel, caseId: string): OtherTicket[] {
       .map((found) => ({
         id: found.id,
         kind: 'email' as const,
-        label: `Email ticket (${CASE_STATUS_LABELS[found.status].toLowerCase()}), ${formatInstantET(instantOf(found.createdAt), { includeYear: false })}`,
+        label: `Email ticket (${caseStatusLabel(found.status, found.decisions).toLowerCase()}), ${formatInstantET(instantOf(found.createdAt), { includeYear: false })}`,
       })),
     ...panel.openSmsTickets.map((ticket) => ({
       id: ticket.id,
@@ -266,27 +280,17 @@ function otherTickets(panel: Panel, caseId: string): OtherTicket[] {
 
 function author(message: SupportCaseMessage): string {
   if (message.direction === 'INBOUND') return 'Patient'
+  if (message.templateId?.startsWith(DECISION_REPLY_PREFIX))
+    return message.writtenBy
+      ? `Doctor's decision, edited by ${message.writtenBy}`
+      : "Doctor's decision"
   if (message.from === AGENT_SENDER)
-    return message.writtenBy ? `Agent draft, edited by ${message.writtenBy}` : 'Agent'
+    return message.writtenBy ? `Agent, edited by ${message.writtenBy}` : 'Agent'
   if (message.from === RECORDED_SENDER) return 'Agent (recorded email)'
   return message.writtenBy ? `Team (${message.writtenBy})` : 'Team'
 }
 
-function isAgentReply(message: SupportCaseMessage): boolean {
-  return (
-    message.direction === 'OUTBOUND' && message.writtenBy === null && message.from === AGENT_SENDER
-  )
-}
-
-function MessageItem({
-  caseId,
-  message,
-  flags,
-}: {
-  caseId: string
-  message: SupportCaseMessage
-  flags: AgentReplyFlag[]
-}) {
+function MessageItem({ message }: { message: SupportCaseMessage }) {
   const outcome = storedOutcome(message.outcome)
   return (
     <li
@@ -300,23 +304,7 @@ function MessageItem({
       </div>
       <p className="mb-1 text-sm font-medium">{message.subject}</p>
       <p className="text-sm whitespace-pre-wrap">{message.body}</p>
-      {flags.map((flag) => (
-        <p key={flag.id} className="mt-2 text-xs text-rose-800">
-          {FLAG_REASON_LABELS[flag.reason]}
-          {flag.note && ` · ${flag.note}`}
-        </p>
-      ))}
-      {isAgentReply(message) && (
-        <div className="mt-2 flex flex-wrap gap-2">
-          <SuggestWordingButton caseId={caseId} messageId={message.id} body={message.body} />
-          <FlagReplyButton caseId={caseId} messageId={message.id} />
-        </div>
-      )}
-      {outcome ? (
-        <AgentDetails outcome={outcome} />
-      ) : (
-        message.outcome !== null && <RawDetails value={message.outcome} />
-      )}
+      {outcome && <AgentDetails outcome={outcome} />}
     </li>
   )
 }

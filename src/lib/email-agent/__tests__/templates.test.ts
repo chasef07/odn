@@ -4,9 +4,11 @@ import { DRAFT, TEMPLATES, renderTemplate, type TemplateId } from '../templates'
 
 const MENTIONS_REFUND: TemplateId[] = [
   'decision_refund_issued',
+  'decision_refund_declined',
   'ask_refund_reason',
   'queued_refund',
   'queued_refund_duplicate',
+  'refund_already_started',
   'request_declined',
   'employer_feedback',
   'school_feedback',
@@ -21,7 +23,6 @@ const REFUND_VOIDS_NOTE: TemplateId[] = [
 
 function render(id: TemplateId): string {
   return renderTemplate(id, {
-    offlineLine: '',
     question: 'Q?',
     submissions: '#X',
     which: 'end',
@@ -31,6 +32,7 @@ function render(id: TemplateId): string {
     answer: 'A',
     reference: '#A1B2C3D4',
     email: 'pat@example.com',
+    amount: '$24.95',
   }).text
 }
 

@@ -17,7 +17,7 @@ export const FAQ_ENTRIES = [
     id: 'delivery_time',
     question: 'How quickly will I receive my note?',
     answer:
-      'During business hours (8am-12am EST), most notes are delivered within 30 minutes to 2 hours. During off-hours, it may take slightly longer, but we always aim to be as quick as possible.',
+      'Most notes are delivered within 30 minutes to 2 hours. Some may take a little longer, but we always aim to be as quick as possible.',
   },
   {
     id: 'past_absences',

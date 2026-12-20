@@ -10,7 +10,6 @@ import {
   draftsReply,
   handleCaseMessage,
   humanReplied,
-  stepAfterDraft,
   toHistory,
   type CaseMessage,
 } from '../cases'
@@ -24,7 +23,6 @@ const db = vi.hoisted(() => ({
   listCaseChangeRequests: vi.fn(),
   recordCaseTurn: vi.fn(),
   recordKnowledgeGap: vi.fn(),
-  autoSendOverride: vi.fn(),
   agentPause: vi.fn(),
 }))
 
@@ -34,9 +32,11 @@ vi.mock('@/db/support-cases', () => ({
   listCaseChangeRequests: db.listCaseChangeRequests,
 }))
 
-vi.mock('@/db/support-case-lifecycle', () => ({ recordCaseTurn: db.recordCaseTurn }))
+vi.mock('@/db/support-case-lifecycle', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/db/support-case-lifecycle')>()),
+  recordCaseTurn: db.recordCaseTurn,
+}))
 vi.mock('@/db/knowledge-gaps', () => ({ recordKnowledgeGap: db.recordKnowledgeGap }))
-vi.mock('@/db/email-agent-auto-send', () => ({ autoSendOverride: db.autoSendOverride }))
 vi.mock('@/db/email-agent-pause', () => ({ agentPause: db.agentPause }))
 
 const SENDER = 'pat.example@example.com'
@@ -194,7 +194,6 @@ beforeEach(() => {
   db.listCaseMessages.mockResolvedValue(EARLIER)
   db.listCaseChangeRequests.mockResolvedValue([])
   db.recordCaseTurn.mockResolvedValue(RECORDED)
-  db.autoSendOverride.mockResolvedValue(null)
   db.agentPause.mockResolvedValue(null)
 })
 
@@ -368,7 +367,7 @@ describe('handleCaseMessage: live', () => {
 
     expect(db.recordCaseTurn).toHaveBeenCalledTimes(1)
     expect(db.recordCaseTurn).toHaveBeenCalledWith(
-      { caseId: CASE.id },
+      { caseId: CASE.id, seen: { status: expect.any(String), updatedAt: expect.any(Date) } },
       {
         at: at(NOW),
         inbound: INBOUND,
@@ -383,6 +382,7 @@ describe('handleCaseMessage: live', () => {
         },
         step: 'awaitDoctor',
         draft: false,
+        reopen: true,
       }
     )
     expect(turn).toMatchObject({ ok: true, caseId: CASE.id, recorded: RECORDED })
@@ -413,6 +413,7 @@ describe('handleCaseMessage: live', () => {
         request: null,
         step: 'awaitPatient',
         draft: false,
+        reopen: true,
       }
     )
     expect(turn).toMatchObject({ ok: true, caseId: CASE.id })
@@ -425,15 +426,11 @@ describe('handleCaseMessage: live', () => {
       return db.recordCaseTurn.mock.calls.at(-1)?.[1].draft
     }
 
-    it('sends a note_status reply at once unless Jason set the tag to drafts', async () => {
+    it('sends a confident reply at once', async () => {
       expect(await draftFor()).toBe(false)
-      expect(db.autoSendOverride).toHaveBeenCalledWith('note_status')
-      db.autoSendOverride.mockResolvedValue(false)
-      expect(await draftFor()).toBe(true)
     })
 
     it('never drafts, and runs every action, when the caller turns drafts off', async () => {
-      db.autoSendOverride.mockResolvedValue(false)
       expect(await draftFor({ drafts: false })).toBe(false)
       const deps = resending()
       await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'live', gate: GATE, drafts: false })
@@ -490,8 +487,7 @@ describe('handleCaseMessage: live', () => {
       expect(await draftFor()).toBe(true)
     })
 
-    it('drafts every reply on a case Jason took over, even an auto-send tag', async () => {
-      db.autoSendOverride.mockResolvedValue(true)
+    it('drafts every reply on a case Jason took over', async () => {
       expect(await draftFor({}, { ...CASE, status: 'NEEDS_HUMAN' })).toBe(true)
     })
 
@@ -506,6 +502,32 @@ describe('handleCaseMessage: live', () => {
         outcome: expect.objectContaining({ toJason: { reason: 'emergency' } }),
       })
     })
+  })
+
+  it('records a thank-you on a closed case without reopening it or replying', async () => {
+    db.findSupportCase.mockResolvedValue({ ...CASE, status: 'CLOSED', closedAt: at(NOW) })
+    const deps = fakeDeps()
+    deps.acknowledgesOnly.mockResolvedValue(0.9)
+
+    await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'live', gate: GATE })
+
+    expect(db.recordCaseTurn).toHaveBeenCalledWith(
+      { caseId: CASE.id, seen: { status: expect.any(String), updatedAt: expect.any(Date) } },
+      expect.objectContaining({ reply: null, request: null, reopen: false })
+    )
+  })
+
+  it('reopens a closed case when the patient asks for something', async () => {
+    db.findSupportCase.mockResolvedValue({ ...CASE, status: 'CLOSED', closedAt: at(NOW) })
+    const deps = fakeDeps()
+    deps.acknowledgesOnly.mockResolvedValue(0.1)
+
+    await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'live', gate: GATE })
+
+    expect(db.recordCaseTurn).toHaveBeenCalledWith(
+      { caseId: CASE.id, seen: { status: expect.any(String), updatedAt: expect.any(Date) } },
+      expect.objectContaining({ reopen: true })
+    )
   })
 
   it('records a knowledge gap on the case only in live mode', async () => {
@@ -620,42 +642,36 @@ describe('caseStep and draftsReply', () => {
     expect(caseStep({ ...sent('note_resent'), reply: null }, false)).toBe('reopen')
   })
 
-  it('drafts anything queued for Jason or handed off, and the tags that change a note', async () => {
+  it('sends every confident reply, and drafts only what is unsure or handed off', () => {
     const run = { paused: false, humanReplied: false }
-    const dates = { workflow: { tag: 'dates_wrong', by: 'model' } } as const
-    expect(await draftsReply(sent('queued_dates', { queue, ...dates }), null, true, run)).toBe(
-      false
-    )
+    expect(draftsReply(sent('queued_dates', { queue }), null, true, run)).toBe(false)
     expect(
-      await draftsReply(
-        sent('queued_extension', { queue, workflow: { tag: 'extension', by: 'model' } }),
+      draftsReply(
+        sent('queued_extension', { queue: { ...queue, kind: 'EXTENSION' } }),
         null,
         true,
         run
       )
-    ).toBe(true)
+    ).toBe(false)
     expect(
-      await draftsReply(
-        sent('queued_review', { queue: { ...queue, kind: 'REVIEW' } }),
-        null,
-        true,
-        run
-      )
-    ).toBe(true)
-    expect(
-      await draftsReply(sent('clarify', { toJason: { reason: 'knowledge gap' } }), null, true, run)
-    ).toBe(true)
-    expect(
-      await draftsReply(
+      draftsReply(
         sent('note_reissued', { workflow: { tag: 'change_dob', by: 'model' } }),
         null,
         true,
         run
       )
-    ).toBe(true)
-    expect(await draftsReply(sent('note_resent'), null, true, run)).toBe(false)
+    ).toBe(false)
+    expect(draftsReply(sent('note_resent'), null, true, run)).toBe(false)
+    expect(draftsReply(sent('kb_answer', { workflow: null }), null, true, run)).toBe(false)
     expect(
-      await draftsReply(
+      draftsReply(sent('queued_review', { queue: { ...queue, kind: 'REVIEW' } }), null, true, run)
+    ).toBe(true)
+    expect(
+      draftsReply(sent('kb_answer', { toJason: { reason: 'knowledge gap' } }), null, true, run)
+    ).toBe(true)
+    expect(draftsReply(sent('clarify'), null, true, run)).toBe(true)
+    expect(
+      draftsReply(
         {
           ...sent('note_resent'),
           actions: [{ name: 'resendNote', input: {}, executed: false }],
@@ -665,38 +681,18 @@ describe('caseStep and draftsReply', () => {
         run
       )
     ).toBe(true)
-    expect(await draftsReply(sent('kb_answer', { workflow: null }), null, true, run)).toBe(true)
-    expect(
-      await draftsReply(
-        sent('kb_answer', { workflow: { tag: 'general_question', by: 'model' } }),
-        null,
-        true,
-        run
-      )
-    ).toBe(true)
   })
 
-  it('drafts everything while paused or after a team reply, but sends an emergency after a team reply', async () => {
+  it('drafts everything while paused or after a team reply, but sends an emergency after a team reply', () => {
     const emergency = sent('emergency', { toJason: { reason: 'emergency' } })
     const paused = { paused: true, humanReplied: false }
     const human = { paused: false, humanReplied: true }
-    expect(await draftsReply(sent('note_resent'), null, true, paused)).toBe(true)
-    expect(await draftsReply(emergency, null, true, paused)).toBe(true)
-    expect(await draftsReply(sent('note_resent'), null, true, human)).toBe(true)
-    expect(await draftsReply(emergency, null, true, human)).toBe(false)
-    expect(await draftsReply(sent('note_resent'), null, false, paused)).toBe(true)
-    expect(await draftsReply({ ...sent('note_resent'), reply: null }, null, true, paused)).toBe(
-      false
-    )
-  })
-
-  it('sends the step the draft template implies when Jason sends it', () => {
-    expect(stepAfterDraft('note_resent', [])).toBe('close')
-    expect(stepAfterDraft('decision_needs_info', [{ status: 'NEEDS_INFO' }])).toBe('awaitPatient')
-    expect(stepAfterDraft('decision_note_updated', [{ status: 'APPROVED' }])).toBe('close')
-    expect(stepAfterDraft('queued_dates', [{ status: 'PENDING' }])).toBeNull()
-    expect(stepAfterDraft('nope', [])).toBeNull()
-    expect(stepAfterDraft(null, [])).toBeNull()
+    expect(draftsReply(sent('note_resent'), null, true, paused)).toBe(true)
+    expect(draftsReply(emergency, null, true, paused)).toBe(true)
+    expect(draftsReply(sent('note_resent'), null, true, human)).toBe(true)
+    expect(draftsReply(emergency, null, true, human)).toBe(false)
+    expect(draftsReply(sent('note_resent'), null, false, paused)).toBe(true)
+    expect(draftsReply({ ...sent('note_resent'), reply: null }, null, true, paused)).toBe(false)
   })
 })
 

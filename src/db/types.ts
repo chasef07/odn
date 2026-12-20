@@ -339,19 +339,64 @@ export type AgentThreadSummary = Pick<AgentThread, 'id' | 'title' | 'updatedAt'>
 export type GmailSync = {
   mailbox: string
   lastHistoryId: string
+  agentSince: Date | null
   updatedAt: Date
 }
+
+export const SUPPORT_EMAIL_KINDS = ['PATIENT', 'TEAM'] as const
+export type SupportEmailKind = (typeof SUPPORT_EMAIL_KINDS)[number]
+
+export const DMARC_VERDICTS = ['pass', 'fail', 'none'] as const
+export type DmarcVerdict = (typeof DMARC_VERDICTS)[number]
+
+export const SUPPORT_EMAIL_STATUS = {
+  PENDING: 'PENDING',
+  CLAIMED: 'CLAIMED',
+  IMPORTED: 'IMPORTED',
+  PARKED: 'PARKED',
+  SKIPPED: 'SKIPPED',
+} as const
+export type SupportEmailStatus = (typeof SUPPORT_EMAIL_STATUS)[keyof typeof SUPPORT_EMAIL_STATUS]
 
 export type SupportEmailMessage = {
   id: string
   gmailMessageId: string
   gmailThreadId: string
+  kind: SupportEmailKind
   fromAddress: string
+  fromHeader: string
   toAddress: string
   subject: string
   bodyText: string
+  rfcMessageId: string | null
+  referencesHeader: string | null
+  replyTo: string | null
+  dmarc: DmarcVerdict
+  status: SupportEmailStatus
+  attempts: number
+  lastError: string | null
+  claimedAt: Date | null
+  caseId: string | null
+  caseMessageId: string | null
   receivedAt: Date
   createdAt: Date
+}
+
+export const GMAIL_SEND_STATUS = { SENDING: 'SENDING', SENT: 'SENT', FAILED: 'FAILED' } as const
+export type GmailSendStatus = (typeof GMAIL_SEND_STATUS)[keyof typeof GMAIL_SEND_STATUS]
+
+export type GmailSend = {
+  id: string
+  sendKey: string
+  caseId: string
+  gmailThreadId: string
+  toAddress: string
+  status: GmailSendStatus
+  gmailMessageId: string | null
+  caseMessageId: string | null
+  error: string | null
+  createdAt: Date
+  sentAt: Date | null
 }
 
 export const SUPPORT_CASE_CHANNEL = { EMAIL: 'EMAIL', PLAYGROUND: 'PLAYGROUND' } as const
@@ -445,13 +490,6 @@ export type KnowledgeGap = {
   resolvedAt: Date | null
   knowledgeEntryId: string | null
   createdAt: Date
-}
-
-export type EmailAgentAutoSend = {
-  tag: string
-  autoSend: boolean
-  setBy: string
-  setAt: Date
 }
 
 export type KnowledgeEntryRow = {

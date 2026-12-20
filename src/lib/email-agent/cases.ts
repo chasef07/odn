@@ -1,6 +1,11 @@
 import { AGENT_SENDER, isTeamSender } from './senders'
 import { agentPause } from '@/db/email-agent-pause'
-import { recordCaseTurn, type CaseTransition, type RecordedTurn } from '@/db/support-case-lifecycle'
+import {
+  holdsDecisionReply,
+  recordCaseTurn,
+  type CaseTransition,
+  type RecordedTurn,
+} from '@/db/support-case-lifecycle'
 import { findSupportCase, listCaseChangeRequests, listCaseMessages } from '@/db/support-cases'
 import type {
   ChangeRequest,
@@ -12,7 +17,6 @@ import type {
 import { recordKnowledgeGap } from '@/db/knowledge-gaps'
 import { parseInstant } from '@/lib/dates'
 import { INTENT_TAGS, type GateConfig, type IntentTag } from '@/lib/email-agent/classify'
-import { autoSends } from './auto-send'
 import { processEmail } from './pipeline'
 import { stepAfterReply } from './reply-effects'
 import { TEMPLATES, type TemplateId } from './templates'
@@ -50,6 +54,7 @@ const STEP_FOR: Record<PatientCaseStatus, CaseTransition> = {
   OPEN: 'reopen',
   WAITING_PATIENT: 'awaitPatient',
   WAITING_DOCTOR: 'awaitDoctor',
+  CLOSED: 'reopen',
 }
 
 export async function handleCaseMessage(
@@ -79,8 +84,10 @@ export async function handleCaseMessage(
     deps,
     {
       ...opts,
-      acts: async (tag) =>
-        !hold.paused && (opts.drafts === false || (!hold.humanReplied && (await autoSends(tag)))),
+      acts: async () =>
+        !hold.paused &&
+        !(existing && holdsDecisionReply(existing)) &&
+        (opts.drafts === false || !hold.humanReplied),
     }
   )
 
@@ -89,10 +96,10 @@ export async function handleCaseMessage(
   }
 
   const at = deps.now()
-  const draft = await draftsReply(outcome, existing, opts.drafts !== false, hold)
+  const draft = draftsReply(outcome, existing, opts.drafts !== false, hold)
   const recorded = await recordCaseTurn(
     existing
-      ? { caseId: existing.id }
+      ? { caseId: existing.id, seen: { status: existing.status, updatedAt: existing.updatedAt } }
       : { open: { channel: opts.channel ?? 'EMAIL', patientEmail: sender, submissionId: null } },
     {
       at,
@@ -108,6 +115,7 @@ export async function handleCaseMessage(
       request: outcome.queue && { ...outcome.queue, proposed: asJson(outcome.queue.proposed) },
       step: caseStep(outcome, draft),
       draft,
+      reopen: outcome.patientCase.status !== 'CLOSED',
     }
   )
   if (outcome.knowledgeGap) {
@@ -133,26 +141,18 @@ export function caseStep(outcome: Outcome, drafted: boolean): CaseTransition {
   return STEP_FOR[outcome.patientCase.status]
 }
 
-export function stepAfterDraft(
-  templateId: string | null,
-  requests: Pick<ChangeRequest, 'status'>[]
-): CaseTransition | null {
-  if (requests.some((request) => request.status === 'PENDING')) return null
-  return isTemplateId(templateId) ? stepAfterReply(templateId) : null
-}
-
 export type Hold = { paused: boolean; humanReplied: boolean }
 
 export function humanReplied(messages: SupportCaseMessage[]): boolean {
   return messages.some((message) => message.direction === 'OUTBOUND' && isTeamSender(message.from))
 }
 
-export async function draftsReply(
+export function draftsReply(
   outcome: Outcome,
   existing: SupportCase | null,
   drafts: boolean,
   hold: Hold
-): Promise<boolean> {
+): boolean {
   if (!outcome.reply) return false
   if (hold.paused) return true
   if (!drafts) return false
@@ -160,8 +160,7 @@ export async function draftsReply(
   if (hold.humanReplied || existing?.status === 'NEEDS_HUMAN') return true
   if (outcome.toJason || outcome.queue?.kind === 'REVIEW') return true
   if (outcome.actions.some((action) => action.executed === false)) return true
-  const tag = outcome.workflow?.tag ?? null
-  return tag === null || !(await autoSends(tag))
+  return outcome.reply.templateId === 'clarify'
 }
 
 function refuse(caseId: string, found: SupportCase | null, sender: string): CaseRefusal | null {

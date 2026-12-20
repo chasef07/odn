@@ -12,6 +12,7 @@ import {
   checkSafety,
   classifyIntent,
   gate,
+  judgeAcknowledgement,
   judgeEmptyReply,
   judgeKnowledge,
   judgeRefundReason,
@@ -71,6 +72,8 @@ export type {
 
 export const EMERGENCY_THRESHOLD = 0.2
 
+export const ACKNOWLEDGES_THRESHOLD = 0.5
+
 export const NOTE_NOT_RECEIVED =
   /\b(never|not|didn't|did not|haven't|have not|hasn't|has not)( yet)? (received|receive|gotten|got|get) (my|the|a|any)( doctor'?s)? note\b|\bnote (never|has not|hasn't|did not|didn't) (arrived?|come|came)\b/i
 
@@ -87,6 +90,7 @@ export function liveDeps({
     extractReplyDetails,
     loadSnapshot: loadPatientSnapshot,
     emptyReply: (email) => judgeEmptyReply(classifyInput(email)),
+    acknowledgesOnly: (email) => judgeAcknowledgement(classifyInput(email)),
     statesRefundReason: (email) => judgeRefundReason(classifyInput(email)),
     judgeKnowledge: (email, sources) => judgeKnowledge(classifyInput(email), sources),
     knowledgeEntries: async () => withAddedEntries(await listEnabledKnowledgeEntries()),
@@ -164,6 +168,7 @@ const NO_RESTRICTIONS_TAGS: readonly IntentTag[] = [
 type Decided = Omit<Outcome, 'queue' | 'patientCase' | 'knowledgeGap' | 'snapshot'> & {
   queue?: QueueRequest | null
   knowledgeGap?: KnowledgeGap | null
+  staysClosed?: boolean
 }
 
 export type ProcessOptions = {
@@ -211,14 +216,14 @@ function withMaybeQuestion(email: InboundEmail): InboundEmail {
   return { ...email, history: [asked, ...history] }
 }
 
-function handOff(email: InboundEmail, decided: Decided): Outcome {
+function handOff(email: InboundEmail, { staysClosed, ...decided }: Decided): Outcome {
   const queue = decided.queue ?? (decided.toJason ? review(email, decided.toJason.reason) : null)
   return {
     ...decided,
     queue,
     knowledgeGap: decided.knowledgeGap ?? null,
     snapshot: email.snapshot ?? null,
-    patientCase: { status: caseStatus(decided, queue) },
+    patientCase: { status: staysClosed ? 'CLOSED' : caseStatus(decided, queue) },
   }
 }
 
@@ -323,6 +328,13 @@ async function decide(
       reply: renderTemplate('emergency'),
       toJason: { reason: 'emergency' },
     }
+  }
+
+  if (
+    email.caseState?.status === 'CLOSED' &&
+    (await deps.acknowledgesOnly(email)) >= ACKNOWLEDGES_THRESHOLD
+  ) {
+    return { safety, ...empty, reply: null, toJason: null, staysClosed: true }
   }
 
   const intent = await deps.classifyIntent(input)

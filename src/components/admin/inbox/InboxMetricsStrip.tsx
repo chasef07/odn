@@ -7,6 +7,8 @@ export type InboxWindow = 'today' | '7d'
 
 const WINDOW_LABELS: Record<InboxWindow, string> = { today: 'Today', '7d': 'Last 7 days' }
 
+const WINDOW_PHRASES: Record<InboxWindow, string> = { today: 'today', '7d': 'in the last 7 days' }
+
 function Tile({ label, value, detail }: { label: string; value: string; detail?: string }) {
   return (
     <div className="rounded-lg border bg-white p-3">
@@ -34,8 +36,6 @@ export function InboxMetricsStrip({
   oldestWait: string | null
   volume: TagVolume[]
 }) {
-  const rate =
-    closed.closed === 0 ? '–' : `${Math.round((closed.closedByAgent / closed.closed) * 100)}%`
   return (
     <section aria-label="Inbox metrics" className="mb-6">
       <div className="mb-2 flex gap-3 text-sm">
@@ -52,9 +52,9 @@ export function InboxMetricsStrip({
       </div>
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         <Tile
-          label="Resolved by the agent"
-          value={rate}
-          detail={`${closed.closedByAgent} of ${closed.closed} closed without Jason`}
+          label="Closed by the agent alone"
+          value={`${closed.closedByAgent} of ${closed.closed}`}
+          detail={`cases closed ${WINDOW_PHRASES[window]} with no decision or team reply`}
         />
         <Tile label="Open cases" value={String(open)} />
         <Tile
