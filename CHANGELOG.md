@@ -1,5 +1,12 @@
 # Changelog
 
+## [7.1.0](https://github.com/chasef07/odn/compare/v7.0.0...v7.1.0) (2026-12-20)
+
+
+### Features
+
+* **email-agent:** mark Gmail thread read after agent replies ([#147](https://github.com/chasef07/odn/issues/147)) ([d4547a1](https://github.com/chasef07/odn/commit/d4547a1202c92eb725639afede2c006409e56c95))
+
 ## [7.0.0](https://github.com/chasef07/odn/compare/v6.10.0...v7.0.0) (2026-12-20)
 
 
