@@ -485,6 +485,24 @@ describe('handleCaseMessage: live', () => {
         ...EARLIER,
       ])
       expect(await draftFor()).toBe(true)
+      expect(db.recordCaseTurn.mock.calls.at(-1)?.[1]).toMatchObject({
+        request: {
+          kind: 'REVIEW',
+          submissionId: null,
+          proposed: {},
+          summary: MESSAGE.subject,
+          reason: 'agent reply held for review',
+        },
+        step: 'awaitDoctor',
+      })
+    })
+
+    it('queues nothing for Jason for a reply it sends, or holds while paused', async () => {
+      await draftFor()
+      expect(db.recordCaseTurn.mock.calls.at(-1)?.[1].request).toBeNull()
+      db.agentPause.mockResolvedValue({ paused: true, setBy: 'doc', setAt: at(NOW) })
+      expect(await draftFor()).toBe(true)
+      expect(db.recordCaseTurn.mock.calls.at(-1)?.[1].request).toBeNull()
     })
 
     it('drafts every reply on a case Jason took over', async () => {

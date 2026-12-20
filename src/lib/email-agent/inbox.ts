@@ -33,6 +33,7 @@ const HAND_OFF_LABELS: readonly [RegExp, string][] = [
   [/^generated reply refused: number/, 'Reply blocked: used a number not on record'],
   [/^generated reply refused/, 'Reply blocked: the written reply was unusable'],
   [/^patient replied to a team member$/, 'Patient replied to Jason'],
+  [/^agent reply held for review$/, 'Agent held its reply for you'],
   [/clarifying question/, 'Still unclear after asking'],
   [
     /^patient already answered .+ and is still not matched$/,
