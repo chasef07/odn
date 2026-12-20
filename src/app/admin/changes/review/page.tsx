@@ -4,7 +4,8 @@ import { ChangeRequestCallout } from '@/components/admin/inbox/ChangeRequestCall
 import { latestPatientMessage, listSupportIssues, notesFor } from '@/components/admin/inbox/notes'
 import { UnsentDecisionReply } from '@/components/admin/inbox/UnsentDecisionReply'
 import { Button } from '@/components/ui/button'
-import { findChangeRequest, findSupportCase } from '@/db/support-cases'
+import { isUndecided } from '@/db/support-case-lifecycle'
+import { findChangeRequest, findSupportCase, listCaseChangeRequests } from '@/db/support-cases'
 import { requireAdminSession } from '@/lib/admin-session'
 
 export const dynamic = 'force-dynamic'
@@ -72,7 +73,10 @@ export default async function ReviewSupportIssuePage({
 
 async function decidedIssue(id: string, next: { id: string } | null, email: string) {
   const request = await findChangeRequest(id)
-  const supportCase = request ? await findSupportCase(request.caseId) : null
+  const [supportCase, onCase] = request
+    ? await Promise.all([findSupportCase(request.caseId), listCaseChangeRequests(request.caseId)])
+    : [null, []]
+  const stillOpen = onCase.filter((other) => other.id !== id && isUndecided(other.status))
   return (
     <AdminPageShell
       email={email}
@@ -88,6 +92,23 @@ async function decidedIssue(id: string, next: { id: string } | null, email: stri
         </p>
       )}
       {supportCase && <UnsentDecisionReply supportCase={supportCase} />}
+      {stillOpen.length > 0 && (
+        <div
+          role="alert"
+          className="mb-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm"
+        >
+          <p className="font-medium">Still open on this case</p>
+          <ul className="mt-1 list-disc pl-5">
+            {stillOpen.map((other) => (
+              <li key={other.id}>
+                <Link href={`${REVIEW_PATH}?id=${other.id}`} className="underline">
+                  {other.summary}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <div className="flex flex-wrap gap-4 text-sm">
         {supportCase && (
           <Link href={`/admin/cases/${supportCase.id}`} className="underline">

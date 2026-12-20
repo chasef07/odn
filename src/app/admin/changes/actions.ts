@@ -12,6 +12,7 @@ import {
   holdsDecisionReply,
   isUndecided,
   sendDraft,
+  type FollowUp,
 } from '@/db/support-case-lifecycle'
 import {
   findChangeRequest,
@@ -32,6 +33,7 @@ import {
   issueKind,
   issueReply,
   issueTransition,
+  NOTE_EMAIL_FAILED_REASON,
   takesText,
   type IssueAction,
 } from '@/lib/email-agent/decisions'
@@ -76,7 +78,8 @@ export const resolveIssue = adminAction(
         subject: replySubject(firstSubject),
         body: reply.text,
         templateId: reply.templateId,
-      }
+      },
+      effect.followUp
     )
     revalidateIssue(request.caseId)
     if (!decided.ok) {
@@ -160,8 +163,16 @@ export const retryDecisionReply = adminAction(
 )
 
 type Effect =
-  | { ok: true; did: string | null; refunded: string | null; warning: string | null }
+  | {
+      ok: true
+      did: string | null
+      refunded: string | null
+      warning: string | null
+      followUp: FollowUp | null
+    }
   | { ok: false; error: string }
+
+const NO_EFFECT = { ok: true, did: null, refunded: null, warning: null, followUp: null } as const
 
 async function runEffect(
   action: IssueAction,
@@ -178,7 +189,7 @@ async function runEffect(
       }
     }
   }
-  if (action !== 'approve') return { ok: true, did: null, refunded: null, warning: null }
+  if (action !== 'approve') return NO_EFFECT
   if (kind === 'refund') {
     if (!request.submissionId) return { ok: false, error: 'No order is linked to this request' }
     const order = await findSubmissionById(request.submissionId)
@@ -190,6 +201,7 @@ async function runEffect(
         did: null,
         refunded: formatDollars(order.paymentAmount),
         warning: null,
+        followUp: null,
       }
     }
     if (state === 'reserved') {
@@ -206,6 +218,7 @@ async function runEffect(
       did: 'The refund was issued',
       refunded: formatDollars(order.paymentAmount),
       warning: null,
+      followUp: null,
     }
   }
   if (kind === 'dates') {
@@ -216,9 +229,12 @@ async function runEffect(
       did: changed.reissued ? 'The new note was issued' : null,
       refunded: null,
       warning: changed.warning,
+      followUp: changed.warning
+        ? { summary: 'Resend the new note: its email failed', reason: NOTE_EMAIL_FAILED_REASON }
+        : null,
     }
   }
-  return { ok: true, did: null, refunded: null, warning: null }
+  return NO_EFFECT
 }
 
 type Changed =

@@ -142,6 +142,7 @@ describe('resolveIssue', () => {
       { sendPatientEmail: expect.any(Function) }
     )
     expect(m.decide.mock.calls[0][3]).toMatchObject({ templateId: 'decision_note_updated' })
+    expect(m.decide.mock.calls[0][4]).toBeNull()
   })
 
   it('refuses dates that run backwards, without touching the note', async () => {
@@ -280,6 +281,10 @@ describe('resolveIssue', () => {
         'The dates changed and the new note was issued, but its email failed (Updated note was generated but approval email failed: key). Resend the note from the order page.',
     })
     expect(m.decide.mock.calls[0][0]).toBe('approve')
+    expect(m.decide.mock.calls[0][4]).toEqual({
+      summary: 'Resend the new note: its email failed',
+      reason: 'note email failed: resend the note from the order page',
+    })
     expect(m.mail).toHaveBeenCalledOnce()
 
     m.findRequest.mockResolvedValue(request({ kind: 'DATES', status: 'APPROVED' }))

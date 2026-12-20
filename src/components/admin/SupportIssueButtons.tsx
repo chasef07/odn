@@ -116,7 +116,14 @@ export function SupportIssueButtons({
               Next issue
             </Button>
           )}
-          <Button size="sm" variant="outline" onClick={() => router.refresh()}>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              setSaved(null)
+              router.refresh()
+            }}
+          >
             Show the case now
           </Button>
         </div>

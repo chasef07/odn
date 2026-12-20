@@ -263,6 +263,60 @@ describe('decideChangeRequest', () => {
     expect(await allRequests()).toEqual(expect.arrayContaining([first, last]))
   })
 
+  it('opens a follow-up hand-off with the decision and keeps the case open for it', async () => {
+    const target = await requestIn('PENDING')
+    const followUp = { summary: 'Resend the new note', reason: 'note email failed' }
+
+    const decided = await decideChangeRequest(
+      'approve',
+      target.id,
+      { at, decidedBy: 'doc-1' },
+      {
+        subject: 'Re: dates',
+        body: 'The doctor is sending an updated note now.',
+        templateId: 'decision_note_updated',
+      },
+      followUp
+    )
+
+    expect(decided.ok).toBe(true)
+    const opened = (await allRequests()).filter((row) => row.id !== target.id)
+    expect(opened).toEqual([
+      {
+        id: expect.any(String),
+        caseId: target.caseId,
+        submissionId: target.submissionId,
+        kind: 'REVIEW',
+        proposed: {},
+        summary: 'Resend the new note',
+        reason: 'note email failed',
+        status: 'PENDING',
+        decidedBy: null,
+        decidedAt: null,
+        createdAt: at,
+      },
+    ])
+    expect(await findSupportCase(target.caseId)).toMatchObject({ status: 'WAITING_DOCTOR' })
+  })
+
+  it('opens no follow-up without one and closes the decided case', async () => {
+    const target = await requestIn('PENDING')
+
+    await decideChangeRequest(
+      'approve',
+      target.id,
+      { at, decidedBy: 'doc-1' },
+      {
+        subject: 'Re: dates',
+        body: 'The doctor is sending an updated note now.',
+        templateId: 'decision_note_updated',
+      }
+    )
+
+    expect(await allRequests()).toHaveLength(1)
+    expect(await findSupportCase(target.caseId)).toMatchObject({ status: 'CLOSED' })
+  })
+
   it('refuses a request that does not exist', async () => {
     await requestIn('PENDING')
 

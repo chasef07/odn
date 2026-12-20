@@ -56,8 +56,9 @@ patient after ?), and it shows in Flagged as **Email not sent: Jason's reply** w
 sending** button on the case page; Retry sends that same email and decides nothing again. If Retry says an earlier send did not finish, check Sent in Gmail; if the email is
 there, click **Mark as sent (I checked Gmail)**. If the patient writes while Jason's email is
 unsent, the agent sends nothing and the case stays in Flagged. If a date
-change issued the new note but the note's own email failed, it says so; resend the note from the
-order page.
+change issued the new note but the note's own email failed, the case stays open with a new
+issue, **Resend the new note: its email failed**, in Flagged. Resend the note from the order page,
+then mark that issue handled; the case closes.
 
 The **Activity** tab lists requests waiting on the patient's answer and the ones decided recently.
 

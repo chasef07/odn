@@ -120,6 +120,10 @@ describe('handOffLabel', () => {
     ['note_status at 0.41 is below its threshold 0.6', 'Unsure what the patient wants'],
     ['still unclear after a clarifying question: no workflow', 'Still unclear after asking'],
     ['submission not found', 'Order not found on record'],
+    [
+      'note email failed: resend the note from the order page',
+      "The new note's email failed: resend it",
+    ],
     ['something new', 'Needs a look'],
   ])('reads %s as %s', (reason, label) => {
     expect(handOffLabel(reason)).toBe(label)
@@ -219,6 +223,10 @@ describe('reading the last agent turn', () => {
       'No reply from the agent yet'
     )
     expect(caseLine(found('a'))).toBe('No reply from the agent yet')
+    expect(caseLine(found('a', { status: 'CLOSED' }))).toBe('Closed without an agent reply')
+    expect(caseLine(found('a', { status: 'CLOSED', lastOutcome: { actions: [] } }))).toBe(
+      'Closed without an agent reply'
+    )
     expect(handOffReason(found('a', { lastOutcome: { toJason: null } }))).toBeNull()
   })
 

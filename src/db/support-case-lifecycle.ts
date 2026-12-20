@@ -176,6 +176,8 @@ export async function transitionCase(
 
 export type DecisionDraft = DraftFields & { readonly templateId: string }
 
+export type FollowUp = Pick<ChangeRequest, 'summary' | 'reason'>
+
 export const DECISION_REPLY_PREFIX = 'decision_'
 
 export function holdsDecisionReply(found: Pick<SupportCase, 'draftTemplateId'>): boolean {
@@ -186,7 +188,8 @@ export async function decideChangeRequest(
   name: Exclude<RequestTransition, 'answered'>,
   requestId: string,
   input: Decision,
-  draft: DecisionDraft | null = null
+  draft: DecisionDraft | null = null,
+  followUp: FollowUp | null = null
 ): Promise<Outcome<ChangeRequest, ChangeRequestStatus>> {
   const rule = requestRules[name]
   return db.transaction(async (tx) => {
@@ -201,6 +204,20 @@ export async function decideChangeRequest(
         sql`SELECT ${select(changeRequests, ['status'])} FROM change_requests WHERE id = ${requestId}`
       )
       return refusalFor(rule, live)
+    }
+    if (followUp) {
+      await tx.affected(
+        sql`${insert(changeRequests, {
+          kind: 'REVIEW',
+          submissionId: row.submissionId,
+          proposed: {},
+          summary: followUp.summary,
+          reason: followUp.reason,
+          caseId: row.caseId,
+          status: CHANGE_REQUEST_STATUS.PENDING,
+          createdAt: input.at,
+        })}`
+      )
     }
     if (draft) {
       if (!draft.templateId.startsWith(DECISION_REPLY_PREFIX)) {

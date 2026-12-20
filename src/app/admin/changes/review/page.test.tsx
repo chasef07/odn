@@ -8,6 +8,7 @@ const db = vi.hoisted(() => ({
   findSubmissionById: vi.fn(),
   findChangeRequest: vi.fn(),
   findSupportCase: vi.fn(),
+  listCaseChangeRequests: vi.fn(),
 }))
 
 vi.mock('@/lib/admin-session', () => ({
@@ -25,6 +26,7 @@ vi.mock('@/db/support-cases', () => ({
   listCaseMessages: db.listCaseMessages,
   findChangeRequest: db.findChangeRequest,
   findSupportCase: db.findSupportCase,
+  listCaseChangeRequests: db.listCaseChangeRequests,
 }))
 vi.mock('@/db/submissions', () => ({ findSubmissionById: db.findSubmissionById }))
 
@@ -70,6 +72,7 @@ const ORDER = {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  db.listCaseChangeRequests.mockResolvedValue([])
   db.listChangeRequests.mockResolvedValue([
     request('dates', {}),
     request('handoff', { kind: 'REVIEW' }),
@@ -148,6 +151,24 @@ describe('reviewing customer support issues one at a time', () => {
     expect(page.querySelector('a[href="/admin/changes/review?id=dates"]')?.textContent).toBe(
       'Next issue'
     )
+  })
+
+  it('shows what is still open on the case once this issue is decided', async () => {
+    const decided = request('decided', { status: 'APPROVED' })
+    db.findChangeRequest.mockResolvedValue(decided)
+    db.findSupportCase.mockResolvedValue({ id: 'case_decided', draftedAt: null })
+    db.listCaseChangeRequests.mockResolvedValue([
+      decided,
+      request('resend', { kind: 'REVIEW', summary: 'Resend the new note: its email failed' }),
+      request('old', { status: 'DECLINED' }),
+    ])
+
+    const page = await render('decided')
+
+    const open = page.querySelector('[role="alert"]')
+    expect(open?.textContent).toBe('Still open on this caseResend the new note: its email failed')
+    expect(open?.querySelector('a')?.getAttribute('href')).toBe('/admin/changes/review?id=resend')
+    expect(db.listCaseChangeRequests).toHaveBeenCalledWith('case_decided')
   })
 
   it('shows no retry once the decision email went out', async () => {

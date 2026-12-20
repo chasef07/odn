@@ -52,6 +52,7 @@ const HAND_OFF_LABELS: readonly [RegExp, string][] = [
     "Patient wrote while Jason's email is unsent",
   ],
   [/^the case changed while the agent read it$/, 'Case changed while the agent was reading it'],
+  [/^note email failed/, "The new note's email failed: resend it"],
   [/submission|denial reason|denied followup/, 'Order status needs a look'],
 ]
 
@@ -99,7 +100,9 @@ export function caseLine(
     return label ? `Nothing sent. Agent suggests: ${label}` : 'Nothing sent'
   }
   if (found.status === 'NEEDS_HUMAN') return 'Needs a look: Taken over by the team'
-  if (!outcome) return 'No reply from the agent yet'
+  const nothing =
+    found.status === 'CLOSED' ? 'Closed without an agent reply' : 'No reply from the agent yet'
+  if (!outcome) return nothing
   const done = (Array.isArray(outcome.actions) ? outcome.actions : []).flatMap((action) => {
     const ran = record(action)
     const label = typeof ran?.name === 'string' ? ACTION_LABELS[ran.name] : undefined
@@ -109,7 +112,7 @@ export function caseLine(
   const label = templateLabel(typeof templateId === 'string' ? templateId : null)
   const sent = label ? [`Sent: ${label}`] : []
   const parts = [...done, ...sent]
-  return parts.length > 0 ? parts.join(' · ') : 'No reply from the agent yet'
+  return parts.length > 0 ? parts.join(' · ') : nothing
 }
 
 export type PlannedAction = { name: string; warning: string }

@@ -75,6 +75,8 @@ export function issueTransition(action: IssueAction): IssueTransition {
   }
 }
 
+export const NOTE_EMAIL_FAILED_REASON = 'note email failed: resend the note from the order page'
+
 export function issueReply(
   kind: ChangeRequestKind,
   action: IssueAction,
