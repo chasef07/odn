@@ -57,7 +57,7 @@ const DENY: Record<DoctorIssueKind, Choice> = {
 const ASK: Choice = {
   label: 'Ask patient for more info',
   explains:
-    "Emails the message below in the patient's thread. Their answer comes back to this queue.",
+    "Opens a prewritten message you can edit, then emails it in the patient's thread. Their answer comes back to this queue.",
 }
 
 type Open = 'approve' | 'askInfo' | 'confirmRefund' | null

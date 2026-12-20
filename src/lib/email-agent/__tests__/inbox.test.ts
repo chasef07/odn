@@ -78,6 +78,22 @@ describe('bucketActive', () => {
     expect(waitingOnJason(cases).map((c) => c.id)).toEqual(['decision'])
   })
 
+  it('keeps a case with a decision for Jason out of Flagged, unless it is an emergency', () => {
+    const decided = { status: 'WAITING_DOCTOR' as const, decisions: 1, oldestDecisionAt: t(4) }
+    const cases = [
+      found('suggested', { ...decided, draftedAt: t(3) }),
+      found('review', { ...decided, handOffs: 1 }),
+      found('taken', { ...decided, status: 'NEEDS_HUMAN' }),
+      found('handedOff', { ...decided, lastOutcome: handedOff('no workflow') }),
+      found('urgent', { ...decided, lastOutcome: handedOff('emergency') }),
+    ]
+
+    const buckets = bucketActive(cases)
+    expect(buckets.flagged.map((c) => c.id)).toEqual(['urgent'])
+    expect(buckets.open.map((c) => c.id)).toEqual(['suggested', 'review', 'taken', 'handedOff'])
+    expect(waitingOnJason(cases)).toHaveLength(5)
+  })
+
   it('waits from the oldest decision, else the draft, else the last update', () => {
     expect(waitingSince(found('a', { oldestDecisionAt: t(2), draftedAt: t(3) }))).toEqual(t(2))
     expect(waitingSince(found('a', { draftedAt: t(3) }))).toEqual(t(3))

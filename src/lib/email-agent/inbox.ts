@@ -119,11 +119,11 @@ function byUrgencyThenWait(a: InboxCase, b: InboxCase): number {
 }
 
 export function isFlagged(found: InboxCase): boolean {
+  if (isUrgent(found)) return true
+  if (found.decisions > 0) return false
   if (found.handOffs > 0 || found.draftedAt !== null) return true
   if (found.status === 'NEEDS_HUMAN') return true
-  return (
-    found.decisions === 0 && handOffReason(found) !== null && found.status !== 'WAITING_PATIENT'
-  )
+  return handOffReason(found) !== null && found.status !== 'WAITING_PATIENT'
 }
 
 export type ActiveTab = Exclude<InboxTab, 'closed' | 'gaps'>

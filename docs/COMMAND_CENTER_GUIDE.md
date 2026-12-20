@@ -76,13 +76,13 @@ issues still send, because a person pressed them.
 
 ## The Inbox tabs (Acuity)
 
-| Tab                    | What is in it                                                                                                                                    |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Flagged**            | Cases the agent did not answer or could not resolve: emergencies, hand-offs, replies it did not send, and cases someone took over. Urgent first. |
-| **Open**               | Cases the agent is handling, including requests waiting on Jason.                                                                                |
-| **Waiting on patient** | Cases where we asked the patient something.                                                                                                      |
-| **Closed**             | Finished cases. Search works here too.                                                                                                           |
-| **Knowledge gaps**     | Questions the agent could not answer from the knowledge base.                                                                                    |
+| Tab                    | What is in it                                                                                                                                                        |
+| ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Flagged**            | Cases the agent could not handle that have no decision waiting on Jason: emergencies, hand-offs, replies it did not send, and cases someone took over. Urgent first. |
+| **Open**               | Cases the agent is handling, including requests waiting on Jason.                                                                                                    |
+| **Waiting on patient** | Cases where we asked the patient something.                                                                                                                          |
+| **Closed**             | Finished cases. Search works here too.                                                                                                                               |
+| **Knowledge gaps**     | Questions the agent could not answer from the knowledge base.                                                                                                        |
 
 Each row says in plain words what is waiting, for example "Needs a look: Unsure what the patient
 wants" or "Nothing sent. Agent suggests: asked a clarifying question". Click a row to open the
