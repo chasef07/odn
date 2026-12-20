@@ -9,7 +9,7 @@ const db = vi.hoisted(() => ({
   closedMetrics: vi.fn(),
   tagVolume: vi.fn(),
   listKnowledgeGaps: vi.fn(),
-  listAgentReplyFlags: vi.fn(),
+  agentPause: vi.fn(),
 }))
 
 vi.mock('@/lib/admin-session', () => ({
@@ -17,10 +17,14 @@ vi.mock('@/lib/admin-session', () => ({
 }))
 vi.mock('@/components/admin/LogoutButton', () => ({ LogoutButton: () => null }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
-vi.mock('@/app/admin/cases/actions', () => ({ resolveGap: vi.fn(), answerGap: vi.fn() }))
+vi.mock('@/app/admin/cases/actions', () => ({
+  resolveGap: vi.fn(),
+  answerGap: vi.fn(),
+  setAgentPaused: vi.fn(),
+}))
+vi.mock('@/db/email-agent-pause', () => ({ agentPause: db.agentPause }))
 vi.mock('@/db/support-inbox', () => db)
 vi.mock('@/db/knowledge-gaps', () => ({ listKnowledgeGaps: db.listKnowledgeGaps }))
-vi.mock('@/db/agent-reply-flags', () => ({ listAgentReplyFlags: db.listAgentReplyFlags }))
 
 const { default: InboxPage } = await import('./page')
 
@@ -36,6 +40,7 @@ function found(id: string, change: Partial<InboxCase> = {}): InboxCase {
     draftSubject: null,
     draftBody: null,
     draftedAt: null,
+    draftTemplateId: null,
     closedAt: null,
     createdAt: at,
     updatedAt: at,
@@ -47,6 +52,7 @@ function found(id: string, change: Partial<InboxCase> = {}): InboxCase {
     decisions: 0,
     oldestDecisionAt: null,
     handOffs: 0,
+    reviewReason: null,
     ...change,
   }
 }
@@ -63,13 +69,17 @@ beforeEach(() => {
     found('doctor', {
       status: 'WAITING_DOCTOR',
       decisions: 1,
-      lastOutcome: { workflow: { tag: 'date_change' }, queue: { kind: 'DATES' }, actions: [] },
+      lastOutcome: { workflow: { tag: 'dates_wrong' }, queue: { kind: 'DATES' }, actions: [] },
     }),
     found('urgent', {
       status: 'WAITING_DOCTOR',
       lastOutcome: { toJason: { reason: 'emergency' }, actions: [] },
     }),
-    found('drafted', { status: 'WAITING_PATIENT', draftedAt: at }),
+    found('suggested', {
+      status: 'WAITING_PATIENT',
+      draftedAt: at,
+      draftTemplateId: 'ask_reference',
+    }),
     found('patient', { status: 'WAITING_PATIENT' }),
     found('open'),
   ])
@@ -77,20 +87,7 @@ beforeEach(() => {
   db.countClosedCases.mockResolvedValue(1)
   db.closedMetrics.mockResolvedValue({ closed: 4, closedByAgent: 3, medianCloseSeconds: 5400 })
   db.tagVolume.mockResolvedValue([{ tag: 'note_status', turns: 7 }])
-  db.listAgentReplyFlags.mockResolvedValue([
-    {
-      id: 'flag_1',
-      caseId: 'open',
-      messageId: 'm1',
-      replyBody: 'We have resent your note.',
-      tag: 'note_status',
-      templateId: 'note_resent',
-      reason: 'WRONG_TONE',
-      note: 'Too stiff for a worried patient',
-      flaggedBy: 'doctor@example.test',
-      createdAt: at,
-    },
-  ])
+  db.agentPause.mockResolvedValue(null)
   db.listKnowledgeGaps.mockResolvedValue([
     { id: 'gap_1', caseId: 'open', question: 'Can I pay by PayPal?', createdAt: at },
   ])
@@ -100,58 +97,63 @@ const rows = (page: HTMLElement) =>
   [...page.querySelectorAll('ul a[href^="/admin/cases/"]')].map((a) => a.getAttribute('href'))
 
 describe('inbox page', () => {
-  it('opens on Decisions with counts on every tab, and splits what needs Jason', async () => {
+  it('shows the pause button, with who paused the agent and when on hover', async () => {
+    const running = (await render()).querySelector('button[title]')
+    expect(running?.textContent).toBe('Pause the agent')
+    expect(running?.getAttribute('aria-label')).toBe('Pause the agent')
+    db.agentPause.mockResolvedValue({ paused: true, setBy: 'doctor@example.test', setAt: at })
+    const paused = (await render()).querySelector('button[title]')
+    expect(paused?.textContent).toBe('Resume the agent')
+    expect(paused?.getAttribute('aria-label')).toBe('Resume the agent')
+    expect(paused?.getAttribute('title')).toContain('doctor@example.test')
+  })
+
+  it('opens on Flagged with counts on its five tabs, and no draft label anywhere', async () => {
     const page = await render()
 
     const tabs = [...page.querySelectorAll('nav[aria-label="Inbox tabs"] a')].map(
       (a) => a.textContent
     )
     expect(tabs).toEqual([
-      'Decisions (1)',
-      'Drafts to send (1)',
-      'Flagged (1)',
+      'Flagged (2)',
+      'Open (2)',
       'Waiting on patient (1)',
-      'Open (1)',
       'Closed (1)',
       'Knowledge gaps (1)',
-      'Agent feedback (1)',
     ])
-    expect(rows(page)).toEqual(['/admin/cases/doctor'])
-    expect(page.textContent).toContain('1 decision')
-    expect(page.textContent).toContain('queued DATES')
-    expect(page.textContent).toContain('date_change')
-    expect(page.textContent).toContain('Patient: latest from doctor')
+    expect(rows(page)).toEqual(['/admin/cases/urgent', '/admin/cases/suggested'])
+    expect(page.textContent).toContain('URGENT')
+    expect(page.textContent).toContain('Emergency')
+    expect(page.querySelector('ul')?.textContent).not.toContain('emergency')
+    expect(page.textContent).toContain(
+      'Nothing sent. Agent suggests: asked for the reference number'
+    )
+    expect(page.textContent).not.toMatch(/draft/i)
+    expect([...page.querySelectorAll('h1 + div a')].map((a) => a.getAttribute('href'))).toEqual([
+      '/admin/changes',
+      '/admin/inbox/knowledge',
+    ])
   })
 
-  it('shows drafts and flagged hand-offs on their own tabs, with a human reason', async () => {
-    expect(rows(await render({ tab: 'drafts' }))).toEqual(['/admin/cases/drafted'])
-    const flagged = await render({ tab: 'flagged' })
-    expect(rows(flagged)).toEqual(['/admin/cases/urgent'])
-    expect(flagged.textContent).toContain('URGENT')
-    expect(flagged.textContent).toContain('Emergency')
-    expect(flagged.textContent).not.toContain('emergency')
-  })
-
-  it('lists flagged agent replies with the reply, tag and Jason’s note', async () => {
-    const page = await render({ tab: 'feedback' })
-
-    expect(page.textContent).toContain('Wrong tone')
-    expect(page.textContent).toContain('Too stiff for a worried patient')
-    expect(page.textContent).toContain('We have resent your note.')
-    expect(page.textContent).toContain('note_resent')
-    expect(rows(page)).toEqual(['/admin/cases/open'])
+  it('lists open cases and cases waiting on the patient on their own tabs', async () => {
+    expect(rows(await render({ tab: 'open' }))).toEqual([
+      '/admin/cases/doctor',
+      '/admin/cases/open',
+    ])
+    expect(rows(await render({ tab: 'patient' }))).toEqual(['/admin/cases/patient'])
   })
 
   it('shows the metrics strip for the chosen window', async () => {
     const page = await render({ window: '7d' })
     const strip = page.querySelector('section[aria-label="Inbox metrics"]')?.textContent
 
-    expect(strip).toContain('75%')
-    expect(strip).toContain('3 of 4 closed without Jason')
+    expect(strip).toContain('Closed by the agent alone3 of 4')
+    expect(strip).toContain('cases closed in the last 7 days with no decision or team reply')
+    expect(strip).not.toContain('%')
     expect(strip).toContain('Open cases5')
-    expect(strip).toContain('Waiting on Jason3')
+    expect(strip).toContain('Waiting on Jason1')
     expect(strip).toContain('1h 30m')
-    expect(strip).toContain('note_status 7')
+    expect(strip).toContain('Where is my note 7')
     expect(db.closedMetrics).toHaveBeenCalledWith(db.tagVolume.mock.calls[0][0])
   })
 
@@ -165,8 +167,8 @@ describe('inbox page', () => {
     const strip = page.querySelector('section[aria-label="Inbox metrics"]')?.textContent
 
     expect(strip).toContain('Open cases5')
-    expect(strip).toContain('Waiting on Jason3')
-    expect(page.querySelector('nav[aria-label="Inbox tabs"] a')?.textContent).toBe('Decisions (0)')
+    expect(strip).toContain('Waiting on Jason1')
+    expect(page.querySelector('nav[aria-label="Inbox tabs"] a')?.textContent).toBe('Flagged (0)')
   })
 
   it('searches every list with the query and keeps it on the tab links', async () => {

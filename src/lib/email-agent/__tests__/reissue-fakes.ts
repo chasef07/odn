@@ -36,6 +36,7 @@ type KnowledgeDeps = Pick<
   WorkflowDeps,
   | 'loadSnapshot'
   | 'emptyReply'
+  | 'acknowledgesOnly'
   | 'statesRefundReason'
   | 'judgeKnowledge'
   | 'knowledgeEntries'
@@ -51,6 +52,7 @@ export function knowledgeFakes() {
   return {
     loadSnapshot: vi.fn<KnowledgeDeps['loadSnapshot']>(async (email) => emptySnapshot(email)),
     emptyReply: vi.fn<KnowledgeDeps['emptyReply']>(async () => 0.1),
+    acknowledgesOnly: vi.fn<KnowledgeDeps['acknowledgesOnly']>(async () => 0.1),
     statesRefundReason: vi.fn<KnowledgeDeps['statesRefundReason']>(async () => 0.9),
     judgeKnowledge: vi.fn<KnowledgeDeps['judgeKnowledge']>(async () => 0.9),
     knowledgeEntries: vi.fn<KnowledgeDeps['knowledgeEntries']>(async () => KNOWLEDGE_BASE),

@@ -1,22 +1,70 @@
 import Link from 'next/link'
 import type { ReactNode } from 'react'
-import { ChangeRequestButtons } from '@/components/admin/ChangeRequestButtons'
+import { SupportIssueButtons } from '@/components/admin/SupportIssueButtons'
+import { refundState, type RefundState } from '@/db/submission-lifecycle'
 import type { ChangeRequest, Submission } from '@/db/types'
-import { dateOnlyFromUtcDate, formatInstantET, instantOf } from '@/lib/dates'
+import { dateOnlyFromUtcDate, formatDateOnlyRange, formatInstantET, instantOf } from '@/lib/dates'
+import { askForInfo, formatDollars, issueKind, type IssueKind } from '@/lib/email-agent/decisions'
 import { handOffLabel, requestChanges } from '@/lib/email-agent/inbox'
+import { refundReasonLabel } from '@/lib/email-agent/labels'
+
+export type IssueOrder = Pick<
+  Submission,
+  | 'id'
+  | 'patientFirstName'
+  | 'patientLastName'
+  | 'status'
+  | 'firstDayOff'
+  | 'lastDayOff'
+  | 'paymentAmount'
+  | 'stripeRefundId'
+>
+
+const REFUND_NOTES: Record<RefundState, string> = {
+  none: '',
+  reserved: ' · refund started, outcome unknown',
+  refunded: ' · already refunded',
+}
+
+const ISSUE_TITLES: Record<IssueKind, string> = {
+  refund: 'Refund request',
+  dates: 'Date change request',
+  question: 'Question for the doctor',
+  handOff: 'Needs a look',
+}
+
+export function refundLabel(order: IssueOrder | null): string | null {
+  if (!order || order.stripeRefundId !== null || !order.paymentAmount) return null
+  return `Refund ${formatDollars(order.paymentAmount)} and email patient`
+}
+
+function headline(request: ChangeRequest): string {
+  if (request.kind !== 'REFUND') return request.summary
+  const proposed =
+    typeof request.proposed === 'object' &&
+    request.proposed !== null &&
+    !Array.isArray(request.proposed)
+      ? request.proposed
+      : {}
+  return `Refund request. Reason: ${refundReasonLabel(proposed.reason)}`
+}
 
 export function ChangeRequestCallout({
   request,
   note,
+  patientMessage = null,
   showCaseLink = false,
+  nextHref = null,
   actions,
 }: {
   request: ChangeRequest
-  note: Pick<Submission, 'firstDayOff' | 'lastDayOff'> | null
+  note: IssueOrder | null
+  patientMessage?: string | null
   showCaseLink?: boolean
+  nextHref?: string | null
   actions?: ReactNode
 }) {
-  const handOff = request.kind === 'REVIEW'
+  const kind = issueKind(request.kind)
   const changes = requestChanges(
     request.proposed,
     note && {
@@ -24,26 +72,54 @@ export function ChangeRequestCallout({
       lastDayOff: dateOnlyFromUtcDate(note.lastDayOff),
     }
   )
+  const refund = kind === 'refund' ? refundLabel(note) : null
   return (
     <article
-      aria-label={`${request.kind} request`}
+      aria-label={ISSUE_TITLES[kind]}
       className="rounded-lg border-l-4 border-l-blue-600 bg-white p-4 shadow-sm"
     >
       <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
-        <span className="bg-primary/10 text-primary rounded px-2 py-0.5 font-medium">
-          {request.kind}
-        </span>
+        <span className="font-semibold">{ISSUE_TITLES[kind]}</span>
         {request.status === 'NEEDS_INFO' && (
-          <span className="rounded bg-gray-100 px-2 py-0.5">Waiting for more info</span>
+          <span className="rounded bg-gray-100 px-2 py-0.5">
+            Asked the patient for more information
+          </span>
         )}
         <span className="text-muted-foreground">
           {formatInstantET(instantOf(request.createdAt))}
         </span>
       </div>
-      <p className="font-medium">Requested: {request.summary}</p>
-      <p className="text-muted-foreground mb-2 text-sm">
-        Reason: {handOff ? handOffLabel(request.reason) : request.reason}
-      </p>
+      <p className="font-medium">{headline(request)}</p>
+      {kind === 'handOff' && (
+        <p className="text-muted-foreground mb-2 text-sm">{handOffLabel(request.reason)}</p>
+      )}
+      {patientMessage && (
+        <section aria-label="Patient's message" className="my-3">
+          <p className="text-muted-foreground mb-1 text-xs">Patient&apos;s latest message</p>
+          <p className="border-l-2 pl-3 text-sm whitespace-pre-wrap">{patientMessage}</p>
+        </section>
+      )}
+      {note && (
+        <section aria-label="Order" className="my-3 text-sm">
+          <p className="text-muted-foreground mb-1 text-xs">Order</p>
+          <p>
+            {note.patientFirstName} {note.patientLastName} · #{note.id.slice(0, 8).toUpperCase()} ·{' '}
+            {note.status} ·{' '}
+            {formatDateOnlyRange(
+              dateOnlyFromUtcDate(note.firstDayOff),
+              dateOnlyFromUtcDate(note.lastDayOff)
+            )}
+            {note.paymentAmount ? ` · paid ${formatDollars(note.paymentAmount)}` : ''}
+            {REFUND_NOTES[refundState(note.stripeRefundId)]}
+          </p>
+        </section>
+      )}
+      {kind === 'refund' && !refund && (
+        <p className="text-muted-foreground mb-2 text-xs">
+          No refundable payment is linked to this request, so it cannot be refunded from here.
+          Refund from the order page if needed.
+        </p>
+      )}
       {changes.length > 0 && (
         <table className="mb-3 w-full text-sm">
           <thead>
@@ -64,13 +140,6 @@ export function ChangeRequestCallout({
           </tbody>
         </table>
       )}
-      <details className="mb-3 text-xs">
-        <summary className="cursor-pointer">Details</summary>
-        {handOff && <p className="mt-1 font-mono">{request.reason}</p>}
-        <pre className="mt-1 overflow-x-auto rounded bg-gray-50 p-2">
-          {JSON.stringify(request.proposed, null, 2)}
-        </pre>
-      </details>
       <div className="mb-3 flex flex-wrap gap-4 text-sm">
         {request.submissionId && (
           <Link href={`/admin/search/${request.submissionId}`} className="underline">
@@ -84,7 +153,15 @@ export function ChangeRequestCallout({
         )}
       </div>
       {actions ?? (
-        <ChangeRequestButtons requestId={request.id} canAskForInfo={request.status === 'PENDING'} />
+        <SupportIssueButtons
+          key={request.id}
+          requestId={request.id}
+          kind={kind}
+          refundLabel={refund}
+          canAskForInfo={request.status === 'PENDING'}
+          askText={askForInfo(request.kind, request.proposed)}
+          nextHref={nextHref}
+        />
       )}
     </article>
   )

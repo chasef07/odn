@@ -1,4 +1,5 @@
 import type { EmailAgentSubmission } from '@/db/email-agent'
+import { refundState } from '@/db/submission-lifecycle'
 import { SubmissionStatus } from '@/db/types'
 import { isDeepStrictEqual } from 'node:util'
 import { dateOnlyFromUtcDate, inclusiveDayCount, type DateOnly } from '@/lib/dates'
@@ -6,6 +7,7 @@ import type { IntentTag } from '@/lib/email-agent/classify'
 import { maybeOnlyUpdatesPatient } from '@/lib/maybe-reasons'
 import type { NoteStatusExtraction } from '../extract'
 import { squash, type RequestDetails } from '../extract-request'
+import { refundReasonLabel } from '../labels'
 import { renderTemplate, type TemplateId } from '../templates'
 import type {
   CaseRequest,
@@ -282,13 +284,23 @@ function diagnosisChange(request: Request): WorkflowResult {
 }
 
 function refund(request: Request): WorkflowResult {
+  if (refundState(request.submission.stripeRefundId) !== 'none') {
+    return reply('refund_already_started')
+  }
   const { refundReason, refundDetails } = request.details
   if (refundReason === null) return ask(request, 'ask_refund_reason')
-  const reply = refundReason === 'duplicate_charge' ? 'queued_refund_duplicate' : 'queued_refund'
-  return queue(request, reply, {
+  if (refundReason === 'duplicate_charge') {
+    return queue(request, 'queued_refund_duplicate', {
+      kind: 'REVIEW',
+      proposed: { reason: refundReason, details: refundDetails },
+      summary: 'Patient says they were charged twice',
+      reason: 'duplicate charge: check the payments before refunding anything',
+    })
+  }
+  return queue(request, 'queued_refund', {
     kind: 'REFUND',
     proposed: { reason: refundReason, details: refundDetails },
-    summary: `Refund request: ${refundReason}`,
+    summary: `Refund request: ${refundReasonLabel(refundReason)}`,
     reason: 'patient asked for a refund',
   })
 }
@@ -308,7 +320,7 @@ function maybeReply(request: Request): WorkflowResult {
 
 const MAX_ANSWER_QUOTE = 2000
 
-const ASKS_REFUND = /\b(refund|money back|reimburse)/i
+export const ASKS_REFUND = /\b(refund|money back|reimburse)/i
 
 const STATES_CONDITION =
   /\b(diagnos[ie]s|condition|reason for (my|the) absence|why i was (absent|out))\b/i

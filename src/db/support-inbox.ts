@@ -1,9 +1,9 @@
 import { db } from './pool'
-import { and, array, expression, likeContains, likeStartsWith, or, sql, type Sql } from './sql'
+import { and, expression, likeContains, likeStartsWith, or, sql, type Sql } from './sql'
 import { select, selectAll } from './table'
 import { supportCaseMessages, supportCases } from './tables'
-import { UNDECIDED_REQUEST_STATUSES } from './support-case-lifecycle'
 import {
+  CHANGE_REQUEST_STATUS,
   SUPPORT_CASE_STATUS,
   type JsonValue,
   type SupportCase,
@@ -21,26 +21,34 @@ export type InboxCase = SupportCase & {
   decisions: number
   oldestDecisionAt: Date | null
   handOffs: number
+  reviewReason: string | null
 }
 
 const openDecision = and(
   sql`r.case_id = c.id`,
-  sql`r.status = ANY(${array(UNDECIDED_REQUEST_STATUSES)})`,
+  sql`r.status = ${CHANGE_REQUEST_STATUS.PENDING}`,
   sql`r.kind <> ${'REVIEW'}`
 )
 
-const decisions = expression<number>()(
+export const decisions = expression<number>()(
   'decisions',
   sql`SELECT count(*)::int FROM change_requests r WHERE ${openDecision}`
 )
 
+const openReview = and(
+  sql`r.case_id = c.id`,
+  sql`r.status = ${CHANGE_REQUEST_STATUS.PENDING}`,
+  sql`r.kind = ${'REVIEW'}`
+)
+
 const handOffs = expression<number>()(
   'handOffs',
-  sql`SELECT count(*)::int FROM change_requests r WHERE ${and(
-    sql`r.case_id = c.id`,
-    sql`r.status = ANY(${array(UNDECIDED_REQUEST_STATUSES)})`,
-    sql`r.kind = ${'REVIEW'}`
-  )}`
+  sql`SELECT count(*)::int FROM change_requests r WHERE ${openReview}`
+)
+
+const reviewReason = expression<string | null>()(
+  'reviewReason',
+  sql`SELECT r.reason FROM change_requests r WHERE ${openReview} ORDER BY r.created_at DESC LIMIT 1`
 )
 
 const oldestDecisionAt = expression<Date | null>()(
@@ -61,13 +69,16 @@ function matching(search: string): Sql | null {
 
 async function listCases(where: Sql, order: Sql, limit: number | null): Promise<InboxCase[]> {
   return db.rows(
-    sql`SELECT ${selectAll(supportCases, { alias: 'c' })}, ${select(supportCaseMessages, ['from', 'direction', 'body', 'sentAt'], { alias: 'last', prefix: 'last' })}, ${select(supportCaseMessages, ['outcome'], { alias: 'turn', prefix: 'last' })}, ${decisions}, ${oldestDecisionAt}, ${handOffs} FROM support_cases c LEFT JOIN LATERAL (SELECT * FROM support_case_messages m WHERE m.case_id = c.id ORDER BY m.sent_at DESC, m.created_at DESC LIMIT 1) last ON TRUE LEFT JOIN LATERAL (SELECT * FROM support_case_messages m WHERE ${and(sql`m.case_id = c.id`, sql`m.outcome IS NOT NULL`)} ORDER BY m.sent_at DESC, m.created_at DESC LIMIT 1) turn ON TRUE WHERE ${where} ORDER BY ${order}${limit === null ? sql`` : sql` LIMIT ${limit}`}`
+    sql`SELECT ${selectAll(supportCases, { alias: 'c' })}, ${select(supportCaseMessages, ['from', 'direction', 'body', 'sentAt'], { alias: 'last', prefix: 'last' })}, ${select(supportCaseMessages, ['outcome'], { alias: 'turn', prefix: 'last' })}, ${decisions}, ${oldestDecisionAt}, ${handOffs}, ${reviewReason} FROM support_cases c LEFT JOIN LATERAL (SELECT * FROM support_case_messages m WHERE m.case_id = c.id ORDER BY m.sent_at DESC, m.created_at DESC LIMIT 1) last ON TRUE LEFT JOIN LATERAL (SELECT * FROM support_case_messages m WHERE ${and(sql`m.case_id = c.id`, sql`m.outcome IS NOT NULL`)} ORDER BY m.sent_at DESC, m.created_at DESC LIMIT 1) turn ON TRUE WHERE ${where} ORDER BY ${order}${limit === null ? sql`` : sql` LIMIT ${limit}`}`
   )
 }
 
 export async function listActiveCases(search = ''): Promise<InboxCase[]> {
   return listCases(
-    and(sql`c.status <> ${SUPPORT_CASE_STATUS.CLOSED}`, matching(search)),
+    and(
+      or(sql`c.status <> ${SUPPORT_CASE_STATUS.CLOSED}`, sql`c.drafted_at IS NOT NULL`),
+      matching(search)
+    ),
     sql`c.updated_at DESC`,
     null
   )

@@ -66,7 +66,8 @@ async function request(
   caseId: string,
   status: ChangeRequestStatus,
   createdAt: Date,
-  kind: 'DATES' | 'REVIEW' = 'DATES'
+  kind: 'DATES' | 'REVIEW' = 'DATES',
+  reason = 'r'
 ) {
   await db.affected(
     sql`${insert(changeRequests, {
@@ -75,7 +76,7 @@ async function request(
       kind,
       proposed: {},
       summary: 's',
-      reason: 'r',
+      reason,
       status,
       createdAt,
     })}`
@@ -89,6 +90,21 @@ describe('listActiveCases', () => {
     await caseOf('c@example.com', { status: 'CLOSED' })
 
     expect((await listActiveCases()).map((found) => found.id)).toEqual([newer.id, older.id])
+  })
+
+  it('keeps a closed case listed while it holds an unsent reply', async () => {
+    const unsent = await caseOf('a@example.com', { status: 'CLOSED', updatedAt: minutes(1) })
+    await caseOf('b@example.com', { status: 'CLOSED', updatedAt: minutes(2) })
+    await db.affected(
+      sql`UPDATE support_cases SET ${set(supportCases, {
+        draftSubject: 'Re: Hi',
+        draftBody: 'The doctor declined.',
+        draftedAt: minutes(1),
+        draftTemplateId: 'decision_refund_declined',
+      })} WHERE id = ${unsent.id}`
+    )
+
+    expect((await listActiveCases()).map((found) => found.id)).toEqual([unsent.id])
   })
 
   it('carries the case, its latest message and the outcome of its latest agent turn', async () => {
@@ -113,6 +129,7 @@ describe('listActiveCases', () => {
       decisions: 0,
       oldestDecisionAt: null,
       handOffs: 0,
+      reviewReason: null,
     })
   })
 
@@ -126,14 +143,17 @@ describe('listActiveCases', () => {
     expect(rows[0].lastOutcome).toEqual({ turn: 2 })
   })
 
-  it('counts only the undecided decisions of that case, not hand-offs, and dates the oldest', async () => {
+  it('counts only the pending decisions of that case, not hand-offs or ones waiting on the patient, and dates the oldest', async () => {
     const found = await caseOf('a@example.com')
     const other = await caseOf('b@example.com')
     await request(found.id, 'APPROVED', minutes(1))
     await request(found.id, 'NEEDS_INFO', minutes(3))
     await request(found.id, 'PENDING', minutes(5))
+    await request(found.id, 'PENDING', minutes(4))
     await request(found.id, 'DECLINED', minutes(2))
     await request(found.id, 'PENDING', minutes(0), 'REVIEW')
+    await request(found.id, 'PENDING', minutes(1), 'REVIEW')
+    await request(found.id, 'PENDING', minutes(2), 'REVIEW')
     await request(found.id, 'APPROVED', minutes(0), 'REVIEW')
     await request(other.id, 'PENDING', minutes(0), 'REVIEW')
     await request(other.id, 'NEEDS_INFO', minutes(0), 'REVIEW')
@@ -141,7 +161,21 @@ describe('listActiveCases', () => {
 
     const [row] = (await listActiveCases()).filter((listed) => listed.id === found.id)
 
-    expect(row).toMatchObject({ decisions: 2, oldestDecisionAt: minutes(3), handOffs: 1 })
+    expect(row).toMatchObject({ decisions: 2, oldestDecisionAt: minutes(4), handOffs: 3 })
+  })
+
+  it("carries the reason of the case's newest pending hand-off", async () => {
+    const found = await caseOf('a@example.com')
+    const other = await caseOf('b@example.com')
+    await request(found.id, 'PENDING', minutes(1), 'REVIEW', 'older hand-off')
+    await request(found.id, 'PENDING', minutes(3), 'REVIEW', 'newest hand-off')
+    await request(found.id, 'APPROVED', minutes(5), 'REVIEW', 'handled hand-off')
+    await request(found.id, 'PENDING', minutes(6), 'DATES', 'a decision')
+    await request(other.id, 'PENDING', minutes(9), 'REVIEW', 'other case')
+
+    const [row] = (await listActiveCases()).filter((listed) => listed.id === found.id)
+
+    expect(row.reviewReason).toBe('newest hand-off')
   })
 
   it('finds a case by part of the email in any case, by case id or by order reference', async () => {

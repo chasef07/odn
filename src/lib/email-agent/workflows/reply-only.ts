@@ -6,6 +6,7 @@ import { renderTemplate } from '../templates'
 import type { InboundEmail, KnowledgeGap, WorkflowDeps, WorkflowResult } from '../types'
 import type { ReplyDetails } from '../extract-reply'
 import { listSubmissions, replyOnly, senderAddress, toJason, verifySender } from './note-status'
+import { ASKS_REFUND } from './queue'
 
 export const NO_RESTRICTIONS =
   /\b(no|without|free of|not have|n't have)( any)?( (work|work-related|physical|medical|activity|duty))? (restrictions?|limitations?|limits)\b|\bunrestricted\b|\brestriction[- ]free\b|\bfull duty\b|\bsin restricciones\b/i
@@ -51,6 +52,9 @@ export async function runReplyOnly(
       if (NO_RESTRICTIONS.test(email.bodyText)) {
         return withSubmission(email, deps, details, askNoRestrictions)
       }
+      if (email.caseState?.lastReply === 'not_able_to_include') {
+        return { extracted: { ...details }, ...answerNotAbleToInclude(email.bodyText) }
+      }
       return { extracted: { ...details }, ...replyOnly('not_able_to_include') }
     case 'general_question':
       return writeFromKnowledge(email, deps)
@@ -59,6 +63,18 @@ export async function runReplyOnly(
     case 'duplicate_submission':
       return checkDuplicate(email, deps, details)
   }
+}
+
+const WANTS_NOTE =
+  /\b(still|just|keep|take|want|like|need)\b[^.!?]*\bnote\b|\b(that'?s|it'?s|that is|it is) (fine|ok(ay)?)\b|\bquiero la nota\b/i
+
+const ASKS_ACCOMMODATION = /\b(restrict|accommodat|limit|lift|dut(y|ies)|work from home|remote)/i
+
+function answerNotAbleToInclude(text: string): WorkflowResult {
+  if (ASKS_REFUND.test(text))
+    return toJason('asks about a refund after we could not include accommodations')
+  if (WANTS_NOTE.test(text) && !ASKS_ACCOMMODATION.test(text)) return replyOnly('note_kept')
+  return toJason('unclear answer after we could not include accommodations')
 }
 
 function askNoRestrictions(submission: EmailAgentSubmission): WorkflowResult {
@@ -110,9 +126,13 @@ async function checkDuplicate(
 ): Promise<ReplyOnlyResult> {
   const extracted = { ...details }
   const byEmail = await deps.findSubmissions({ by: 'email', email: senderAddress(email.from) })
-  if (byEmail.length === 0) return { extracted, ...replyOnly('ask_reference') }
-  if (byEmail.length === 1) return { extracted, ...toJason('duplicate not on record') }
+  if (byEmail.length === 0) return withSubmission(email, deps, details, notOnRecord)
+  if (byEmail.length === 1) return { extracted, ...notOnRecord() }
   return { extracted, ...replyOnly('duplicate_check', { submissions: listSubmissions(byEmail) }) }
+}
+
+function notOnRecord(): WorkflowResult {
+  return toJason('duplicate not on record')
 }
 
 const MAX_GAP_LENGTH = 2000

@@ -1,13 +1,13 @@
 import Link from 'next/link'
 import { AdminPageShell } from '@/components/admin/AdminPageShell'
-import { PatientSnapshotCard } from '@/components/admin/PatientSnapshotCard'
-import { ChangeRequestCallout } from '@/components/admin/inbox/ChangeRequestCallout'
-import { loadPatientSnapshot, type PatientSnapshot } from '@/db/patient-snapshot'
-import { findSupportCase, listChangeRequests, listDecidedChangeRequests } from '@/db/support-cases'
-import { notesFor } from '@/components/admin/inbox/notes'
+import { Button } from '@/components/ui/button'
+import { listChangeRequests, listDecidedChangeRequests } from '@/db/support-cases'
+import { listSupportIssues, notesFor } from '@/components/admin/inbox/notes'
 import type { ChangeRequest, Submission } from '@/db/types'
 import { requireAdminSession } from '@/lib/admin-session'
 import { formatInstantET, instantOf } from '@/lib/dates'
+import { isDoctorDecision } from '@/lib/email-agent/decisions'
+import { REQUEST_KIND_LABELS } from '@/lib/email-agent/labels'
 
 export const dynamic = 'force-dynamic'
 
@@ -15,45 +15,58 @@ const ACTIVITY_LIMIT = 50
 
 type Tab = 'decisions' | 'activity'
 
-export default async function ChangesForReviewPage({
+const STATUS_WORDS: Record<ChangeRequest['status'], string> = {
+  PENDING: 'waiting',
+  NEEDS_INFO: 'asked the patient',
+  APPROVED: 'approved',
+  DECLINED: 'declined',
+}
+
+export default async function CustomerSupportIssuesPage({
   searchParams,
 }: {
   searchParams: Promise<{ tab?: string }>
 }) {
   const admin = await requireAdminSession()
   const tab: Tab = (await searchParams).tab === 'activity' ? 'activity' : 'decisions'
-  const [pending, needsInfo, decided] = await Promise.all([
-    listChangeRequests('PENDING'),
+  const [issues, needsInfo, decided] = await Promise.all([
+    listSupportIssues(),
     listChangeRequests('NEEDS_INFO'),
     listDecidedChangeRequests(ACTIVITY_LIMIT),
   ])
-  const undecided = [...pending, ...needsInfo]
-  const decisions = undecided.filter((request) => request.kind !== 'REVIEW')
-  const handOffs = undecided.filter((request) => request.kind === 'REVIEW')
-  const [snapshots, notes] =
-    tab === 'decisions'
-      ? await Promise.all([snapshotsByCase(decisions), notesFor(decisions)])
-      : [new Map(), new Map()]
+  const waiting = needsInfo.filter((request) => isDoctorDecision(request.kind))
+  const notes = tab === 'decisions' ? await notesFor(issues) : new Map<string, Submission>()
 
   return (
-    <AdminPageShell email={admin.email} back={{ href: '/admin/inbox', label: 'Back to Inbox' }}>
-      <h1 className="text-foreground mb-1 text-2xl font-bold">Changes for Review</h1>
-      <p className="text-muted-foreground mb-4 text-sm">
-        Changes only you can decide. Approve, Decline and Needs info record your decision; nothing
-        is reissued or refunded yet.
-      </p>
-      <nav aria-label="Changes tabs" className="mb-4 flex gap-1 border-b">
+    <AdminPageShell email={admin.email} back={{ href: '/admin', label: 'Back to Dashboard' }}>
+      <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-bold text-blue-600 sm:text-3xl">Customer support issues</h1>
+          <p className="text-muted-foreground mt-1">
+            {issues.length} {issues.length === 1 ? 'issue' : 'issues'} waiting on the doctor
+          </p>
+        </div>
+        {issues.length > 0 && (
+          <Link href="/admin/changes/review">
+            <Button>Review one at a time</Button>
+          </Link>
+        )}
+      </div>
+      <nav aria-label="Customer support issues tabs" className="mb-4 flex gap-1 border-b">
         <TabLink href="/admin/changes" current={tab === 'decisions'}>
-          Decisions ({decisions.length})
+          To decide ({issues.length})
         </TabLink>
         <TabLink href="/admin/changes?tab=activity" current={tab === 'activity'}>
           Activity
         </TabLink>
       </nav>
       {tab === 'decisions' ? (
-        <Decisions requests={decisions} snapshots={snapshots} notes={notes} />
+        <IssueTable issues={issues} notes={notes} />
       ) : (
-        <Activity handOffs={handOffs} decided={decided} />
+        <Activity
+          waiting={waiting}
+          decided={decided.filter((request) => isDoctorDecision(request.kind))}
+        />
       )}
     </AdminPageShell>
   )
@@ -81,51 +94,77 @@ function TabLink({
   )
 }
 
-function Decisions({
-  requests,
-  snapshots,
+const HEAD = 'px-4 py-3 text-left text-xs font-medium tracking-wider text-gray-500 uppercase'
+
+function IssueTable({
+  issues,
   notes,
 }: {
-  requests: ChangeRequest[]
-  snapshots: Map<string, PatientSnapshot>
+  issues: ChangeRequest[]
   notes: Map<string, Submission>
 }) {
-  if (requests.length === 0) {
-    return <p className="text-muted-foreground text-sm">Nothing to decide.</p>
+  if (issues.length === 0) {
+    return (
+      <div className="rounded-lg border border-gray-200 bg-white py-16 text-center">
+        <h2 className="mb-2 text-2xl font-bold">Nothing to decide</h2>
+        <p className="text-muted-foreground">
+          Refunds, date changes and questions for the doctor appear here
+        </p>
+      </div>
+    )
   }
   return (
-    <ul className="flex flex-col gap-4">
-      {requests.map((request) => {
-        const snapshot = snapshots.get(request.caseId)
-        return (
-          <li key={request.id} className="flex flex-col gap-2">
-            <ChangeRequestCallout
-              request={request}
-              note={notes.get(request.submissionId ?? '') ?? null}
-              showCaseLink
-            />
-            {snapshot && (
-              <details>
-                <summary className="cursor-pointer text-xs">Patient state</summary>
-                <PatientSnapshotCard snapshot={snapshot} />
-              </details>
-            )}
-          </li>
-        )
-      })}
-    </ul>
+    <div className="overflow-x-auto rounded-lg border border-blue-200 bg-white shadow">
+      <table className="min-w-full divide-y divide-gray-200">
+        <thead className="bg-blue-50">
+          <tr>
+            <th className={HEAD}>Request</th>
+            <th className={HEAD}>Patient</th>
+            <th className={HEAD}>Waiting since</th>
+            <th className="px-4 py-3">
+              <span className="sr-only">Review</span>
+            </th>
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-gray-200">
+          {issues.map((issue) => {
+            const order = notes.get(issue.submissionId ?? '')
+            return (
+              <tr key={issue.id} className="hover:bg-blue-50">
+                <td className="px-4 py-4 text-sm font-medium first-letter:uppercase">
+                  {REQUEST_KIND_LABELS[issue.kind]}
+                </td>
+                <td className="px-4 py-4 text-sm">
+                  {order ? `${order.patientFirstName} ${order.patientLastName}` : 'No order linked'}
+                </td>
+                <td className="px-4 py-4 text-sm whitespace-nowrap text-blue-600">
+                  {formatInstantET(instantOf(issue.createdAt))}
+                </td>
+                <td className="px-4 py-4 text-right">
+                  <Link href={`/admin/changes/review?id=${issue.id}`}>
+                    <Button size="sm">Review</Button>
+                  </Link>
+                </td>
+              </tr>
+            )
+          })}
+        </tbody>
+      </table>
+    </div>
   )
 }
 
-function Activity({ handOffs, decided }: { handOffs: ChangeRequest[]; decided: ChangeRequest[] }) {
+function Activity({ waiting, decided }: { waiting: ChangeRequest[]; decided: ChangeRequest[] }) {
   return (
     <div className="flex flex-col gap-6 text-sm">
       <section>
-        <h2 className="mb-2 font-semibold">Handed off for a look ({handOffs.length})</h2>
+        <h2 className="mb-2 font-semibold">
+          Waiting on the patient&apos;s answer ({waiting.length})
+        </h2>
         <p className="text-muted-foreground mb-2 text-xs">
-          Not a change to decide; open the case from the Inbox to answer the patient.
+          You asked for more information. Each one comes back to To decide when the patient answers.
         </p>
-        <ActivityList requests={handOffs} />
+        <ActivityList requests={waiting} />
       </section>
       <section>
         <h2 className="mb-2 font-semibold">Recently decided</h2>
@@ -141,8 +180,10 @@ function ActivityList({ requests }: { requests: ChangeRequest[] }) {
     <ul className="divide-y rounded-lg border bg-white">
       {requests.map((request) => (
         <li key={request.id} className="flex flex-wrap gap-x-2 p-3">
-          <span className="font-medium">{request.kind}</span>
-          <span>{request.status}</span>
+          <span className="font-medium first-letter:uppercase">
+            {REQUEST_KIND_LABELS[request.kind]}
+          </span>
+          <span>{STATUS_WORDS[request.status]}</span>
           <span className="min-w-0 flex-1 truncate">{request.summary}</span>
           <span className="text-muted-foreground">
             {formatInstantET(instantOf(request.decidedAt ?? request.createdAt))}
@@ -153,22 +194,5 @@ function ActivityList({ requests }: { requests: ChangeRequest[] }) {
         </li>
       ))}
     </ul>
-  )
-}
-
-async function snapshotsByCase(requests: ChangeRequest[]): Promise<Map<string, PatientSnapshot>> {
-  const caseIds = [...new Set(requests.map((request) => request.caseId))]
-  const cases = await Promise.all(caseIds.map((caseId) => findSupportCase(caseId)))
-  const emails = [...new Set(cases.flatMap((found) => (found ? [found.patientEmail] : [])))]
-  const snapshots = new Map(
-    await Promise.all(
-      emails.map(async (email) => [email, await loadPatientSnapshot(email)] as const)
-    )
-  )
-  return new Map(
-    cases.flatMap((found) => {
-      const snapshot = found && snapshots.get(found.patientEmail)
-      return snapshot ? [[found.id, snapshot] as const] : []
-    })
   )
 }

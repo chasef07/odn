@@ -1,14 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   answerGap,
-  discardCaseDraft,
-  flagAgentReply,
+  closeSupportCase,
   moveCase,
   saveKnowledgeEntry,
   resolveGap,
-  sendCaseDraft,
   sendTeamReply,
-  setTagAutoSend,
+  setAgentPaused,
   type CaseMove,
 } from './actions'
 
@@ -16,18 +14,18 @@ const mocks = vi.hoisted(() => ({
   getSession: vi.fn(),
   revalidate: vi.fn(),
   transitionCase: vi.fn(),
-  sendDraft: vi.fn(),
-  discardDraft: vi.fn(),
   recordTeamReply: vi.fn(),
   resolveKnowledgeGap: vi.fn(),
-  setAutoSend: vi.fn(),
   findSupportCase: vi.fn(),
   listCaseMessages: vi.fn(),
-  addAgentReplyFlag: vi.fn(),
   answerKnowledgeGap: vi.fn(),
   updateKnowledgeEntry: vi.fn(),
   listCaseChangeRequests: vi.fn(),
   decideChangeRequest: vi.fn(),
+  closeCase: vi.fn(),
+  loadPatientPanel: vi.fn(),
+  takeOverSms: vi.fn(),
+  setAgentPause: vi.fn(),
 }))
 
 vi.mock('@/lib/auth', () => ({ auth: { api: { getSession: mocks.getSession } } }))
@@ -41,19 +39,20 @@ vi.mock('next/cache', () => ({ revalidatePath: mocks.revalidate }))
 vi.mock('@/db/support-case-lifecycle', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/db/support-case-lifecycle')>()),
   transitionCase: mocks.transitionCase,
-  sendDraft: mocks.sendDraft,
-  discardDraft: mocks.discardDraft,
   recordTeamReply: mocks.recordTeamReply,
   decideChangeRequest: mocks.decideChangeRequest,
+  closeCase: mocks.closeCase,
 }))
+vi.mock('@/db/patient-panel', () => ({ loadPatientPanel: mocks.loadPatientPanel }))
+vi.mock('@/db/sms-support-lifecycle', () => ({ takeOver: mocks.takeOverSms }))
+vi.mock('@/db/email-agent-pause', () => ({ setAgentPause: mocks.setAgentPause }))
 vi.mock('@/db/knowledge-gaps', () => ({ resolveKnowledgeGap: mocks.resolveKnowledgeGap }))
-vi.mock('@/db/email-agent-auto-send', () => ({ setAutoSend: mocks.setAutoSend }))
 vi.mock('@/db/support-cases', () => ({
   findSupportCase: mocks.findSupportCase,
   listCaseMessages: mocks.listCaseMessages,
   listCaseChangeRequests: mocks.listCaseChangeRequests,
 }))
-vi.mock('@/db/agent-reply-flags', () => ({ addAgentReplyFlag: mocks.addAgentReplyFlag }))
+vi.mock('@/db/support-email', () => ({ findCaseThread: vi.fn(async () => null) }))
 vi.mock('@/db/knowledge-entries', () => ({
   answerKnowledgeGap: mocks.answerKnowledgeGap,
   updateKnowledgeEntry: mocks.updateKnowledgeEntry,
@@ -70,11 +69,11 @@ const resolvedTurn = {
   sentAt: AT,
   outcome: { workflow: { tag: 'note_status' }, reply: { templateId: 'note_resent' } },
   writtenBy: null,
+  templateId: null,
   createdAt: AT,
 }
 
 const ADMIN = 'doctor@example.test'
-const DRAFTED_AT = '2026-12-01T15:05:00.000Z'
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -85,7 +84,7 @@ beforeEach(() => {
 })
 
 describe('moveCase', () => {
-  it.each(['takeOver', 'handBack', 'close', 'reopenClosed'] as const)(
+  it.each(['takeOver', 'handBack', 'reopenClosed'] as const)(
     'runs the %s step and refreshes the case and inbox',
     async (move) => {
       mocks.transitionCase.mockResolvedValue({ ok: true, value: {} })
@@ -106,53 +105,95 @@ describe('moveCase', () => {
       ok: false,
       refusal: { reason: 'status', status: 'CLOSED' },
     })
-    expect(await moveCase('case_1', 'close')).toEqual({
+    expect(await moveCase('case_1', 'close' as CaseMove)).toEqual({
+      ok: false,
+      error: 'Unknown action',
+    })
+    expect(await moveCase('case_1', 'takeOver')).toEqual({
       ok: false,
       error: 'Not updated: the status is CLOSED',
     })
   })
 })
 
-describe('drafts', () => {
-  it('sends the draft as the agent, crediting the signed-in admin with any edit', async () => {
-    mocks.sendDraft.mockResolvedValue({ ok: true, value: {} })
+describe('closeSupportCase', () => {
+  const panel = {
+    openCases: [{ id: 'case_1' }, { id: 'case_2' }, { id: 'case_3' }],
+    openSmsTickets: [{ id: 'sms_1' }],
+  }
 
-    expect(await sendCaseDraft('case_1', DRAFTED_AT, '  Edited text ')).toEqual({ ok: true })
-    expect(mocks.sendDraft).toHaveBeenCalledWith('case_1', {
+  beforeEach(() => {
+    mocks.findSupportCase.mockResolvedValue({
+      id: 'case_1',
+      patientEmail: 'pat@example.com',
+      submissionId: 'sub_1',
+    })
+    mocks.loadPatientPanel.mockResolvedValue(panel)
+    mocks.closeCase.mockResolvedValue({ ok: true, value: {} })
+    mocks.takeOverSms.mockResolvedValue({ ok: true, value: {} })
+  })
+
+  it('closes this case and each picked ticket of the same patient', async () => {
+    expect(await closeSupportCase('case_1', { cases: ['case_2'], smsTickets: ['sms_1'] })).toEqual({
+      ok: true,
+    })
+    expect(mocks.loadPatientPanel).toHaveBeenCalledWith('pat@example.com', 'sub_1')
+    expect(mocks.closeCase.mock.calls).toEqual([
+      ['case_1', { at: expect.any(Date), by: ADMIN }],
+      ['case_2', { at: expect.any(Date), by: ADMIN }],
+    ])
+    expect(mocks.takeOverSms).toHaveBeenCalledWith('closeByAdmin', 'sms_1', {
       at: expect.any(Date),
-      draftedAt: new Date(DRAFTED_AT),
-      from: 'OnlineDoctorNote Support',
-      body: 'Edited text',
-      sentBy: ADMIN,
-      step: 'close',
+      lastError: 'Closed from an email case',
     })
   })
 
-  it('refuses an empty reply, an unknown draft time and a stale draft', async () => {
-    expect(await sendCaseDraft('case_1', DRAFTED_AT, ' ')).toEqual({
-      ok: false,
-      error: 'Write a message first',
-    })
-    expect(await sendCaseDraft('case_1', 'yesterday', 'Hi')).toEqual({
-      ok: false,
-      error: 'Unknown draft',
-    })
-    mocks.sendDraft.mockResolvedValue({ ok: false, refusal: { reason: 'stale' } })
-    expect(await sendCaseDraft('case_1', DRAFTED_AT, 'Hi')).toEqual({
-      ok: false,
-      error: 'Not updated: the row changed while the write ran',
-    })
+  it("refuses a ticket that is not this patient's open ticket and closes nothing", async () => {
+    for (const others of [
+      { cases: ['case_9'], smsTickets: [] },
+      { cases: ['case_1'], smsTickets: [] },
+      { cases: [], smsTickets: ['sms_9'] },
+    ]) {
+      expect(await closeSupportCase('case_1', others)).toEqual({
+        ok: false,
+        error: "Not updated: a ticket is not this patient's open ticket",
+      })
+    }
+    expect(mocks.closeCase).not.toHaveBeenCalled()
   })
 
-  it('discards only the draft that was shown', async () => {
-    mocks.discardDraft.mockResolvedValue({ ok: true, value: {} })
-
-    expect(await discardCaseDraft('case_1', DRAFTED_AT)).toEqual({ ok: true })
-    expect(mocks.discardDraft).toHaveBeenCalledWith('case_1', {
-      at: expect.any(Date),
-      draftedAt: new Date(DRAFTED_AT),
+  it('reports a refusal on this case, and on another ticket after closing this one', async () => {
+    mocks.closeCase.mockResolvedValueOnce({
+      ok: false,
+      refusal: { reason: 'status', status: 'CLOSED' },
     })
-    expect(await discardCaseDraft('case_1', 'x')).toEqual({ ok: false, error: 'Unknown draft' })
+    expect(await closeSupportCase('case_1')).toEqual({
+      ok: false,
+      error: 'Not updated: the status is CLOSED',
+    })
+    mocks.closeCase
+      .mockResolvedValueOnce({ ok: true, value: {} })
+      .mockResolvedValueOnce({ ok: false, refusal: { reason: 'status', status: 'CLOSED' } })
+    mocks.takeOverSms.mockResolvedValueOnce({ ok: false, refusal: { reason: 'status' } })
+    expect(await closeSupportCase('case_1', { cases: ['case_3'], smsTickets: ['sms_1'] })).toEqual({
+      ok: false,
+      error:
+        'Case closed, but not: email case case_3: the status is CLOSED; text ticket sms_1: status',
+    })
+    mocks.findSupportCase.mockResolvedValue(null)
+    expect(await closeSupportCase('case_1')).toEqual({
+      ok: false,
+      error: 'Not updated: the row was not found',
+    })
+  })
+})
+
+describe('setAgentPaused', () => {
+  it('pauses and resumes the agent as the signed-in admin', async () => {
+    expect(await setAgentPaused(true)).toEqual({ ok: true })
+    expect(mocks.setAgentPause).toHaveBeenCalledWith(true, { by: ADMIN, at: expect.any(Date) })
+    await setAgentPaused('yes' as never)
+    expect(mocks.setAgentPause).toHaveBeenLastCalledWith(false, expect.anything())
   })
 })
 
@@ -175,7 +216,7 @@ describe('sendTeamReply', () => {
   })
 })
 
-describe('resolveGap and setTagAutoSend', () => {
+describe('resolveGap', () => {
   it('resolves a gap as the signed-in admin and reports one already resolved', async () => {
     mocks.resolveKnowledgeGap.mockResolvedValueOnce({ id: 'gap_1' }).mockResolvedValueOnce(null)
 
@@ -185,70 +226,6 @@ describe('resolveGap and setTagAutoSend', () => {
       at: expect.any(Date),
     })
     expect(await resolveGap('gap_1')).toMatchObject({ ok: false })
-  })
-
-  it('switches a known tag and refuses an unknown one', async () => {
-    expect(await setTagAutoSend('note_status', true)).toEqual({ ok: true })
-    expect(mocks.setAutoSend).toHaveBeenCalledWith('note_status', true, {
-      by: ADMIN,
-      at: expect.any(Date),
-    })
-    expect(await setTagAutoSend('made_up', true)).toEqual({ ok: false, error: 'Unknown tag' })
-  })
-})
-
-describe('flagAgentReply', () => {
-  const agentReply = {
-    ...resolvedTurn,
-    id: 'reply',
-    direction: 'OUTBOUND',
-    from: 'OnlineDoctorNote Support',
-    body: 'We have resent your note.',
-    outcome: null,
-  }
-
-  it('stores the flag with the reply read from the case, not from the browser', async () => {
-    mocks.findSupportCase.mockResolvedValue({ id: 'case_1', draftBody: null })
-    mocks.listCaseMessages.mockResolvedValue([resolvedTurn, agentReply])
-
-    expect(await flagAgentReply('case_1', 'reply', 'WRONG_TONE', ' Too stiff ')).toEqual({
-      ok: true,
-    })
-    expect(mocks.addAgentReplyFlag).toHaveBeenCalledWith({
-      caseId: 'case_1',
-      messageId: 'reply',
-      replyBody: 'We have resent your note.',
-      tag: 'note_status',
-      templateId: 'note_resent',
-      reason: 'WRONG_TONE',
-      note: 'Too stiff',
-      flaggedBy: ADMIN,
-      at: expect.any(Date),
-    })
-  })
-
-  it('refuses an unknown reason, Other without a note, and a reply that is not the agent’s', async () => {
-    mocks.findSupportCase.mockResolvedValue({ id: 'case_1', draftBody: null })
-    mocks.listCaseMessages.mockResolvedValue([resolvedTurn])
-
-    expect(await flagAgentReply('case_1', 'reply', 'BAD', '')).toEqual({
-      ok: false,
-      error: 'Pick a reason',
-    })
-    expect(await flagAgentReply('case_1', 'reply', 'OTHER', ' ')).toEqual({
-      ok: false,
-      error: 'Say what was wrong',
-    })
-    expect(await flagAgentReply('case_1', 'in', 'WRONG_INFO', '')).toEqual({
-      ok: false,
-      error: 'Not flagged: that agent reply was not found',
-    })
-    mocks.findSupportCase.mockResolvedValue(null)
-    expect(await flagAgentReply('case_1', null, 'WRONG_INFO', '')).toEqual({
-      ok: false,
-      error: 'Not flagged: the case was not found',
-    })
-    expect(mocks.addAgentReplyFlag).not.toHaveBeenCalled()
   })
 })
 

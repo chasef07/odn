@@ -168,6 +168,30 @@ describe('reissueNote', () => {
     )
   })
 
+  it('reissues with the dates the doctor approved', async () => {
+    await reissueNote(
+      {
+        submissionId: 'sub_1',
+        kind: 'DATES',
+        value: { firstDayOff: day('2026-12-01'), lastDayOff: day('2026-12-04') },
+      },
+      deps
+    )
+
+    const dates = {
+      firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
+      lastDayOff: new Date('2026-12-04T00:00:00.000Z'),
+    }
+    expect(committed().updateData).toMatchObject(dates)
+    expect(mocks.generateDoctorNotePDF).toHaveBeenCalledWith(
+      expect.objectContaining(dates),
+      ISSUE_DATE,
+      undefined,
+      false,
+      expect.objectContaining({ medicalRecordNumber: 'TESTMRN2' })
+    )
+  })
+
   it('reissues a spelling fix of the name', async () => {
     await reissueNote(
       {

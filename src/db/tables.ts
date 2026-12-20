@@ -7,9 +7,11 @@ import {
   type AgentThread,
   type ChangeRequest,
   type AgentReplyFlag,
-  type EmailAgentAutoSend,
+  type EmailAgentPause,
+  type ReplacedDraft,
   type KnowledgeEntryRow,
   type FunnelStepRecord,
+  type GmailSend,
   type GmailSync,
   type KnowledgeGap,
   type NoteVerification,
@@ -312,6 +314,7 @@ export const patientFlags = defineTable<PatientFlag>('patient_flags', {
 export const gmailSync = defineTable<GmailSync>('gmail_sync', {
   mailbox: col('mailbox', 'text'),
   lastHistoryId: col('last_history_id', 'text'),
+  agentSince: nullable('agent_since', 'timestamp'),
   updatedAt: col('updated_at', 'timestamp'),
 })
 
@@ -319,12 +322,38 @@ export const supportEmailMessages = defineTable<SupportEmailMessage>('support_em
   id: uuid('id'),
   gmailMessageId: col('gmail_message_id', 'text'),
   gmailThreadId: col('gmail_thread_id', 'text'),
+  kind: col('kind', 'text'),
   fromAddress: col('from_address', 'text'),
+  fromHeader: col('from_header', 'text'),
   toAddress: col('to_address', 'text'),
   subject: col('subject', 'text'),
   bodyText: col('body_text', 'text'),
+  rfcMessageId: nullable('rfc_message_id', 'text'),
+  referencesHeader: nullable('references_header', 'text'),
+  replyTo: nullable('reply_to', 'text'),
+  dmarc: col('dmarc', 'text'),
+  status: col('status', 'text'),
+  attempts: col('attempts', 'int'),
+  lastError: nullable('last_error', 'text'),
+  claimedAt: nullable('claimed_at', 'timestamp'),
+  caseId: nullable('case_id', 'text'),
+  caseMessageId: nullable('case_message_id', 'text'),
   receivedAt: col('received_at', 'timestamp'),
   createdAt: col('created_at', 'timestamp'),
+})
+
+export const gmailSends = defineTable<GmailSend>('gmail_sends', {
+  id: uuid('id'),
+  sendKey: col('send_key', 'text'),
+  caseId: col('case_id', 'text'),
+  gmailThreadId: col('gmail_thread_id', 'text'),
+  toAddress: col('to_address', 'text'),
+  status: col('status', 'text'),
+  gmailMessageId: nullable('gmail_message_id', 'text'),
+  caseMessageId: nullable('case_message_id', 'text'),
+  error: nullable('error', 'text'),
+  createdAt: col('created_at', 'timestamp'),
+  sentAt: nullable('sent_at', 'timestamp'),
 })
 
 export const supportCases = defineTable<SupportCase>('support_cases', {
@@ -336,6 +365,7 @@ export const supportCases = defineTable<SupportCase>('support_cases', {
   draftSubject: nullable('draft_subject', 'text'),
   draftBody: nullable('draft_body', 'text'),
   draftedAt: nullable('drafted_at', 'timestamp'),
+  draftTemplateId: nullable('draft_template_id', 'text'),
   closedAt: nullable('closed_at', 'timestamp'),
   createdAt: col('created_at', 'timestamp'),
   updatedAt: col('updated_at', 'timestamp'),
@@ -351,6 +381,7 @@ export const supportCaseMessages = defineTable<SupportCaseMessage>('support_case
   sentAt: col('sent_at', 'timestamp'),
   outcome: nullableJson('outcome'),
   writtenBy: nullable('written_by', 'text'),
+  templateId: nullable('template_id', 'text'),
   createdAt: col('created_at', 'timestamp'),
 })
 
@@ -378,13 +409,6 @@ export const knowledgeGaps = defineTable<KnowledgeGap>('knowledge_gaps', {
   createdAt: col('created_at', 'timestamp'),
 })
 
-export const emailAgentAutoSend = defineTable<EmailAgentAutoSend>('email_agent_auto_send', {
-  tag: col('tag', 'text'),
-  autoSend: col('auto_send', 'bool'),
-  setBy: col('set_by', 'text'),
-  setAt: col('set_at', 'timestamp'),
-})
-
 export const knowledgeEntries = defineTable<KnowledgeEntryRow>('knowledge_entries', {
   id: uuid('id'),
   question: col('question', 'text'),
@@ -404,8 +428,28 @@ export const agentReplyFlags = defineTable<AgentReplyFlag>('agent_reply_flags', 
   templateId: nullable('template_id', 'text'),
   reason: col('reason', 'text'),
   note: col('note', 'text'),
+  suggestedBody: nullable('suggested_body', 'text'),
   flaggedBy: col('flagged_by', 'text'),
   createdAt: col('created_at', 'timestamp'),
+})
+
+export const emailAgentPause = defineTable<EmailAgentPause>('email_agent_pause', {
+  id: col('id', 'bool'),
+  paused: col('paused', 'bool'),
+  setBy: col('set_by', 'text'),
+  setAt: col('set_at', 'timestamp'),
+})
+
+export const replacedDrafts = defineTable<ReplacedDraft>('replaced_drafts', {
+  id: uuid('id'),
+  caseId: col('case_id', 'text'),
+  subject: col('subject', 'text'),
+  body: col('body', 'text'),
+  templateId: nullable('template_id', 'text'),
+  draftedAt: col('drafted_at', 'timestamp'),
+  replacedAt: col('replaced_at', 'timestamp'),
+  reason: col('reason', 'text'),
+  replacedBy: nullable('replaced_by', 'text'),
 })
 
 export const tables = {
@@ -429,11 +473,13 @@ export const tables = {
   patientFlags,
   gmailSync,
   supportEmailMessages,
+  gmailSends,
   supportCases,
   supportCaseMessages,
   changeRequests,
   knowledgeGaps,
-  emailAgentAutoSend,
   knowledgeEntries,
   agentReplyFlags,
+  emailAgentPause,
+  replacedDrafts,
 }

@@ -8,6 +8,7 @@ interface AdminStatsProps {
   deniedToday: number
   maybeCount?: number
   manualCount?: number
+  supportIssueCount?: number
 }
 
 export function AdminStats({
@@ -16,9 +17,10 @@ export function AdminStats({
   deniedToday,
   maybeCount = 0,
   manualCount = 0,
+  supportIssueCount = 0,
 }: AdminStatsProps) {
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+    <div className="grid grid-cols-2 gap-3 sm:grid-cols-5">
       <Card className="p-0">
         <CardContent className="flex flex-col items-center justify-center p-4 text-center sm:p-6">
           <div className="mb-1 text-2xl font-bold text-blue-600 sm:mb-2 sm:text-4xl">
@@ -27,6 +29,28 @@ export function AdminStats({
           <div className="text-muted-foreground mb-2 text-xs sm:text-sm">Pending Reviews</div>
           {pendingCount > 0 && (
             <Link href="/admin/pending">
+              <Button
+                size="sm"
+                variant="outline"
+                className="h-9 border-blue-500 px-4 text-xs text-blue-600 hover:bg-blue-50 sm:h-7 sm:px-2"
+              >
+                View
+              </Button>
+            </Link>
+          )}
+        </CardContent>
+      </Card>
+
+      <Card className="p-0">
+        <CardContent className="flex flex-col items-center justify-center p-4 text-center sm:p-6">
+          <div className="mb-1 text-2xl font-bold text-blue-600 sm:mb-2 sm:text-4xl">
+            {supportIssueCount}
+          </div>
+          <div className="text-muted-foreground mb-2 text-xs sm:text-sm">
+            Customer support issues
+          </div>
+          {supportIssueCount > 0 && (
+            <Link href="/admin/changes">
               <Button
                 size="sm"
                 variant="outline"

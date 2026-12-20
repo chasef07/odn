@@ -123,6 +123,7 @@ import { markAsManual, maybeSubmission } from '@/app/admin/_actions/maybe'
 import { searchSubmissions } from '@/app/admin/_actions/search'
 import { updateSubmission, updateReviewClassification } from '@/app/admin/_actions/edits'
 import { getDashboardStats } from '@/app/admin/_actions/queues'
+import { refundForCustomer } from '@/app/admin/_actions/shared'
 import { lifecycleMocks } from './__tests__/lifecycle-mocks'
 
 const { permits, refuses, transitionsSucceed, expectTransition, expectNoTransition } =
@@ -1011,6 +1012,22 @@ describe('changeSubmissionStatus - Denial SMS', () => {
       type: 'DENIAL_SENT',
       body: expect.stringMatching(/denied and refunded[\s\S]*Reply HELP[\s\S]*STOP to opt out/),
     })
+  })
+
+  it('refunds a customer support request without its own denial email or SMS', async () => {
+    permits('overrideDeny', mockSubmission)
+    mockRefundsCreate.mockResolvedValue({ id: 're_test_123', amount: 2495 })
+
+    const result = await refundForCustomer(mockSubmissionId, mockDoctorId, new Date())
+
+    expect(result).toEqual({ success: true })
+    expect(mockRefundsCreate).toHaveBeenCalled()
+    expect(mockRevokeNoteVerificationForSubmission).toHaveBeenCalledWith(
+      mockSubmissionId,
+      expect.any(Date)
+    )
+    expect(mockSendDenialEmail).not.toHaveBeenCalled()
+    expect(mockSendTransactionalSmsForSubmission).not.toHaveBeenCalled()
   })
 
   it('sends denial SMS after already-refunded denial email succeeds', async () => {

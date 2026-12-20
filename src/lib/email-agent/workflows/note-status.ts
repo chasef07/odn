@@ -4,10 +4,9 @@ import { formatDateOnly, instantOf, todayET } from '@/lib/dates'
 import { formatReferenceId } from '@/lib/pdf/generate-pdf'
 import { maybeOnlyUpdatesPatient, maybeQuestionText } from '@/lib/maybe-reasons'
 import type { PatientSnapshot } from '@/db/patient-snapshot'
-import { offlineLine } from '../business-hours'
 import { isTeamSender } from '../senders'
 import type { NoteStatusExtraction } from '../extract'
-import { renderTemplate } from '../templates'
+import { renderTemplate, type Reply } from '../templates'
 import type { ActionRecord, InboundEmail, Mode, WorkflowDeps, WorkflowResult } from '../types'
 
 export const REFERENCE_LENGTH = 8
@@ -42,6 +41,7 @@ export async function verifySender(
       extracted.reference === null
         ? renderTemplate('ask_reference')
         : renderTemplate('reference_not_found', { reference: `#${extracted.reference}` })
+    if (alreadyAsked(email, reply)) return { verified: false, result: askedAgain(reply) }
     return {
       verified: false,
       result: {
@@ -52,12 +52,11 @@ export async function verifySender(
     }
   }
   if (lookup.kind === 'several') {
-    return {
-      verified: false,
-      result: replyOnly('ask_which_submission', {
-        submissions: listSubmissions(lookup.submissions),
-      }),
-    }
+    const reply = renderTemplate('ask_which_submission', {
+      submissions: listSubmissions(lookup.submissions),
+    })
+    if (alreadyAsked(email, reply)) return { verified: false, result: askedAgain(reply) }
+    return { verified: false, result: { actions: [], reply, toJason: null } }
   }
 
   const { submission } = lookup
@@ -65,6 +64,16 @@ export async function verifySender(
     return { verified: false, result: toJason('unverified sender') }
   }
   return { verified: true, submission }
+}
+
+function alreadyAsked(email: InboundEmail, reply: Reply): boolean {
+  return (email.history ?? []).some(
+    (message) => message.from === 'us' && message.text === reply.text
+  )
+}
+
+function askedAgain(reply: Reply): WorkflowResult {
+  return toJason(`patient already answered ${reply.templateId} and is still not matched`)
 }
 
 export async function runNoteStatus(
@@ -84,7 +93,7 @@ export async function runNoteStatus(
       return resend(submission, deps, mode)
     }
     case SubmissionStatus.PENDING_REVIEW:
-      return replyOnly('awaiting_review', { offlineLine: offlineLine(deps.now()) })
+      return replyOnly('awaiting_review')
     case SubmissionStatus.MAYBE:
       return repeatMaybeQuestion(submission)
     case SubmissionStatus.DENIED:

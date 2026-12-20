@@ -23,7 +23,9 @@ describe('reply effects', () => {
   it('is the pipeline’s list of replies that ask the patient', () => {
     expect(ASKS_PATIENT).toEqual(repliesThat('asks'))
     expect(
-      repliesThat('queues').every((id) => id === 'emergency' || id.startsWith('queued_'))
+      repliesThat('queues').every(
+        (id) => id === 'emergency' || id === 'info_received' || id.startsWith('queued_')
+      )
     ).toBe(true)
   })
 })

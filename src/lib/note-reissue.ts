@@ -38,6 +38,8 @@ export type NoteCorrection = {
   notePurpose?: string
   otherNotePurpose?: string | null
   guardian?: Guardian
+  firstDayOff?: DateOnly
+  lastDayOff?: DateOnly
 }
 
 export type NoteEmail = ApprovalEmailInput
@@ -73,6 +75,13 @@ export class NoteReissueManualReviewError extends Error {
   constructor(message: string) {
     super(message)
     this.name = 'NoteReissueManualReviewError'
+  }
+}
+
+export class NoteEmailFailedError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'NoteEmailFailedError'
   }
 }
 
@@ -207,7 +216,7 @@ export async function reissueApprovedNote(
     })
     if (sent.delivered) await recordApprovalEmailSent(submissionId, now())
   } catch (error) {
-    throw new Error(
+    throw new NoteEmailFailedError(
       `Updated note was generated but approval email failed: ${
         error instanceof Error ? error.message : 'Unknown error'
       }`
@@ -239,6 +248,9 @@ function correctionColumns(correction: NoteCorrection): Partial<NoteReissueUpdat
     data.guardianLastName = correction.guardian.lastName
     data.guardianDateOfBirth = utcDateFromDateOnly(correction.guardian.dateOfBirth)
   }
+
+  if (correction.firstDayOff) data.firstDayOff = utcDateFromDateOnly(correction.firstDayOff)
+  if (correction.lastDayOff) data.lastDayOff = utcDateFromDateOnly(correction.lastDayOff)
 
   return data
 }

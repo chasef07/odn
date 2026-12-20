@@ -32,6 +32,7 @@ export type CaseState = {
   status: SupportCaseStatus
   tag: IntentTag | null
   lastReply: TemplateId | null
+  clarified: boolean
 }
 
 export type EmailAttachment = { id: string; filename: string; contentType: string }
@@ -67,7 +68,7 @@ export type QueueRequest = {
   reason: string
 }
 
-export type PatientCaseStatus = 'OPEN' | 'WAITING_PATIENT' | 'WAITING_DOCTOR'
+export type PatientCaseStatus = 'OPEN' | 'WAITING_PATIENT' | 'WAITING_DOCTOR' | 'CLOSED'
 
 export type Workflow = { tag: IntentTag; by: 'model' | 'case' | 'dates' | 'knowledge' | 'rule' }
 
@@ -106,6 +107,7 @@ export type WorkflowDeps = {
   extractReplyDetails: (email: InboundEmail) => Promise<ReplyDetails>
   loadSnapshot: (email: string) => Promise<PatientSnapshot>
   emptyReply: (email: InboundEmail) => Promise<number>
+  acknowledgesOnly: (email: InboundEmail) => Promise<number>
   statesRefundReason: (email: InboundEmail) => Promise<number>
   judgeKnowledge: (
     email: InboundEmail,

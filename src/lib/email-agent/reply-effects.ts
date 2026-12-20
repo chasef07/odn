@@ -29,6 +29,7 @@ export const REPLY_EFFECT: Record<TemplateId, ReplyEffect> = {
   queued_diagnosis: 'queues',
   queued_refund: 'queues',
   queued_refund_duplicate: 'queues',
+  refund_already_started: 'resolves',
   queued_maybe_reply: 'queues',
   queued_form: 'queues',
   still_reviewing: 'resolves',
@@ -37,6 +38,7 @@ export const REPLY_EFFECT: Record<TemplateId, ReplyEffect> = {
   cannot_modify: 'resolves',
   cannot_excuse: 'resolves',
   not_able_to_include: 'asks',
+  note_kept: 'resolves',
   denied_restate: 'resolves',
   duplicate_check: 'asks',
   kb_answer: 'resolves',
@@ -49,6 +51,14 @@ export const REPLY_EFFECT: Record<TemplateId, ReplyEffect> = {
   request_pending: 'resolves',
   request_approved: 'resolves',
   request_declined: 'resolves',
+  info_received: 'queues',
+  decision_needs_info: 'asks',
+  decision_note_updated: 'resolves',
+  decision_dates_declined: 'resolves',
+  decision_refund_issued: 'resolves',
+  decision_refund_declined: 'resolves',
+  decision_question_declined: 'resolves',
+  decision_doctor_answer: 'resolves',
 }
 
 export const TEMPLATE_IDS = Object.keys(TEMPLATES) as TemplateId[]

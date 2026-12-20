@@ -6,7 +6,9 @@ const db = vi.hoisted(() => ({
   listChangeRequests: vi.fn(),
   listDecidedChangeRequests: vi.fn(),
   findSupportCase: vi.fn(),
+  listCaseMessages: vi.fn(),
   loadPatientSnapshot: vi.fn(),
+  findSubmissionById: vi.fn(),
 }))
 
 vi.mock('@/lib/admin-session', () => ({
@@ -14,14 +16,15 @@ vi.mock('@/lib/admin-session', () => ({
 }))
 vi.mock('@/components/admin/LogoutButton', () => ({ LogoutButton: () => null }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn() }) }))
-vi.mock('@/app/admin/changes/actions', () => ({ decideChange: vi.fn() }))
+vi.mock('@/app/admin/changes/actions', () => ({ resolveIssue: vi.fn() }))
 vi.mock('@/db/support-cases', () => ({
   listChangeRequests: db.listChangeRequests,
   listDecidedChangeRequests: db.listDecidedChangeRequests,
   findSupportCase: db.findSupportCase,
+  listCaseMessages: db.listCaseMessages,
 }))
 vi.mock('@/db/patient-snapshot', () => ({ loadPatientSnapshot: db.loadPatientSnapshot }))
-vi.mock('@/db/submissions', () => ({ findSubmissionById: vi.fn(async () => null) }))
+vi.mock('@/db/submissions', () => ({ findSubmissionById: db.findSubmissionById }))
 
 const { default: ChangesForReviewPage } = await import('./page')
 
@@ -63,28 +66,59 @@ beforeEach(() => {
     request('done', { status: 'APPROVED', decidedBy: 'doc', decidedAt: at }),
   ])
   db.findSupportCase.mockResolvedValue(null)
+  db.findSubmissionById.mockResolvedValue(null)
+  db.listCaseMessages.mockResolvedValue([
+    { direction: 'INBOUND', body: 'Please fix my dates.' },
+    { direction: 'OUTBOUND', body: 'We passed it to the doctor.' },
+  ])
 })
 
-describe('Changes for Review', () => {
-  it('shows only decisions by default, hand-offs and history behind Activity', async () => {
+describe('Customer support issues', () => {
+  it('lists only pending doctor decisions, each with a Review link, like Pending reviews', async () => {
     const page = await render()
 
+    expect(page.querySelector('h1')?.textContent).toBe('Customer support issues')
+    expect(page.textContent).toContain('1 issue waiting on the doctor')
     expect(
-      [...page.querySelectorAll('nav[aria-label="Changes tabs"] a')].map((a) => a.textContent)
-    ).toEqual(['Decisions (2)', 'Activity'])
-    expect(page.textContent).toContain('summary dates')
-    expect(page.textContent).toContain('summary refund')
+      [...page.querySelectorAll('nav[aria-label="Customer support issues tabs"] a')].map(
+        (a) => a.textContent
+      )
+    ).toEqual(['To decide (1)', 'Activity'])
+    const rows = [...page.querySelectorAll('tbody tr')]
+    expect(rows).toHaveLength(1)
+    expect(rows[0].textContent).toContain('date change')
+    expect(rows[0].querySelector('a')?.getAttribute('href')).toBe('/admin/changes/review?id=dates')
+    expect(page.querySelector('a[href="/admin/changes/review"]')?.textContent).toBe(
+      'Review one at a time'
+    )
     expect(page.textContent).not.toContain('summary handoff')
-    expect(page.textContent).not.toContain('summary done')
   })
 
-  it('lists hand-offs and decided requests on Activity, without decision buttons', async () => {
+  it('lists decided and waiting requests on Activity, without hand-offs or buttons', async () => {
+    db.listDecidedChangeRequests.mockResolvedValue([
+      request('done', { status: 'APPROVED', decidedBy: 'doc', decidedAt: at }),
+      request('handled', { kind: 'REVIEW', status: 'APPROVED', decidedBy: 'doc', decidedAt: at }),
+    ])
     const page = await render('activity')
 
-    expect(page.textContent).toContain('summary handoff')
+    expect(page.textContent).not.toContain('summary handoff')
+    expect(page.textContent).not.toContain('summary handled')
     expect(page.textContent).toContain('summary done')
+    expect(page.textContent).toContain("Waiting on the patient's answer (1)")
+    expect(page.textContent).toContain('summary refund')
     expect(page.textContent).not.toContain('summary dates')
-    expect(page.querySelectorAll('button')).toHaveLength(0)
+    expect([...page.querySelectorAll('button')].map((b) => b.textContent)).toEqual([
+      'Review one at a time',
+    ])
     expect(db.findSupportCase).not.toHaveBeenCalled()
+  })
+
+  it('says when nothing waits on the doctor', async () => {
+    db.listChangeRequests.mockResolvedValue([request('handoff', { kind: 'REVIEW' })])
+
+    const page = await render()
+
+    expect(page.textContent).toContain('Nothing to decide')
+    expect(page.querySelector('a[href="/admin/changes/review"]')).toBeNull()
   })
 })
