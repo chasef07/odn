@@ -1,5 +1,12 @@
 # Changelog
 
+## [7.3.0](https://github.com/chasef07/odn/compare/v7.2.0...v7.3.0) (2026-12-20)
+
+
+### Features
+
+* **email-agent:** get Flagged cases to Jason and close cases he answers ([#152](https://github.com/chasef07/odn/issues/152)) ([b0b01e0](https://github.com/chasef07/odn/commit/b0b01e0ee13ce8d39506b6861068f64e3af88cd1))
+
 ## [7.2.0](https://github.com/chasef07/odn/compare/v7.1.0...v7.2.0) (2026-12-20)
 
 
