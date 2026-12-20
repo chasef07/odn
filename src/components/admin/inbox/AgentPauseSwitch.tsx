@@ -19,9 +19,11 @@ export function AgentPauseSwitch({ paused, byline }: { paused: boolean; byline: 
     })
   }
 
+  const label = paused ? 'Resume the agent' : 'Pause the agent'
   return (
     <div className="flex flex-col items-end">
       <Button
+        aria-label={label}
         size="sm"
         variant={paused ? 'default' : 'destructive'}
         disabled={pending}
@@ -35,7 +37,7 @@ export function AgentPauseSwitch({ paused, byline }: { paused: boolean; byline: 
           .filter(Boolean)
           .join(' ')}
       >
-        {paused ? 'Resume the agent' : 'Pause the agent'}
+        {label}
       </Button>
       {error && <p className="text-destructive text-sm">{error}</p>}
     </div>

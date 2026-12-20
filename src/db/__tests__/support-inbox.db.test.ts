@@ -92,6 +92,21 @@ describe('listActiveCases', () => {
     expect((await listActiveCases()).map((found) => found.id)).toEqual([newer.id, older.id])
   })
 
+  it('keeps a closed case listed while it holds an unsent reply', async () => {
+    const unsent = await caseOf('a@example.com', { status: 'CLOSED', updatedAt: minutes(1) })
+    await caseOf('b@example.com', { status: 'CLOSED', updatedAt: minutes(2) })
+    await db.affected(
+      sql`UPDATE support_cases SET ${set(supportCases, {
+        draftSubject: 'Re: Hi',
+        draftBody: 'The doctor declined.',
+        draftedAt: minutes(1),
+        draftTemplateId: 'decision_refund_declined',
+      })} WHERE id = ${unsent.id}`
+    )
+
+    expect((await listActiveCases()).map((found) => found.id)).toEqual([unsent.id])
+  })
+
   it('carries the case, its latest message and the outcome of its latest agent turn', async () => {
     const found = await caseOf('a@example.com')
     const other = await caseOf('b@example.com')

@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import type { ReactNode } from 'react'
 import { SupportIssueButtons } from '@/components/admin/SupportIssueButtons'
+import { refundState, type RefundState } from '@/db/submission-lifecycle'
 import type { ChangeRequest, Submission } from '@/db/types'
 import { dateOnlyFromUtcDate, formatDateOnlyRange, formatInstantET, instantOf } from '@/lib/dates'
 import { askForInfo, formatDollars, issueKind, type IssueKind } from '@/lib/email-agent/decisions'
@@ -18,6 +19,12 @@ export type IssueOrder = Pick<
   | 'paymentAmount'
   | 'stripeRefundId'
 >
+
+const REFUND_NOTES: Record<RefundState, string> = {
+  none: '',
+  reserved: ' · refund started, outcome unknown',
+  refunded: ' · already refunded',
+}
 
 const ISSUE_TITLES: Record<IssueKind, string> = {
   refund: 'Refund request',
@@ -103,7 +110,7 @@ export function ChangeRequestCallout({
               dateOnlyFromUtcDate(note.lastDayOff)
             )}
             {note.paymentAmount ? ` · paid ${formatDollars(note.paymentAmount)}` : ''}
-            {note.stripeRefundId !== null ? ' · already refunded' : ''}
+            {REFUND_NOTES[refundState(note.stripeRefundId)]}
           </p>
         </section>
       )}
@@ -147,6 +154,7 @@ export function ChangeRequestCallout({
       </div>
       {actions ?? (
         <SupportIssueButtons
+          key={request.id}
           requestId={request.id}
           kind={kind}
           refundLabel={refund}

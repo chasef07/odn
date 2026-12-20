@@ -6,6 +6,8 @@ const db = vi.hoisted(() => ({
   listChangeRequests: vi.fn(),
   listCaseMessages: vi.fn(),
   findSubmissionById: vi.fn(),
+  findChangeRequest: vi.fn(),
+  findSupportCase: vi.fn(),
 }))
 
 vi.mock('@/lib/admin-session', () => ({
@@ -13,10 +15,15 @@ vi.mock('@/lib/admin-session', () => ({
 }))
 vi.mock('@/components/admin/LogoutButton', () => ({ LogoutButton: () => null }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }))
-vi.mock('@/app/admin/changes/actions', () => ({ resolveIssue: vi.fn() }))
+vi.mock('@/app/admin/changes/actions', () => ({
+  resolveIssue: vi.fn(),
+  retryDecisionReply: vi.fn(),
+}))
 vi.mock('@/db/support-cases', () => ({
   listChangeRequests: db.listChangeRequests,
   listCaseMessages: db.listCaseMessages,
+  findChangeRequest: db.findChangeRequest,
+  findSupportCase: db.findSupportCase,
 }))
 vi.mock('@/db/submissions', () => ({ findSubmissionById: db.findSubmissionById }))
 
@@ -111,6 +118,46 @@ describe('reviewing customer support issues one at a time', () => {
       'Deny and email patient',
       'Ask patient for more info',
     ])
+  })
+
+  it('never swaps in another patient when the chosen issue was just decided', async () => {
+    db.findChangeRequest.mockResolvedValue(
+      request('decided', { status: 'DECLINED', decidedBy: 'doctor@example.test' })
+    )
+    db.findSupportCase.mockResolvedValue({
+      id: 'case_decided',
+      draftedAt: at,
+      draftBody: 'The doctor cannot refund this request.',
+      draftTemplateId: 'decision_refund_declined',
+    })
+
+    const page = await render('decided')
+
+    expect(page.querySelector('h1')?.textContent).toBe('This issue is decided')
+    expect(page.textContent).toContain('summary decided: declined by doctor@example.test')
+    expect(page.querySelector('li button')).toBeNull()
+    expect(page.textContent).not.toContain('Please fix my dates.')
+    const unsent = page.querySelector('section[aria-label="Email not sent"]')
+    expect(unsent?.textContent).toContain("Email not sent: Jason's reply (refund declined)")
+    expect(unsent?.querySelector('button')?.textContent).toBe('Retry sending')
+    expect(page.querySelector('a[href="/admin/cases/case_decided"]')).not.toBeNull()
+    expect(page.querySelector('a[href="/admin/changes/review?id=dates"]')?.textContent).toBe(
+      'Next issue'
+    )
+  })
+
+  it('shows no retry once the decision email went out', async () => {
+    db.findChangeRequest.mockResolvedValue(request('decided', { status: 'APPROVED' }))
+    db.findSupportCase.mockResolvedValue({
+      id: 'case_decided',
+      draftedAt: null,
+      draftBody: null,
+      draftTemplateId: null,
+    })
+
+    const page = await render('decided')
+
+    expect(page.querySelector('section[aria-label="Email not sent"]')).toBeNull()
   })
 
   it('says when every issue is decided', async () => {

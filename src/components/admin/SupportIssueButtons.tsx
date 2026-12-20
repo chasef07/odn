@@ -37,7 +37,7 @@ function approveChoice(kind: DoctorIssueKind, refundLabel: string | null): Choic
 const DENY: Record<DoctorIssueKind, Choice> = {
   refund: {
     label: 'Deny and email patient',
-    explains: `No refund. Emails the patient that the doctor cannot refund this request; the note stays valid. ${CLOSES}`,
+    explains: `No refund. Emails the patient that the doctor cannot refund this request; the order is not changed. ${CLOSES}`,
   },
   dates: {
     label: 'Deny and email patient',
@@ -77,6 +77,7 @@ export function SupportIssueButtons({
   const [error, setError] = useState<string | null>(null)
   const [open, setOpen] = useState<Open>(null)
   const [text, setText] = useState('')
+  const [saved, setSaved] = useState<string | null>(null)
 
   function run(action: IssueAction, message = '') {
     setError(null)
@@ -88,7 +89,9 @@ export function SupportIssueButtons({
         return
       }
       setOpen(null)
-      if (nextHref) router.push(nextHref)
+      setText('')
+      if (result.warning !== null) setSaved(result.warning)
+      else if (nextHref) router.push(nextHref)
       else router.refresh()
     })
   }
@@ -98,6 +101,28 @@ export function SupportIssueButtons({
       {error}
     </p>
   )
+
+  if (saved !== null) {
+    return (
+      <div
+        role="status"
+        className="flex flex-col gap-2 rounded-md border border-red-300 bg-red-50 p-3"
+      >
+        <p className="text-sm font-medium">Decision saved.</p>
+        <p className="text-sm">{saved}</p>
+        <div className="flex gap-2">
+          {nextHref && (
+            <Button size="sm" onClick={() => router.push(nextHref)}>
+              Next issue
+            </Button>
+          )}
+          <Button size="sm" variant="outline" onClick={() => router.refresh()}>
+            Show the case now
+          </Button>
+        </div>
+      </div>
+    )
+  }
 
   if (kind === 'handOff') {
     return (

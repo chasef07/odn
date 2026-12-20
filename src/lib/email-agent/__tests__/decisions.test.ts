@@ -7,7 +7,6 @@ import {
   issueKind,
   issueReply,
   issueTransition,
-  stepAfterDecision,
   takesText,
 } from '../decisions'
 
@@ -69,14 +68,6 @@ describe('support issue decisions', () => {
       'We do not fill out that form.'
     )
     expect(issueReply('REVIEW', 'handled', '')).toBeNull()
-  })
-
-  it('closes the case after a final decision, and waits on the patient after a question', () => {
-    expect(stepAfterDecision('approve', [{ status: 'APPROVED' }])).toBe('close')
-    expect(stepAfterDecision('deny', [{ status: 'DECLINED' }])).toBe('close')
-    expect(stepAfterDecision('askInfo', [{ status: 'NEEDS_INFO' }])).toBe('awaitPatient')
-    expect(stepAfterDecision('approve', [{ status: 'APPROVED' }, { status: 'PENDING' }])).toBeNull()
-    expect(stepAfterDecision('deny', [{ status: 'NEEDS_INFO' }])).toBeNull()
   })
 
   it('formats cents as dollars', () => {

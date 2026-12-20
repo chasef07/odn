@@ -1,5 +1,4 @@
-import type { CaseTransition } from '@/db/support-case-lifecycle'
-import type { ChangeRequest, ChangeRequestKind } from '@/db/types'
+import type { ChangeRequestKind } from '@/db/types'
 import { renderTemplate, type Reply } from './templates'
 
 export const ISSUE_ACTIONS = ['approve', 'deny', 'askInfo', 'handled'] as const
@@ -100,17 +99,6 @@ export function issueReply(
     case 'handled':
       return null
   }
-}
-
-export function stepAfterDecision(
-  action: IssueAction,
-  requests: Pick<ChangeRequest, 'status'>[]
-): CaseTransition | null {
-  if (action === 'askInfo') return 'awaitPatient'
-  if (requests.some((request) => request.status === 'PENDING' || request.status === 'NEEDS_INFO')) {
-    return null
-  }
-  return 'close'
 }
 
 export function formatDollars(cents: number): string {

@@ -8,10 +8,11 @@ import { ChangeRequestCallout } from '@/components/admin/inbox/ChangeRequestCall
 import { CloseCaseButton, type OtherTicket } from '@/components/admin/inbox/CloseCaseButton'
 import { GapAnswerForm } from '@/components/admin/inbox/GapAnswerForm'
 import { PatientPanel } from '@/components/admin/inbox/PatientPanel'
+import { UnsentDecisionReply } from '@/components/admin/inbox/UnsentDecisionReply'
 import { agentPause } from '@/db/email-agent-pause'
 import { listKnowledgeGaps } from '@/db/knowledge-gaps'
 import { loadPatientPanel, type PatientPanel as Panel } from '@/db/patient-panel'
-import { isUndecided } from '@/db/support-case-lifecycle'
+import { DECISION_REPLY_PREFIX, holdsDecisionReply, isUndecided } from '@/db/support-case-lifecycle'
 import {
   findSupportCase,
   listCaseChangeRequests,
@@ -148,7 +149,9 @@ export default async function SupportCasePage({ params }: { params: Promise<{ id
         </section>
       )}
 
-      {supportCase.draftedAt && supportCase.draftBody && (
+      <UnsentDecisionReply supportCase={supportCase} />
+
+      {supportCase.draftedAt && supportCase.draftBody && !holdsDecisionReply(supportCase) && (
         <section
           aria-label="Agent's suggestion"
           className="mb-6 rounded-lg border-2 border-amber-300 bg-amber-50 p-4"
@@ -226,7 +229,7 @@ export default async function SupportCasePage({ params }: { params: Promise<{ id
               </ol>
             </details>
           )}
-          {!closed && (
+          {(!closed || holdsDecisionReply(supportCase)) && (
             <div id="reply">
               <CaseReplyBox
                 key={supportCase.draftedAt?.toISOString() ?? 'none'}
@@ -277,6 +280,10 @@ function otherTickets(panel: Panel, caseId: string): OtherTicket[] {
 
 function author(message: SupportCaseMessage): string {
   if (message.direction === 'INBOUND') return 'Patient'
+  if (message.templateId?.startsWith(DECISION_REPLY_PREFIX))
+    return message.writtenBy
+      ? `Doctor's decision, edited by ${message.writtenBy}`
+      : "Doctor's decision"
   if (message.from === AGENT_SENDER)
     return message.writtenBy ? `Agent, edited by ${message.writtenBy}` : 'Agent'
   if (message.from === RECORDED_SENDER) return 'Agent (recorded email)'

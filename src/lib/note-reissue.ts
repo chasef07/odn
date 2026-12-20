@@ -78,6 +78,13 @@ export class NoteReissueManualReviewError extends Error {
   }
 }
 
+export class NoteEmailFailedError extends Error {
+  constructor(message: string) {
+    super(message)
+    this.name = 'NoteEmailFailedError'
+  }
+}
+
 export class MinorNeedsGuardianError extends NoteReissueManualReviewError {
   constructor() {
     super('The patient is under 18, so the note must be reissued in the parent/guardian format')
@@ -209,7 +216,7 @@ export async function reissueApprovedNote(
     })
     if (sent.delivered) await recordApprovalEmailSent(submissionId, now())
   } catch (error) {
-    throw new Error(
+    throw new NoteEmailFailedError(
       `Updated note was generated but approval email failed: ${
         error instanceof Error ? error.message : 'Unknown error'
       }`

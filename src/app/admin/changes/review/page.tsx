@@ -2,7 +2,9 @@ import Link from 'next/link'
 import { AdminPageShell } from '@/components/admin/AdminPageShell'
 import { ChangeRequestCallout } from '@/components/admin/inbox/ChangeRequestCallout'
 import { latestPatientMessage, listSupportIssues, notesFor } from '@/components/admin/inbox/notes'
+import { UnsentDecisionReply } from '@/components/admin/inbox/UnsentDecisionReply'
 import { Button } from '@/components/ui/button'
+import { findChangeRequest, findSupportCase } from '@/db/support-cases'
 import { requireAdminSession } from '@/lib/admin-session'
 
 export const dynamic = 'force-dynamic'
@@ -17,10 +19,9 @@ export default async function ReviewSupportIssuePage({
   const admin = await requireAdminSession()
   const { id } = await searchParams
   const issues = await listSupportIssues()
-  const index = Math.max(
-    0,
-    issues.findIndex((issue) => issue.id === id)
-  )
+  const found = issues.findIndex((issue) => issue.id === id)
+  if (id && found === -1) return decidedIssue(id, issues[0] ?? null, admin.email)
+  const index = Math.max(0, found)
   const issue = issues.at(index)
 
   if (!issue) {
@@ -65,6 +66,42 @@ export default async function ReviewSupportIssuePage({
         showCaseLink
         nextHref={next ? `${REVIEW_PATH}?id=${next.id}` : REVIEW_PATH}
       />
+    </AdminPageShell>
+  )
+}
+
+async function decidedIssue(id: string, next: { id: string } | null, email: string) {
+  const request = await findChangeRequest(id)
+  const supportCase = request ? await findSupportCase(request.caseId) : null
+  return (
+    <AdminPageShell
+      email={email}
+      back={{ href: '/admin/changes', label: 'Back to Customer support issues' }}
+    >
+      <h1 className="mb-2 text-2xl font-bold">
+        {request ? 'This issue is decided' : 'This issue was not found'}
+      </h1>
+      {request && (
+        <p className="text-muted-foreground mb-4 text-sm">
+          {request.summary}: {request.status.toLowerCase().replace('_', ' ')}
+          {request.decidedBy && ` by ${request.decidedBy}`}
+        </p>
+      )}
+      {supportCase && <UnsentDecisionReply supportCase={supportCase} />}
+      <div className="flex flex-wrap gap-4 text-sm">
+        {supportCase && (
+          <Link href={`/admin/cases/${supportCase.id}`} className="underline">
+            Open the case
+          </Link>
+        )}
+        {next ? (
+          <Link href={`${REVIEW_PATH}?id=${next.id}`} className="underline">
+            Next issue
+          </Link>
+        ) : (
+          <span className="text-muted-foreground">No issues left to decide</span>
+        )}
+      </div>
     </AdminPageShell>
   )
 }

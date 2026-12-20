@@ -1048,10 +1048,12 @@ describe('draft history and decisions', () => {
       templateId: 'decision_note_updated',
     }
 
-    it('records the decision and drafts the reply on its case, keeping the old draft', async () => {
+    it('records the decision, drafts the reply on its case keeping the old draft, and closes it', async () => {
       const found = await draftedCase('WAITING_DOCTOR')
       const other = await draftedCase('WAITING_DOCTOR')
       const request = await requestOn(found.id, 'PENDING')
+      await requestOn(found.id, 'DECLINED')
+      await requestOn(other.id, 'PENDING')
 
       const decided = await decideChangeRequest(
         'approve',
@@ -1066,6 +1068,8 @@ describe('draft history and decisions', () => {
       })
       expect(await findSupportCase(found.id)).toEqual({
         ...found,
+        status: 'CLOSED',
+        closedAt: later,
         draftSubject: decisionDraft.subject,
         draftBody: decisionDraft.body,
         draftedAt: later,
@@ -1074,6 +1078,125 @@ describe('draft history and decisions', () => {
       })
       expect(await findSupportCase(other.id)).toEqual(other)
       expect(await allReplaced()).toEqual([archived(found.id, 'REDRAFTED', 'doc@example.com')])
+    })
+
+    it('moves the case to waiting on the patient when Jason asks for more', async () => {
+      const opened = await caseIn('WAITING_DOCTOR')
+      const request = await requestOn(opened.id, 'PENDING')
+
+      await decideChangeRequest(
+        'needInfo',
+        request.id,
+        { at: later, decidedBy: 'doc@example.com' },
+        { ...decisionDraft, templateId: 'decision_needs_info' }
+      )
+
+      expect(await findSupportCase(opened.id)).toMatchObject({
+        status: 'WAITING_PATIENT',
+        closedAt: null,
+        draftTemplateId: 'decision_needs_info',
+      })
+    })
+
+    it.each(['PENDING', 'NEEDS_INFO'] as const)(
+      'keeps the case open while another request is %s',
+      async (status) => {
+        const opened = await caseIn('WAITING_DOCTOR')
+        const request = await requestOn(opened.id, 'PENDING')
+        await requestOn(opened.id, status)
+
+        await decideChangeRequest(
+          'decline',
+          request.id,
+          { at: later, decidedBy: 'doc@example.com' },
+          decisionDraft
+        )
+
+        expect(await findSupportCase(opened.id)).toMatchObject({
+          status: 'WAITING_DOCTOR',
+          draftTemplateId: 'decision_note_updated',
+        })
+      }
+    )
+
+    it.each(['NEEDS_HUMAN', 'CLOSED'] as const)('leaves a %s case where it is', async (status) => {
+      const opened = await caseIn(status)
+      const request = await requestOn(opened.id, 'PENDING')
+
+      await decideChangeRequest(
+        'needInfo',
+        request.id,
+        { at: later, decidedBy: 'doc@example.com' },
+        decisionDraft
+      )
+
+      expect(await findSupportCase(opened.id)).toMatchObject({ status })
+    })
+
+    it('refuses a reply that is not a decision template', async () => {
+      const opened = await caseIn('WAITING_DOCTOR')
+      const request = await requestOn(opened.id, 'PENDING')
+
+      await expect(
+        decideChangeRequest(
+          'approve',
+          request.id,
+          { at: later, decidedBy: 'doc@example.com' },
+          { ...decisionDraft, templateId: 'note_resent' }
+        )
+      ).rejects.toThrow('decision_')
+      expect(await allRequests()).toEqual([request])
+    })
+
+    it('sends the unsent reply of a closed case without moving it or flagging the agent', async () => {
+      const opened = await caseIn('WAITING_DOCTOR')
+      const request = await requestOn(opened.id, 'PENDING')
+      await decideChangeRequest(
+        'approve',
+        request.id,
+        { at: later, decidedBy: 'doc@example.com' },
+        decisionDraft
+      )
+
+      const sent = await sendDraft(opened.id, {
+        at: latest,
+        draftedAt: later,
+        from: 'Agent',
+        body: 'Edited by Jason.',
+        sentBy: 'doc@example.com',
+        tag: null,
+        step: 'reopen',
+      })
+
+      expect(sent).toMatchObject({ ok: true, value: { body: 'Edited by Jason.' } })
+      expect(await findSupportCase(opened.id)).toMatchObject({
+        status: 'CLOSED',
+        closedAt: later,
+        draftedAt: null,
+      })
+      expect(await allFlags()).toEqual([])
+    })
+
+    it('lets the team write its own reply instead on a closed case holding an unsent decision', async () => {
+      const opened = await caseIn('WAITING_DOCTOR')
+      const request = await requestOn(opened.id, 'PENDING')
+      await decideChangeRequest(
+        'approve',
+        request.id,
+        { at: later, decidedBy: 'doc@example.com' },
+        decisionDraft
+      )
+
+      const sent = await recordTeamReply(opened.id, {
+        at: latest,
+        from: 'Jason',
+        subject: 'Re: Dates',
+        body: 'Done.',
+        writtenBy: 'doc@example.com',
+      })
+
+      expect(sent).toMatchObject({ ok: true, value: { body: 'Done.' } })
+      expect(await findSupportCase(opened.id)).toMatchObject({ status: 'CLOSED', draftedAt: null })
     })
 
     it('drafts nothing when the decision is refused', async () => {

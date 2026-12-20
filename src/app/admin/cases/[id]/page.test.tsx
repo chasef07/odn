@@ -30,7 +30,10 @@ vi.mock('@/app/admin/cases/actions', () => ({
   closeSupportCase: vi.fn(),
   answerGap: vi.fn(),
 }))
-vi.mock('@/app/admin/changes/actions', () => ({ resolveIssue: vi.fn() }))
+vi.mock('@/app/admin/changes/actions', () => ({
+  resolveIssue: vi.fn(),
+  retryDecisionReply: vi.fn(),
+}))
 vi.mock('@/db/support-cases', () => db)
 vi.mock('@/db/knowledge-gaps', () => ({ listKnowledgeGaps: db.listKnowledgeGaps }))
 vi.mock('@/db/patient-panel', () => ({ loadPatientPanel: db.loadPatientPanel }))
@@ -139,6 +142,7 @@ beforeEach(() => {
           id: SUBMISSION,
           firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
           lastDayOff: new Date('2026-12-02T00:00:00.000Z'),
+          stripeRefundId: null,
         }
       : null
   )
@@ -381,6 +385,45 @@ describe('support case page', () => {
     expect(history?.querySelector('summary')?.textContent).toBe('Earlier agent suggestions (1)')
     expect(history?.textContent).toContain('replaced by a newer suggestion')
     expect(history?.textContent).toContain('An older suggestion.')
+  })
+
+  it("shows Jason's unsent decision email with a retry, not as an agent suggestion, even once closed", async () => {
+    db.listCaseChangeRequests.mockResolvedValue([
+      { ...REISSUE, status: 'DECLINED', decidedBy: 'doc' },
+    ])
+    db.listCaseMessages.mockResolvedValue([
+      message({}),
+      message({
+        id: 'm2',
+        direction: 'OUTBOUND',
+        from: 'OnlineDoctorNote Support',
+        body: 'An earlier decision email.',
+        templateId: 'decision_dates_declined',
+      }),
+    ])
+    const page = await render({
+      ...CASE,
+      status: 'CLOSED',
+      closedAt: at,
+      draftSubject: 'Re: Wrong dates on my note',
+      draftBody: 'The doctor cannot change the dates.',
+      draftedAt: at,
+      draftTemplateId: 'decision_dates_declined',
+    })
+
+    const unsent = page.querySelector('section[aria-label="Email not sent"]')
+    expect(unsent?.textContent).toContain("Email not sent: Jason's reply (dates cannot change)")
+    expect(unsent?.textContent).toContain('The doctor cannot change the dates.')
+    expect(unsent?.querySelector('button')?.textContent).toBe('Retry sending')
+    expect(page.querySelector(`section[aria-label="Agent's suggestion"]`)).toBeNull()
+    expect(page.textContent).not.toContain('The agent suggests')
+    expect(page.querySelector('#reply textarea')?.textContent).toBe(
+      'The doctor cannot change the dates.'
+    )
+    const authors = [...page.querySelectorAll('section[aria-label="Conversation"] li')].map(
+      (item) => item.querySelector('span')?.textContent
+    )
+    expect(authors).toEqual(['Patient', "Doctor's decision"])
   })
 
   it('says when the agent is paused', async () => {

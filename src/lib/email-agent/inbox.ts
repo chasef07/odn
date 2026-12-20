@@ -1,3 +1,4 @@
+import { DECISION_REPLY_PREFIX } from '@/db/support-case-lifecycle'
 import type { InboxCase } from '@/db/support-inbox'
 import { ACTION_LABELS, REQUEST_KIND_LABELS, templateLabel } from './labels'
 import type { Outcome } from './types'
@@ -79,6 +80,10 @@ export function caseLine(
     return kind && kind !== REQUEST_KIND_LABELS.REVIEW
       ? `Waiting on your decision: ${kind}`
       : 'Waiting on your decision'
+  }
+  if (found.draftedAt && found.draftTemplateId?.startsWith(DECISION_REPLY_PREFIX)) {
+    const label = templateLabel(found.draftTemplateId)
+    return label ? `Email not sent: Jason's reply (${label})` : "Email not sent: Jason's reply"
   }
   const reason =
     (found.status === 'WAITING_PATIENT' ? null : handOffReason(found)) ?? found.reviewReason

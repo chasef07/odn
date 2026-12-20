@@ -9,6 +9,7 @@ import {
 } from '@/db/gmail-sends'
 import {
   describeRefusal,
+  holdsDecisionReply,
   recordTeamReply,
   sendDraft,
   transitionCase,
@@ -125,7 +126,7 @@ export async function mailCaseDraft(
   if (!deps) return { ok: false, error: GMAIL_OFF }
   const live = await findSupportCase(caseId)
   if (!live) return { ok: false, error: 'Not sent: the case was not found' }
-  if (live.status === SUPPORT_CASE_STATUS.CLOSED) {
+  if (live.status === SUPPORT_CASE_STATUS.CLOSED && !holdsDecisionReply(live)) {
     return { ok: false, error: 'Not sent: the case is closed' }
   }
   if (live.draftSubject === null || live.draftedAt?.getTime() !== input.draftedAt.getTime()) {
@@ -168,7 +169,7 @@ export async function mailTeamReply(
   if (!deps) return { ok: false, error: GMAIL_OFF }
   const live = await findSupportCase(caseId)
   if (!live) return { ok: false, error: 'Not sent: the case was not found' }
-  if (live.status === SUPPORT_CASE_STATUS.CLOSED) {
+  if (live.status === SUPPORT_CASE_STATUS.CLOSED && !holdsDecisionReply(live)) {
     return { ok: false, error: 'Not sent: the case is closed' }
   }
   const digest = createHash('sha256').update(`${reply.subject}\n${reply.body}`).digest('hex')

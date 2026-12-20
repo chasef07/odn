@@ -160,6 +160,19 @@ describe('handOffLabel', () => {
     )
   })
 
+  it("says Jason's decision email was not sent, not that the agent suggests it", () => {
+    expect(
+      caseLine(
+        found('a', {
+          status: 'CLOSED',
+          draftedAt: t(1),
+          draftTemplateId: 'decision_refund_declined',
+          lastOutcome: { actions: [], ...handedOff('no workflow') },
+        })
+      )
+    ).toBe("Email not sent: Jason's reply (refund declined)")
+  })
+
   it('never shows the raw reason in the case line', () => {
     expect(
       caseLine(found('a', { lastOutcome: { actions: [], ...handedOff('knowledge gap') } }))

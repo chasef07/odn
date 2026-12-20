@@ -77,6 +77,10 @@ function closed(input: Stamped): Patch<CaseWritten> {
   }
 }
 
+function closedKeepingReply(input: Stamped): Patch<CaseWritten> {
+  return { status: SUPPORT_CASE_STATUS.CLOSED, closedAt: input.at }
+}
+
 function reopenedFromClosed(_input: Stamped): Patch<CaseWritten> {
   return { status: SUPPORT_CASE_STATUS.OPEN, closedAt: null }
 }
@@ -88,6 +92,7 @@ const cases = {
   takeOver: { from: AGENT_MOVABLE_STATUSES, write: takenOver },
   handBack: { from: [SUPPORT_CASE_STATUS.NEEDS_HUMAN], write: reopened },
   close: { from: UNCLOSED_STATUSES, write: closed },
+  closeDecided: { from: UNCLOSED_STATUSES, write: closedKeepingReply },
   reopenClosed: { from: [SUPPORT_CASE_STATUS.CLOSED], write: reopenedFromClosed },
 } as const
 
@@ -171,6 +176,12 @@ export async function transitionCase(
 
 export type DecisionDraft = DraftFields & { readonly templateId: string }
 
+export const DECISION_REPLY_PREFIX = 'decision_'
+
+export function holdsDecisionReply(found: Pick<SupportCase, 'draftTemplateId'>): boolean {
+  return found.draftTemplateId?.startsWith(DECISION_REPLY_PREFIX) === true
+}
+
 export async function decideChangeRequest(
   name: Exclude<RequestTransition, 'answered'>,
   requestId: string,
@@ -189,15 +200,42 @@ export async function decideChangeRequest(
       return refusalFor(rule, live)
     }
     if (draft) {
-      await replaceDraft(row.caseId, draft, {
+      if (!draft.templateId.startsWith(DECISION_REPLY_PREFIX)) {
+        throw new Error(`A decision reply needs a ${DECISION_REPLY_PREFIX} template`)
+      }
+      const drafted = await replaceDraft(row.caseId, draft, {
         at: input.at,
         reason: 'REDRAFTED',
         by: input.decidedBy,
         tx,
       })
+      const step = await stepAfterDecision(name, row.caseId, tx)
+      const settled =
+        drafted.status === SUPPORT_CASE_STATUS.NEEDS_HUMAN ||
+        drafted.status === SUPPORT_CASE_STATUS.CLOSED
+      if (step && !settled) {
+        const moved = await transitionCase(step, row.caseId, { at: input.at }, tx)
+        if (!moved.ok) {
+          throw new Error(
+            `The decision could not ${step} case ${row.caseId}: ${describeRefusal(moved.refusal)}`
+          )
+        }
+      }
     }
     return { ok: true, value: row }
   })
+}
+
+async function stepAfterDecision(
+  name: Exclude<RequestTransition, 'answered'>,
+  caseId: string,
+  tx: Db
+): Promise<CaseTransition | null> {
+  if (name === 'needInfo') return 'awaitPatient'
+  const undecided = await tx.rows(
+    sql`SELECT ${select(changeRequests, ['id'])} FROM change_requests WHERE ${and(sql`case_id = ${caseId}`, sql`status = ANY(${array(UNDECIDED_REQUEST_STATUSES)})`)}`
+  )
+  return undecided.length === 0 ? 'closeDecided' : null
 }
 
 export type NewCase = {
@@ -453,9 +491,13 @@ export async function closeCase(
   })
 }
 
-function unwritable(live: Pick<SupportCase, 'status'> | null): Refusal<SupportCaseStatus> | null {
+function unwritable(
+  live: Pick<SupportCase, 'status' | 'draftTemplateId'> | null
+): Refusal<SupportCaseStatus> | null {
   if (!live) return { reason: 'missing' }
-  if (live.status === SUPPORT_CASE_STATUS.CLOSED) return { reason: 'status', status: live.status }
+  if (live.status === SUPPORT_CASE_STATUS.CLOSED && !holdsDecisionReply(live)) {
+    return { reason: 'status', status: live.status }
+  }
   return null
 }
 
@@ -489,6 +531,7 @@ export async function sendDraft(
       })} WHERE id = ${caseId}`
     )
     const edited = input.body !== live.draftBody
+    const decision = holdsDecisionReply(live)
     const message = await addCaseMessage({
       caseId,
       direction: SUPPORT_MESSAGE_DIRECTION.OUTBOUND,
@@ -500,7 +543,7 @@ export async function sendDraft(
       writtenBy: edited ? input.sentBy : null,
       templateId: live.draftTemplateId,
     })
-    if (edited && live.draftBody !== null) {
+    if (edited && !decision && live.draftBody !== null) {
       await addAgentReplyFlag({
         caseId,
         messageId: message.id,
@@ -514,7 +557,7 @@ export async function sendDraft(
         at: input.at,
       })
     }
-    if (input.step && live.status !== SUPPORT_CASE_STATUS.NEEDS_HUMAN) {
+    if (input.step && !decision && live.status !== SUPPORT_CASE_STATUS.NEEDS_HUMAN) {
       const moved = await transitionCase(input.step, caseId, { at: input.at }, tx)
       if (!moved.ok) throw new Error(`sendDraft could not ${input.step} case ${caseId}`)
     }

@@ -75,7 +75,10 @@ async function listCases(where: Sql, order: Sql, limit: number | null): Promise<
 
 export async function listActiveCases(search = ''): Promise<InboxCase[]> {
   return listCases(
-    and(sql`c.status <> ${SUPPORT_CASE_STATUS.CLOSED}`, matching(search)),
+    and(
+      or(sql`c.status <> ${SUPPORT_CASE_STATUS.CLOSED}`, sql`c.drafted_at IS NOT NULL`),
+      matching(search)
+    ),
     sql`c.updated_at DESC`,
     null
   )

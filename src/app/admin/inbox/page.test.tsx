@@ -100,9 +100,11 @@ describe('inbox page', () => {
   it('shows the pause button, with who paused the agent and when on hover', async () => {
     const running = (await render()).querySelector('button[title]')
     expect(running?.textContent).toBe('Pause the agent')
+    expect(running?.getAttribute('aria-label')).toBe('Pause the agent')
     db.agentPause.mockResolvedValue({ paused: true, setBy: 'doctor@example.test', setAt: at })
     const paused = (await render()).querySelector('button[title]')
     expect(paused?.textContent).toBe('Resume the agent')
+    expect(paused?.getAttribute('aria-label')).toBe('Resume the agent')
     expect(paused?.getAttribute('title')).toContain('doctor@example.test')
   })
 
