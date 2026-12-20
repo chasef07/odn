@@ -246,15 +246,15 @@ export type AfterHoursNotice = 'answered' | 'queued'
 export const AFTER_HOURS_NOTICES: Record<Language, Record<AfterHoursNotice, string>> = {
   en: {
     answered:
-      'Thank you for your email. You have reached us outside of our regular business hours, but we did not want to keep you waiting.',
+      "Thank you for your email. You have reached us outside of our regular business hours, but we're happy to help right away.",
     queued:
-      'Thank you for your email. You have reached us outside of our regular business hours. Your message has been received, and our team will follow up as soon as they are available. We appreciate your patience and understanding.',
+      'Thank you for your email. You have reached us outside of our regular business hours. Your message has been received and will be addressed as soon as our team is available.\n\nWe appreciate your patience and understanding.',
   },
   es: {
     answered:
-      'Gracias por su correo. Nos ha escrito fuera de nuestro horario de atención habitual, pero no queríamos hacerle esperar.',
+      'Gracias por su correo. Nos ha escrito fuera de nuestro horario de atención habitual, pero con gusto le ayudamos de inmediato.',
     queued:
-      'Gracias por su correo. Nos ha escrito fuera de nuestro horario de atención habitual. Hemos recibido su mensaje y nuestro equipo le responderá en cuanto esté disponible. Agradecemos su paciencia y comprensión.',
+      'Gracias por su correo. Nos ha escrito fuera de nuestro horario de atención habitual. Hemos recibido su mensaje y lo atenderemos en cuanto nuestro equipo esté disponible.\n\nAgradecemos su paciencia y comprensión.',
   },
 }
 

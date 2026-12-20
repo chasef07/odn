@@ -85,9 +85,9 @@ describe('templates', () => {
 
 describe('after-hours notice', () => {
   const answered =
-    'Thank you for your email. You have reached us outside of our regular business hours, but we did not want to keep you waiting.'
+    "Thank you for your email. You have reached us outside of our regular business hours, but we're happy to help right away."
   const queued =
-    'Thank you for your email. You have reached us outside of our regular business hours. Your message has been received, and our team will follow up as soon as they are available. We appreciate your patience and understanding.'
+    'Thank you for your email. You have reached us outside of our regular business hours. Your message has been received and will be addressed as soon as our team is available.\n\nWe appreciate your patience and understanding.'
 
   it('opens the reply with the notice under the greeting and keeps the full answer', () => {
     const reply = renderTemplate('note_resent', { email: 'pat@example.com' })
@@ -104,6 +104,7 @@ describe('after-hours notice', () => {
     const text = withAfterHoursNotice(reply, 'queued').text
     expect(text.startsWith('Hola,\n\nGracias por su correo. ')).toBe(true)
     expect(text).toContain('fuera de nuestro horario de atención habitual')
+    expect(text).toContain('disponible.\n\nAgradecemos su paciencia y comprensión.\n\n¿Qué')
     expect(text).toContain('\n\n¿Qué fecha necesita?\n\nGracias,\nEl equipo de OnlineDoctorNote')
   })
 

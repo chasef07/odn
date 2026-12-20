@@ -575,9 +575,9 @@ describe('handleCaseMessage: live', () => {
 describe('after-hours notice', () => {
   const NIGHT = '2026-12-07T08:00:00.000Z'
   const ANSWERED =
-    'Thank you for your email. You have reached us outside of our regular business hours, but we did not want to keep you waiting.'
+    "Thank you for your email. You have reached us outside of our regular business hours, but we're happy to help right away."
   const QUEUED =
-    'Thank you for your email. You have reached us outside of our regular business hours. Your message has been received, and our team will follow up as soon as they are available. We appreciate your patience and understanding.'
+    'Thank you for your email. You have reached us outside of our regular business hours. Your message has been received and will be addressed as soon as our team is available.\n\nWe appreciate your patience and understanding.'
 
   function opened(text: string, notice: string): string {
     return text.replace('Hi there,\n\n', `Hi there,\n\n${notice}\n\n`)
