@@ -24,7 +24,9 @@ const PASS = (address: string) =>
 class FakeGmail implements GmailClient {
   threads = new Map<string, GmailEmail[]>()
   sent: GmailReply[] = []
+  markedRead: string[] = []
   failNext: Error | null = null
+  failMarkRead: Error | null = null
 
   async currentHistoryId() {
     return '1'
@@ -46,6 +48,14 @@ class FakeGmail implements GmailClient {
     }
     this.sent.push(reply)
     return { id: `sent_${this.sent.length}`, threadId: reply.threadId }
+  }
+  async markThreadRead(threadId: string) {
+    if (this.failMarkRead) {
+      const error = this.failMarkRead
+      this.failMarkRead = null
+      throw error
+    }
+    this.markedRead.push(threadId)
   }
   add(email: GmailEmail) {
     this.threads.set(email.threadId, [...(this.threads.get(email.threadId) ?? []), email])
@@ -244,6 +254,19 @@ describe('importPendingEmails', () => {
         toAddress: PATIENT,
       }),
     ])
+    expect(gmail.markedRead).toEqual(['thread_1'])
+  })
+
+  it('keeps the sent reply recorded when marking the thread read fails', async () => {
+    gmail.failMarkRead = new Error('gmail.modify not delegated')
+    await receive(email('m1'))
+
+    const summary = await importPendingEmails(deps)
+
+    expect(summary).toMatchObject({ imported: 1, sent: 1, sendFailures: 0, parked: 0 })
+    expect(await row('m1')).toMatchObject({ status: 'IMPORTED', lastError: null })
+    expect(gmail.sent).toHaveLength(1)
+    expect(gmail.markedRead).toEqual([])
   })
 
   it('sends the acknowledgement of a refund request at once and holds an unsure reply', async () => {
@@ -259,6 +282,7 @@ describe('importPendingEmails', () => {
     expect(await importPendingEmails(deps)).toMatchObject({ sent: 0 })
     expect((await findSupportCase(await caseOf('m2')))?.draftTemplateId).toBe('clarify')
     expect(gmail.sent).toHaveLength(1)
+    expect(gmail.markedRead).toEqual(['thread_1'])
   })
 
   it('never imports the same Gmail message twice', async () => {

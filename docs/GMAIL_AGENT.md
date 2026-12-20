@@ -94,20 +94,21 @@ and none is needed. The app signs the delegation JWT through IAM Credentials
 3. It exchanges the signed JWT at `https://oauth2.googleapis.com/token`
    (`grant_type` jwt-bearer) for a Gmail token, cached until a minute before it expires.
 
-Reading and sending use separate tokens (`gmail.readonly`, `gmail.send`), so
-polling keeps working if only reading is delegated. A send whose token is
-refused counts as not sent, and the draft stays.
+Reading, sending and marking threads read use separate tokens (`gmail.readonly`,
+`gmail.send`, `gmail.modify`), so polling and sending keep working if `gmail.modify`
+is not yet delegated. A send whose token is refused counts as not sent, and the
+draft stays; a failed mark-as-read is logged without undoing the sent reply.
 
-| What                   | Who                 | Value                                                                                                                                                                                                              |
-| ---------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Service account        | Acuity (exists)     | `odn-gmail@acuity-health-prod.iam.gserviceaccount.com`, client ID `102550718381982588063`, no project roles.                                                                                                       |
-| Token creator          | Acuity (GCP IAM)    | On `odn-gmail`, grant `roles/iam.serviceAccountTokenCreator` to `odn-staging@acuity-health-prod.iam.gserviceaccount.com` and `odn-production@acuity-health-prod.iam.gserviceaccount.com`. Nothing else.            |
-| Domain-wide delegation | ODN Workspace admin | Admin console → Security → API controls → Domain-wide delegation → Add new: client ID `102550718381982588063`, scopes `https://www.googleapis.com/auth/gmail.readonly,https://www.googleapis.com/auth/gmail.send`. |
-| Mailbox                | ODN                 | `hello@onlinedoctornote.com` (production). Staging: a separate demo mailbox in a Workspace that delegates the same two scopes to the same client ID.                                                               |
+| What                   | Who                 | Value                                                                                                                                                                                                                                                           |
+| ---------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Service account        | Acuity (exists)     | `odn-gmail@acuity-health-prod.iam.gserviceaccount.com`, client ID `102550718381982588063`, no project roles.                                                                                                                                                    |
+| Token creator          | Acuity (GCP IAM)    | On `odn-gmail`, grant `roles/iam.serviceAccountTokenCreator` to `odn-staging@acuity-health-prod.iam.gserviceaccount.com` and `odn-production@acuity-health-prod.iam.gserviceaccount.com`. Nothing else.                                                         |
+| Domain-wide delegation | ODN Workspace admin | Admin console → Security → API controls → Domain-wide delegation → Add new: client ID `102550718381982588063`, scopes `https://www.googleapis.com/auth/gmail.readonly,https://www.googleapis.com/auth/gmail.send,https://www.googleapis.com/auth/gmail.modify`. |
+| Mailbox                | ODN                 | `hello@onlinedoctornote.com` (production). Staging: a separate demo mailbox in a Workspace that delegates the same scopes to the same client ID.                                                                                                                |
 
 No secret is needed; the empty `odn-production-gmail-service-account-key` secret
-can be deleted. `gmail.modify` is not needed: the app does not label, archive
-or mark mail read.
+can be deleted. `gmail.modify` is used only to remove the `UNREAD` label on a
+thread after the agent sends a reply.
 
 ## Environment
 

@@ -44,7 +44,8 @@ type Mail = {
   body: string
 }
 
-type Mailed = { ok: true; gmailMessageId: string } | { ok: false; error: string }
+type Mailed =
+  { ok: true; gmailMessageId: string; gmailThreadId: string } | { ok: false; error: string }
 
 export async function mailCase(deps: MailDeps, mail: Mail): Promise<Mailed> {
   const [thread, supportCase] = await Promise.all([
@@ -81,7 +82,7 @@ export async function mailCase(deps: MailDeps, mail: Mail): Promise<Mailed> {
       sendKey: mail.sendKey,
     })
     await markGmailSent(mail.sendKey, { gmailMessageId: sent.id, at: deps.now() })
-    return { ok: true, gmailMessageId: sent.id }
+    return { ok: true, gmailMessageId: sent.id, gmailThreadId: sent.threadId }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     logger.error(`Gmail send ${mail.sendKey} failed:`, error)
@@ -214,6 +215,14 @@ export async function deliverAgentReply(
       })
   if (mailed.ok) {
     await linkGmailSendMessage(sendKey, message.id)
+    try {
+      await deps.gmail.markThreadRead(mailed.gmailThreadId)
+    } catch (error) {
+      logger.error(
+        `Agent reply ${message.id} on case ${message.caseId} was sent, but marking thread ${mailed.gmailThreadId} read failed:`,
+        error
+      )
+    }
     return { ok: true }
   }
   logger.error(`Agent reply ${message.id} on case ${message.caseId}: ${mailed.error}`)
