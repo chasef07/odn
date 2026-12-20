@@ -1,3 +1,4 @@
+import { KNOWLEDGE_BASE } from '../knowledge-base'
 import { describe, expect, it, vi } from 'vitest'
 import { NO_DETAILS as NO_REQUEST_DETAILS, type RequestDetails } from '../extract-request'
 import type { EmailAgentSubmission } from '@/db/email-agent'
@@ -73,6 +74,7 @@ function submission(overrides: Partial<EmailAgentSubmission> = {}): EmailAgentSu
     maybeApprovedDays: null,
     maybeEmailSentAt: null,
     denialReason: null,
+    stripeRefundId: null,
     state: 'CA',
     notePurpose: 'work',
     firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
@@ -293,6 +295,7 @@ describe('date_over_7_days', () => {
           status: 'WAITING_PATIENT',
           tag: 'date_over_7_days',
           lastReply: 'ask_reference',
+          clarified: false,
         },
       },
       fakeDeps('accommodations', { request: { firstDay: day('2026-11-23') }, rows: found }),
@@ -458,9 +461,24 @@ describe('duplicate_submission', () => {
     expect(outcome.toJason).toEqual({ reason: 'duplicate not on record' })
   })
 
-  it('asks for the reference when the sender has none', async () => {
-    const outcome = await processEmail(EMAIL, fakeDeps('duplicate_submission'), dryRun)
+  it('asks for the reference when the sender has none and gave none', async () => {
+    const deps = {
+      ...fakeDeps('duplicate_submission'),
+      extract: vi.fn(async () => ({
+        reference: null,
+        firstName: null,
+        lastName: null,
+        dateOfBirth: null,
+      })),
+    }
+    const outcome = await processEmail(EMAIL, deps, dryRun)
     expect(outcome.reply?.templateId).toBe('ask_reference')
+  })
+
+  it('says the reference did not match instead of asking for it again', async () => {
+    const outcome = await processEmail(EMAIL, fakeDeps('duplicate_submission'), dryRun)
+    expect(outcome.reply?.templateId).toBe('reference_not_found')
+    expect(outcome.reply?.text).toContain('#914645E0')
   })
 })
 
@@ -484,7 +502,8 @@ describe('general_question', () => {
     expect(deps.loadSnapshot).toHaveBeenCalledWith(SENDER)
     expect(deps.answerFromKnowledge).toHaveBeenCalledWith(
       expect.objectContaining({ bodyText: EMAIL.bodyText }),
-      'Request submitted December 1, 2026, note for work, patient was in CA when they made the request, note covers December 1, 2026 to December 3, 2026.'
+      'Request submitted December 1, 2026, note for work, patient was in CA when they made the request, note covers December 1, 2026 to December 3, 2026.',
+      KNOWLEDGE_BASE
     )
   })
 
@@ -501,7 +520,35 @@ describe('general_question', () => {
   it('gives the writer no chart when the sender has no order', async () => {
     const deps = fakeDeps('general_question')
     await processEmail(EMAIL, deps, dryRun)
-    expect(deps.answerFromKnowledge).toHaveBeenCalledWith(expect.anything(), null)
+    expect(deps.answerFromKnowledge).toHaveBeenCalledWith(expect.anything(), null, KNOWLEDGE_BASE)
+  })
+
+  it('answers from an entry Jason added, judged on that entry', async () => {
+    const added = {
+      id: 'added_1',
+      question: 'Can I pay by PayPal?',
+      answer: 'We accept cards only.',
+    }
+    const answer = {
+      answerable: true,
+      entryIds: ['added_1'],
+      language: 'en' as const,
+      reply: 'We accept cards only.',
+    }
+    const deps = {
+      ...fakeDeps('general_question', { answer }),
+      knowledgeEntries: vi.fn(async () => [...KNOWLEDGE_BASE, added]),
+    }
+    const outcome = await processEmail(EMAIL, deps, dryRun)
+    expect(outcome.reply?.templateId).toBe('kb_answer')
+    expect(deps.answerFromKnowledge).toHaveBeenCalledWith(expect.anything(), null, [
+      ...KNOWLEDGE_BASE,
+      added,
+    ])
+    expect(deps.judgeKnowledge).toHaveBeenCalledWith(expect.anything(), {
+      entries: [added],
+      chart: null,
+    })
   })
 
   it('judges only the entries the reply used', async () => {

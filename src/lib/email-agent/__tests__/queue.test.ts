@@ -1,3 +1,4 @@
+import { KNOWLEDGE_BASE } from '@/lib/email-agent/knowledge-base'
 import { describe, expect, it, vi } from 'vitest'
 import type { EmailAgentSubmission } from '@/db/email-agent'
 import { instantOf, parseDateOnly, parseInstant, type DateOnly, type Instant } from '@/lib/dates'
@@ -81,6 +82,7 @@ function submission(overrides: Partial<EmailAgentSubmission> = {}): EmailAgentSu
     firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
     lastDayOff: new Date('2026-12-03T00:00:00.000Z'),
     denialReason: null,
+    stripeRefundId: null,
     state: 'CA',
     notePurpose: 'work',
     createdAt: instantOf(at('2026-12-01T15:00:00.000Z')),
@@ -117,6 +119,8 @@ function deps(tag: QueueTag, turn: Turn, world: World) {
     ...knowledgeFakes(),
     statesRefundReason: vi.fn(async () => world.statesRefundReason ?? 0.9),
     emptyReply: vi.fn(async () => turn.empty ?? 0.1),
+    acknowledgesOnly: vi.fn(async () => 0.1),
+    knowledgeEntries: vi.fn(async () => KNOWLEDGE_BASE),
     ...reissueFakes(),
   } satisfies WorkflowDeps
 }
@@ -156,6 +160,7 @@ async function converse(tag: QueueTag, turns: Turn[], world: World = {}): Promis
       status: outcome.patientCase.status,
       tag: outcome.workflow?.tag ?? null,
       lastReply: outcome.reply?.templateId ?? null,
+      clarified: false,
     }
   }
   return outcomes
@@ -408,7 +413,7 @@ describe('diagnosis_change', () => {
 })
 
 describe('refund', () => {
-  it('asks the reason, says a refund voids the note, then queues REFUND without promising it', async () => {
+  it('asks the reason, says a refund voids the note, then hands a double charge to the team without promising a refund', async () => {
     const outcomes = await converse('refund', [
       { body: 'I want a refund.' },
       {
@@ -419,17 +424,34 @@ describe('refund', () => {
     asks(outcomes[0], 'ask_refund_reason')
     expect(outcomes[0].reply?.text).toContain('if a refund is made, your note is voided')
     expect(queued(outcomes[1], 'queued_refund_duplicate')).toEqual({
-      kind: 'REFUND',
+      kind: 'REVIEW',
       submissionId: SUBMISSION_ID,
       proposed: { reason: 'duplicate_charge', details: 'two charges on Dec 1' },
-      summary: 'Refund request: duplicate_charge',
-      reason: 'patient asked for a refund',
+      summary: 'Patient says they were charged twice',
+      reason: 'duplicate charge: check the payments before refunding anything',
     })
     expect(outcomes[1].reply?.text).toContain('if a refund is made, your note is voided')
     expect(outcomes[1].reply?.text).not.toMatch(
       /will be refunded|refund (is|has been) (issued|approved)/i
     )
   })
+
+  it.each([
+    ['refunded', 're_123'],
+    ['started', 'pending_sub'],
+  ])(
+    'answers with the refund status and queues nothing when the order is already %s',
+    async (_, id) => {
+      const [outcome] = await converse(
+        'refund',
+        [{ body: 'Where is my refund?', details: { refundReason: 'no_longer_needed' } }],
+        { rows: { email: [submission({ status: 'DENIED', stripeRefundId: id })] } }
+      )
+      expect(outcome.reply?.templateId).toBe('refund_already_started')
+      expect(outcome.queue).toBeNull()
+      expect(outcome.toJason).toBeNull()
+    }
+  )
 
   it('asks the reason when the judge says the patient gave none, whatever the extractor guessed', async () => {
     const [outcome] = await converse(
@@ -477,7 +499,7 @@ describe('refund', () => {
       [{ body: 'I was charged twice.', details: { refundReason: 'duplicate_charge' } }],
       { statesRefundReason: 0.5 }
     )
-    expect(queued(outcome, 'queued_refund_duplicate')?.kind).toBe('REFUND')
+    expect(queued(outcome, 'queued_refund_duplicate')?.kind).toBe('REVIEW')
   })
 
   it('queues a refund on a denied request too', async () => {
@@ -834,12 +856,12 @@ describe('diagnosis consent', () => {
 })
 
 describe('requests already on the case', () => {
-  const refundGiven = { refundReason: 'duplicate_charge' as const, refundDetails: 'charged twice' }
+  const refundGiven = { refundReason: 'no_longer_needed' as const, refundDetails: 'back at work' }
 
   it.each([
     ['APPROVED', 'request_approved'],
     ['PENDING', 'request_pending'],
-    ['NEEDS_INFO', 'request_pending'],
+    ['NEEDS_INFO', 'info_received'],
     ['DECLINED', 'request_declined'],
   ] as const)(
     'a %s request with the same values gets its status, not a new one',
@@ -849,14 +871,14 @@ describe('requests already on the case', () => {
         [
           {
             body: 'Any update?',
-            details: { ...refundGiven, refundDetails: 'Two charges on my card.' },
+            details: { ...refundGiven, refundDetails: 'Went back to work.' },
           },
         ],
         {
           requests: [
             {
               kind: 'REFUND',
-              proposed: { reason: 'duplicate_charge', details: 'charged twice' },
+              proposed: { reason: 'no_longer_needed', details: 'back at work' },
               status,
             },
           ],

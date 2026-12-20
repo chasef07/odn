@@ -339,19 +339,64 @@ export type AgentThreadSummary = Pick<AgentThread, 'id' | 'title' | 'updatedAt'>
 export type GmailSync = {
   mailbox: string
   lastHistoryId: string
+  agentSince: Date | null
   updatedAt: Date
 }
+
+export const SUPPORT_EMAIL_KINDS = ['PATIENT', 'TEAM'] as const
+export type SupportEmailKind = (typeof SUPPORT_EMAIL_KINDS)[number]
+
+export const DMARC_VERDICTS = ['pass', 'fail', 'none'] as const
+export type DmarcVerdict = (typeof DMARC_VERDICTS)[number]
+
+export const SUPPORT_EMAIL_STATUS = {
+  PENDING: 'PENDING',
+  CLAIMED: 'CLAIMED',
+  IMPORTED: 'IMPORTED',
+  PARKED: 'PARKED',
+  SKIPPED: 'SKIPPED',
+} as const
+export type SupportEmailStatus = (typeof SUPPORT_EMAIL_STATUS)[keyof typeof SUPPORT_EMAIL_STATUS]
 
 export type SupportEmailMessage = {
   id: string
   gmailMessageId: string
   gmailThreadId: string
+  kind: SupportEmailKind
   fromAddress: string
+  fromHeader: string
   toAddress: string
   subject: string
   bodyText: string
+  rfcMessageId: string | null
+  referencesHeader: string | null
+  replyTo: string | null
+  dmarc: DmarcVerdict
+  status: SupportEmailStatus
+  attempts: number
+  lastError: string | null
+  claimedAt: Date | null
+  caseId: string | null
+  caseMessageId: string | null
   receivedAt: Date
   createdAt: Date
+}
+
+export const GMAIL_SEND_STATUS = { SENDING: 'SENDING', SENT: 'SENT', FAILED: 'FAILED' } as const
+export type GmailSendStatus = (typeof GMAIL_SEND_STATUS)[keyof typeof GMAIL_SEND_STATUS]
+
+export type GmailSend = {
+  id: string
+  sendKey: string
+  caseId: string
+  gmailThreadId: string
+  toAddress: string
+  status: GmailSendStatus
+  gmailMessageId: string | null
+  caseMessageId: string | null
+  error: string | null
+  createdAt: Date
+  sentAt: Date | null
 }
 
 export const SUPPORT_CASE_CHANNEL = { EMAIL: 'EMAIL', PLAYGROUND: 'PLAYGROUND' } as const
@@ -374,6 +419,11 @@ export type SupportCase = {
   status: SupportCaseStatus
   patientEmail: string
   submissionId: string | null
+  draftSubject: string | null
+  draftBody: string | null
+  draftedAt: Date | null
+  draftTemplateId: string | null
+  closedAt: Date | null
   createdAt: Date
   updatedAt: Date
 }
@@ -392,6 +442,8 @@ export type SupportCaseMessage = {
   body: string
   sentAt: Date
   outcome: JsonValue | null
+  writtenBy: string | null
+  templateId: string | null
   createdAt: Date
 }
 
@@ -434,5 +486,79 @@ export type KnowledgeGap = {
   id: string
   caseId: string
   question: string
+  resolvedBy: string | null
+  resolvedAt: Date | null
+  knowledgeEntryId: string | null
   createdAt: Date
+}
+
+export type KnowledgeEntryRow = {
+  id: string
+  question: string
+  answer: string
+  enabled: boolean
+  createdBy: string
+  createdAt: Date
+  updatedAt: Date
+}
+
+export const AGENT_REPLY_FLAG_REASONS = [
+  'WRONG_INFO',
+  'WRONG_TONE',
+  'SHOULD_HAND_OFF',
+  'OTHER',
+  'WORDING',
+  'EDITED',
+] as const
+
+export const ADMIN_FLAG_REASONS = [
+  'WRONG_INFO',
+  'WRONG_TONE',
+  'SHOULD_HAND_OFF',
+  'OTHER',
+] as const satisfies readonly AgentReplyFlagReason[]
+
+export type AgentReplyFlagReason = (typeof AGENT_REPLY_FLAG_REASONS)[number]
+
+export type AgentReplyFlag = {
+  id: string
+  caseId: string
+  messageId: string | null
+  replyBody: string
+  tag: string | null
+  templateId: string | null
+  reason: AgentReplyFlagReason
+  note: string
+  suggestedBody: string | null
+  flaggedBy: string
+  createdAt: Date
+}
+
+export type EmailAgentPause = {
+  id: boolean
+  paused: boolean
+  setBy: string
+  setAt: Date
+}
+
+export const REPLACED_DRAFT_REASONS = [
+  'REDRAFTED',
+  'AGENT_SENT',
+  'TEAM_REPLIED',
+  'DISCARDED',
+  'CLOSED',
+] as const
+
+export type ReplacedDraftReason = (typeof REPLACED_DRAFT_REASONS)[number]
+
+export type ReplacedDraft = {
+  id: string
+  caseId: string
+  subject: string
+  body: string
+  templateId: string | null
+  draftedAt: Date
+  replacedAt: Date
+  reason: ReplacedDraftReason
+  replacedBy: string | null
 }

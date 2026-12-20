@@ -11,7 +11,9 @@ import {
 import type { NoteStatusExtraction } from '../extract'
 import { NO_DETAILS } from '../extract-request'
 import { AGENT_SENDER } from '../senders'
+import { renderTemplate } from '../templates'
 import {
+  ACKNOWLEDGES_THRESHOLD,
   EMERGENCY_THRESHOLD,
   processEmail,
   type InboundEmail,
@@ -81,6 +83,7 @@ function submission(overrides: Partial<EmailAgentSubmission> = {}): EmailAgentSu
     firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
     lastDayOff: new Date('2026-12-03T00:00:00.000Z'),
     denialReason: null,
+    stripeRefundId: null,
     state: 'CA',
     notePurpose: 'work',
     createdAt: instantOf(at('2026-12-01T15:00:00.000Z')),
@@ -147,7 +150,10 @@ describe('processEmail: safety, classify, gate', () => {
     expect(outcome.toJason).toEqual({ reason: 'emergency' })
     expect(outcome.reply?.templateId).toBe('emergency')
     expect(outcome.reply?.text).toContain('call 911')
-    expect(outcome.reply?.text).toContain('988')
+    expect(outcome.reply?.text).toContain('closest Emergency Room')
+    expect(outcome.reply?.text).toContain(
+      'Dial 988 from your phone or visit https://988lifeline.org'
+    )
     expect(outcome.intent).toBeNull()
     expect(deps.classifyIntent).not.toHaveBeenCalled()
   })
@@ -205,13 +211,31 @@ describe('processEmail: safety, classify, gate', () => {
   it('sends it to Jason when it is still unclear after our clarifying question', async () => {
     const deps = fakeDeps({ intent: verdict('note_status', 0.5) })
     const outcome = await processEmail(
-      { ...EMAIL, caseState: { status: 'WAITING_PATIENT', tag: null, lastReply: 'clarify' } },
+      {
+        ...EMAIL,
+        caseState: { status: 'WAITING_PATIENT', tag: null, lastReply: 'clarify', clarified: true },
+      },
       deps,
       dryRun
     )
     expect(outcome.reply).toBeNull()
     expect(outcome.toJason?.reason).toMatch(/^still unclear after a clarifying question: /)
     expect(outcome.queue?.kind).toBe('REVIEW')
+    expect(deps.clarify).not.toHaveBeenCalled()
+  })
+
+  it('never asks a second clarifying question once the case has had one', async () => {
+    const deps = fakeDeps({ intent: verdict('note_status', 0.5) })
+    const outcome = await processEmail(
+      {
+        ...EMAIL,
+        caseState: { status: 'WAITING_DOCTOR', tag: null, lastReply: null, clarified: true },
+      },
+      deps,
+      dryRun
+    )
+    expect(outcome.reply).toBeNull()
+    expect(outcome.toJason?.reason).toMatch(/^still unclear after a clarifying question: /)
     expect(deps.clarify).not.toHaveBeenCalled()
   })
 
@@ -248,6 +272,61 @@ describe('processEmail: safety, classify, gate', () => {
     expect(outcome.gate).toEqual({ pass: true, tag: 'technical_issue' })
     expect(outcome.toJason).toEqual({ reason: 'no workflow' })
     expect(deps.extract).not.toHaveBeenCalled()
+  })
+})
+
+describe('processEmail: a message on a closed case', () => {
+  const closed = {
+    ...EMAIL,
+    bodyText: 'Thank you so much!',
+    caseState: {
+      status: 'CLOSED' as const,
+      tag: 'refund' as const,
+      lastReply: 'decision_refund_issued' as const,
+      clarified: false,
+    },
+  }
+
+  it('keeps the case closed and sends nothing when the decision model reads only thanks', async () => {
+    const deps = fakeDeps()
+    deps.acknowledgesOnly.mockResolvedValue(ACKNOWLEDGES_THRESHOLD)
+
+    const outcome = await processEmail(closed, deps, live)
+
+    expect(deps.acknowledgesOnly).toHaveBeenCalledWith(expect.objectContaining(closed))
+    expect(outcome.patientCase).toEqual({ status: 'CLOSED' })
+    expect(outcome.reply).toBeNull()
+    expect(outcome.toJason).toBeNull()
+    expect(outcome.queue).toBeNull()
+    expect(outcome).not.toHaveProperty('staysClosed')
+    expect(deps.classifyIntent).not.toHaveBeenCalled()
+  })
+
+  it('reopens and handles the message when the patient asks for something', async () => {
+    const deps = fakeDeps({ rows: { email: [] } })
+    deps.acknowledgesOnly.mockResolvedValue(ACKNOWLEDGES_THRESHOLD - 0.01)
+
+    const outcome = await processEmail(
+      { ...closed, bodyText: 'I am still waiting for my refund.' },
+      deps,
+      live
+    )
+
+    expect(outcome.patientCase.status).not.toBe('CLOSED')
+    expect(deps.classifyIntent).toHaveBeenCalledOnce()
+  })
+
+  it('asks the decision model only on a closed case, and checks safety first', async () => {
+    const deps = fakeDeps({ emergency: EMERGENCY_THRESHOLD })
+    deps.acknowledgesOnly.mockResolvedValue(1)
+
+    const emergency = await processEmail(closed, deps, live)
+    expect(emergency.toJason).toEqual({ reason: 'emergency' })
+    expect(deps.acknowledgesOnly).not.toHaveBeenCalled()
+
+    const open = fakeDeps({ rows: { email: [] } })
+    await processEmail(EMAIL, open, live)
+    expect(open.acknowledgesOnly).not.toHaveBeenCalled()
   })
 })
 
@@ -304,6 +383,7 @@ describe('processEmail: routing from the case state', () => {
     status: 'WAITING_DOCTOR' as const,
     tag: 'dates_wrong' as const,
     lastReply: 'queued_dates' as const,
+    clarified: false,
   }
 
   it.each([
@@ -330,7 +410,12 @@ describe('processEmail: routing from the case state', () => {
       {
         ...EMAIL,
         requests: [{ kind: 'REVIEW', proposed: {}, status: 'PENDING' }],
-        caseState: { status: 'WAITING_DOCTOR', tag: 'general_question', lastReply: null },
+        caseState: {
+          status: 'WAITING_DOCTOR',
+          tag: 'general_question',
+          lastReply: null,
+          clarified: false,
+        },
       },
       deps,
       { ...dryRun, gate: { ...GATE, enabled: [...GATE.enabled, 'general_question' as const] } }
@@ -350,7 +435,7 @@ describe('processEmail: routing from the case state', () => {
     expect(outcome.toJason).toEqual({ reason: 'no workflow' })
   })
 
-  it.each(['APPROVED', 'NEEDS_INFO', 'DECLINED'] as const)(
+  it.each(['APPROVED', 'DECLINED'] as const)(
     'does not hold a follow-up on a %s request',
     async (status) => {
       const outcome = await processEmail(
@@ -361,6 +446,24 @@ describe('processEmail: routing from the case state', () => {
       expect(outcome.workflow).toEqual({ tag: 'note_status', by: 'model' })
     }
   )
+
+  it('takes any reply on a NEEDS_INFO request as the answer the doctor asked for', async () => {
+    const deps = fakeDeps({ intent: verdict('technical_issue') })
+    const outcome = await processEmail(
+      {
+        ...EMAIL,
+        requests: [{ kind: 'DATES', proposed: {}, status: 'NEEDS_INFO' }],
+        caseState: waitingDoctor,
+      },
+      deps,
+      dryRun
+    )
+    expect(outcome.workflow).toEqual({ tag: 'dates_wrong', by: 'case' })
+    expect(outcome.reply?.templateId).toBe('info_received')
+    expect(outcome.toJason).toBeNull()
+    expect(outcome.patientCase).toEqual({ status: 'WAITING_DOCTOR' })
+    expect(deps.resendNote).not.toHaveBeenCalled()
+  })
 
   it("treats a reply to our question as the answer to that question's workflow", async () => {
     const deps = fakeDeps({
@@ -374,6 +477,7 @@ describe('processEmail: routing from the case state', () => {
           status: 'WAITING_PATIENT',
           tag: 'dates_wrong',
           lastReply: 'ask_correct_dates',
+          clarified: false,
         },
       },
       deps,
@@ -387,7 +491,12 @@ describe('processEmail: routing from the case state', () => {
     const outcome = await processEmail(
       {
         ...EMAIL,
-        caseState: { status: 'WAITING_PATIENT', tag: 'note_status', lastReply: 'maybe_repeat' },
+        caseState: {
+          status: 'WAITING_PATIENT',
+          tag: 'note_status',
+          lastReply: 'maybe_repeat',
+          clarified: false,
+        },
       },
       fakeDeps(),
       dryRun
@@ -395,11 +504,19 @@ describe('processEmail: routing from the case state', () => {
     expect(outcome.workflow).toEqual({ tag: 'maybe_reply', by: 'case' })
   })
 
-  it.each(['not_able_to_include', 'duplicate_check', 'clarify'] as const)(
+  it.each(['duplicate_check', 'clarify'] as const)(
     'lets the model route a reply to %s',
     async (lastReply) => {
       const outcome = await processEmail(
-        { ...EMAIL, caseState: { status: 'WAITING_PATIENT', tag: 'accommodations', lastReply } },
+        {
+          ...EMAIL,
+          caseState: {
+            status: 'WAITING_PATIENT',
+            tag: 'accommodations',
+            lastReply,
+            clarified: false,
+          },
+        },
         fakeDeps(),
         dryRun
       )
@@ -407,11 +524,55 @@ describe('processEmail: routing from the case state', () => {
     }
   )
 
+  const answersNotAbleToInclude = {
+    status: 'WAITING_PATIENT' as const,
+    tag: 'accommodations' as const,
+    lastReply: 'not_able_to_include' as const,
+    clarified: false,
+  }
+
+  it('resolves when the patient still wants the note after we could not add accommodations', async () => {
+    const deps = fakeDeps({ intent: verdict('other', 0.95) })
+    const outcome = await processEmail(
+      { ...EMAIL, bodyText: "Okay, I'd still like the note.", caseState: answersNotAbleToInclude },
+      deps,
+      dryRun
+    )
+    expect(outcome.workflow).toEqual({ tag: 'accommodations', by: 'case' })
+    expect(outcome.reply?.templateId).toBe('note_kept')
+    expect(outcome.toJason).toBeNull()
+    expect(deps.clarify).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['asks about a refund', 'Can I get a refund instead?', /refund/],
+    ['asks for the accommodation again', 'I still need the note to say light duty.', /unclear/],
+    ['writes something else', 'Why not?', /unclear/],
+  ])(
+    'hands off, without a clarifying question, when the answer to not_able_to_include %s',
+    async (_, bodyText, reason) => {
+      const deps = fakeDeps({ intent: verdict('note_status', 0.5) })
+      const outcome = await processEmail(
+        { ...EMAIL, bodyText, caseState: answersNotAbleToInclude },
+        deps,
+        dryRun
+      )
+      expect(outcome.reply).toBeNull()
+      expect(outcome.toJason?.reason).toMatch(reason)
+      expect(deps.clarify).not.toHaveBeenCalled()
+    }
+  )
+
   it('lets the model route when the case is not waiting on the patient', async () => {
     const outcome = await processEmail(
       {
         ...EMAIL,
-        caseState: { status: 'OPEN', tag: 'dates_wrong', lastReply: 'ask_correct_dates' },
+        caseState: {
+          status: 'OPEN',
+          tag: 'dates_wrong',
+          lastReply: 'ask_correct_dates',
+          clarified: false,
+        },
       },
       fakeDeps(),
       dryRun
@@ -700,6 +861,27 @@ describe('processEmail: finding the submission', () => {
     expect(deps.findSubmissions).toHaveBeenCalledWith({ by: 'email', email: SENDER })
   })
 
+  it.each([
+    ['ask_reference', {}, renderTemplate('ask_reference')],
+    [
+      'reference_not_found',
+      { reference: 'FFFFFFFF' },
+      renderTemplate('reference_not_found', { reference: '#FFFFFFFF' }),
+    ],
+  ] as const)(
+    'hands off instead of sending %s a second time',
+    async (templateId, extracted, asked) => {
+      const deps = fakeDeps({ extracted })
+      const history = [{ from: 'us' as const, text: asked.text, sentAt: IN_HOURS }]
+      const outcome = await processEmail({ ...EMAIL, history }, deps, dryRun)
+      expect(outcome.reply).toBeNull()
+      expect(outcome.toJason?.reason).toBe(
+        `patient already answered ${templateId} and is still not matched`
+      )
+      expect(outcome.queue?.kind).toBe('REVIEW')
+    }
+  )
+
   it('uses the reference match without looking up by address', async () => {
     const deps = fakeDeps({
       extracted: { reference: '914645E0' },
@@ -979,24 +1161,18 @@ describe('processEmail: APPROVED', () => {
 })
 
 describe('processEmail: other statuses', () => {
-  it('says PENDING_REVIEW is awaiting review, without the offline line in hours', async () => {
-    const deps = fakeDeps({ rows: { email: [submission({ status: 'PENDING_REVIEW' })] } })
-    const outcome = await processEmail(EMAIL, deps, dryRun)
-    expect(outcome.reply?.templateId).toBe('awaiting_review')
-    expect(outcome.reply?.slots).toEqual({ offlineLine: '' })
-    expect(outcome.reply?.text).not.toContain('offline')
-    expect(outcome.actions).toEqual([])
-  })
-
-  it('adds the offline line out of hours', async () => {
-    const deps = fakeDeps({
-      rows: { email: [submission({ status: 'PENDING_REVIEW' })] },
-      now: AFTER_MIDNIGHT,
-    })
-    const outcome = await processEmail(EMAIL, deps, dryRun)
-    expect(outcome.reply?.text).toContain(
-      'Our team is offline right now and will be back at 8am Eastern on December 6, 2026.'
-    )
+  it('says PENDING_REVIEW is awaiting review, with no offline line at any hour', async () => {
+    for (const now of [undefined, AFTER_MIDNIGHT]) {
+      const deps = fakeDeps({
+        rows: { email: [submission({ status: 'PENDING_REVIEW' })] },
+        ...(now && { now }),
+      })
+      const outcome = await processEmail(EMAIL, deps, dryRun)
+      expect(outcome.reply?.templateId).toBe('awaiting_review')
+      expect(outcome.reply?.slots).toEqual({})
+      expect(outcome.reply?.text).not.toContain('offline')
+      expect(outcome.actions).toEqual([])
+    }
   })
 
   it('repeats the maybe question we sent', async () => {

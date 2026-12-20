@@ -1,5 +1,11 @@
 import { AGENT_SENDER, isTeamSender } from './senders'
-import { recordCaseTurn, type CaseTransition, type RecordedTurn } from '@/db/support-case-lifecycle'
+import { agentPause } from '@/db/email-agent-pause'
+import {
+  holdsDecisionReply,
+  recordCaseTurn,
+  type CaseTransition,
+  type RecordedTurn,
+} from '@/db/support-case-lifecycle'
 import { findSupportCase, listCaseChangeRequests, listCaseMessages } from '@/db/support-cases'
 import type {
   ChangeRequest,
@@ -12,6 +18,7 @@ import { recordKnowledgeGap } from '@/db/knowledge-gaps'
 import { parseInstant } from '@/lib/dates'
 import { INTENT_TAGS, type GateConfig, type IntentTag } from '@/lib/email-agent/classify'
 import { processEmail } from './pipeline'
+import { stepAfterReply } from './reply-effects'
 import { TEMPLATES, type TemplateId } from './templates'
 import type {
   CaseRequest,
@@ -25,14 +32,12 @@ import type {
 } from './types'
 import { senderAddress } from './workflows/note-status'
 
-export { AGENT_SENDER, RECORDED_SENDER } from './senders'
+export { AGENT_SENDER, RECORDED_SENDER, TEAM_SENDER } from './senders'
 
 export type CaseMessage = Omit<InboundEmail, 'history' | 'requests'>
 
 export type CaseRefusal =
-  | { reason: 'missing'; caseId: string }
-  | { reason: 'closed'; caseId: string }
-  | { reason: 'sender'; caseId: string; sender: string }
+  { reason: 'missing'; caseId: string } | { reason: 'sender'; caseId: string; sender: string }
 
 export type CaseTurnResult =
   | {
@@ -49,13 +54,14 @@ const STEP_FOR: Record<PatientCaseStatus, CaseTransition> = {
   OPEN: 'reopen',
   WAITING_PATIENT: 'awaitPatient',
   WAITING_DOCTOR: 'awaitDoctor',
+  CLOSED: 'reopen',
 }
 
 export async function handleCaseMessage(
   caseId: string | null,
   message: CaseMessage,
   deps: WorkflowDeps,
-  opts: { mode: Mode; gate: GateConfig; channel?: SupportCaseChannel }
+  opts: { mode: Mode; gate: GateConfig; channel?: SupportCaseChannel; drafts?: boolean }
 ): Promise<CaseTurnResult> {
   const sender = senderAddress(message.from)
   let existing: SupportCase | null = null
@@ -69,10 +75,20 @@ export async function handleCaseMessage(
   const requests = existing ? toRequests(await listCaseChangeRequests(existing.id)) : []
   const caseState = existing ? toCaseState(existing, messages) : undefined
   const sentAt = receivedAt(message)
+  const hold: Hold = {
+    paused: (await agentPause())?.paused === true,
+    humanReplied: humanReplied(messages),
+  }
   const outcome = await processEmail(
     { ...message, history, requests, ...(caseState && { caseState }) },
     deps,
-    opts
+    {
+      ...opts,
+      acts: async () =>
+        !hold.paused &&
+        !(existing && holdsDecisionReply(existing)) &&
+        (opts.drafts === false || !hold.humanReplied),
+    }
   )
 
   if (opts.mode === 'dry-run') {
@@ -80,9 +96,10 @@ export async function handleCaseMessage(
   }
 
   const at = deps.now()
+  const draft = draftsReply(outcome, existing, opts.drafts !== false, hold)
   const recorded = await recordCaseTurn(
     existing
-      ? { caseId: existing.id }
+      ? { caseId: existing.id, seen: { status: existing.status, updatedAt: existing.updatedAt } }
       : { open: { channel: opts.channel ?? 'EMAIL', patientEmail: sender, submissionId: null } },
     {
       at,
@@ -93,9 +110,12 @@ export async function handleCaseMessage(
         subject: replySubject(message.subject),
         body: outcome.reply.text,
         sentAt: at,
+        templateId: outcome.reply.templateId,
       },
       request: outcome.queue && { ...outcome.queue, proposed: asJson(outcome.queue.proposed) },
-      step: STEP_FOR[outcome.patientCase.status],
+      step: caseStep(outcome, draft),
+      draft,
+      reopen: outcome.patientCase.status !== 'CLOSED',
     }
   )
   if (outcome.knowledgeGap) {
@@ -115,9 +135,36 @@ export async function handleCaseMessage(
   }
 }
 
+export function caseStep(outcome: Outcome, drafted: boolean): CaseTransition {
+  if (outcome.queue) return 'awaitDoctor'
+  if (outcome.reply && !drafted) return stepAfterReply(outcome.reply.templateId)
+  return STEP_FOR[outcome.patientCase.status]
+}
+
+export type Hold = { paused: boolean; humanReplied: boolean }
+
+export function humanReplied(messages: SupportCaseMessage[]): boolean {
+  return messages.some((message) => message.direction === 'OUTBOUND' && isTeamSender(message.from))
+}
+
+export function draftsReply(
+  outcome: Outcome,
+  existing: SupportCase | null,
+  drafts: boolean,
+  hold: Hold
+): boolean {
+  if (!outcome.reply) return false
+  if (hold.paused) return true
+  if (!drafts) return false
+  if (outcome.toJason?.reason === 'emergency') return false
+  if (hold.humanReplied || existing?.status === 'NEEDS_HUMAN') return true
+  if (outcome.toJason || outcome.queue?.kind === 'REVIEW') return true
+  if (outcome.actions.some((action) => action.executed === false)) return true
+  return outcome.reply.templateId === 'clarify'
+}
+
 function refuse(caseId: string, found: SupportCase | null, sender: string): CaseRefusal | null {
   if (!found) return { reason: 'missing', caseId }
-  if (found.status === 'CLOSED') return { reason: 'closed', caseId }
   if (found.patientEmail !== sender) return { reason: 'sender', caseId, sender }
   return null
 }
@@ -142,12 +189,17 @@ export function toCaseState(found: SupportCase, messages: SupportCaseMessage[]):
   const last = messages.findLast((message) => message.outcome !== null)?.outcome
   const outcome = isRecord(last) ? last : {}
   const workflow = isRecord(outcome.workflow) ? outcome.workflow.tag : null
-  const reply = isRecord(outcome.reply) ? outcome.reply.templateId : null
+  const reply = replyTemplate(outcome)
   return {
     status: found.status,
     tag: INTENT_TAGS.find((tag): tag is IntentTag => tag === workflow) ?? null,
     lastReply: isTemplateId(reply) ? reply : null,
+    clarified: messages.some((message) => replyTemplate(message.outcome) === 'clarify'),
   }
+}
+
+function replyTemplate(outcome: unknown): unknown {
+  return isRecord(outcome) && isRecord(outcome.reply) ? outcome.reply.templateId : null
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -168,7 +220,7 @@ function receivedAt(message: CaseMessage): Date {
   return parsed
 }
 
-function replySubject(subject: string): string {
+export function replySubject(subject: string): string {
   return /^re:/i.test(subject.trim()) ? subject.trim() : `Re: ${subject.trim()}`
 }
 

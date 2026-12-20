@@ -1,17 +1,21 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { knowledgeFakes, reissueFakes } from './reissue-fakes'
 import type { SupportCase, SupportCaseMessage } from '@/db/types'
-import { parseInstant, type Instant } from '@/lib/dates'
+import { instantOf, parseInstant, type Instant } from '@/lib/dates'
 import { INTENT_TAGS, type GateConfig, type IntentTag } from '@/lib/email-agent/classify'
 import {
   AGENT_SENDER,
   RECORDED_SENDER,
+  caseStep,
+  draftsReply,
   handleCaseMessage,
+  humanReplied,
   toHistory,
   type CaseMessage,
 } from '../cases'
 import { NO_DETAILS } from '../extract-request'
-import type { WorkflowDeps } from '../types'
+import type { TemplateId } from '../templates'
+import type { Outcome, WorkflowDeps } from '../types'
 
 const db = vi.hoisted(() => ({
   findSupportCase: vi.fn(),
@@ -19,6 +23,7 @@ const db = vi.hoisted(() => ({
   listCaseChangeRequests: vi.fn(),
   recordCaseTurn: vi.fn(),
   recordKnowledgeGap: vi.fn(),
+  agentPause: vi.fn(),
 }))
 
 vi.mock('@/db/support-cases', () => ({
@@ -27,8 +32,12 @@ vi.mock('@/db/support-cases', () => ({
   listCaseChangeRequests: db.listCaseChangeRequests,
 }))
 
-vi.mock('@/db/support-case-lifecycle', () => ({ recordCaseTurn: db.recordCaseTurn }))
+vi.mock('@/db/support-case-lifecycle', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/db/support-case-lifecycle')>()),
+  recordCaseTurn: db.recordCaseTurn,
+}))
 vi.mock('@/db/knowledge-gaps', () => ({ recordKnowledgeGap: db.recordKnowledgeGap }))
+vi.mock('@/db/email-agent-pause', () => ({ agentPause: db.agentPause }))
 
 const SENDER = 'pat.example@example.com'
 const NOW = '2026-12-07T15:05:00.000Z'
@@ -61,6 +70,11 @@ const CASE: SupportCase = {
   status: 'WAITING_PATIENT',
   patientEmail: SENDER,
   submissionId: null,
+  draftSubject: null,
+  draftBody: null,
+  draftedAt: null,
+  draftTemplateId: null,
+  closedAt: null,
   createdAt: at('2026-12-07T14:00:00.000Z'),
   updatedAt: at('2026-12-07T14:01:00.000Z'),
 }
@@ -75,6 +89,8 @@ function stored(change: Partial<SupportCaseMessage>): SupportCaseMessage {
     body: 'I have not received my note.',
     sentAt: at('2026-12-07T14:00:00.000Z'),
     outcome: null,
+    writtenBy: null,
+    templateId: null,
     createdAt: at('2026-12-07T14:00:00.000Z'),
     ...change,
   }
@@ -137,6 +153,33 @@ function fakeDeps(tag: IntentTag = 'note_status') {
   } satisfies WorkflowDeps
 }
 
+function resending() {
+  const deps = fakeDeps()
+  deps.findSubmissions.mockResolvedValue([
+    {
+      id: '914645e0-0000-4000-8000-000000000001',
+      email: SENDER,
+      status: 'APPROVED',
+      maybeReason: null,
+      maybeApprovedDays: null,
+      maybeEmailSentAt: null,
+      firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
+      lastDayOff: new Date('2026-12-03T00:00:00.000Z'),
+      denialReason: null,
+      state: 'CA',
+      notePurpose: 'work',
+      createdAt: instantOf(at('2026-12-01T15:00:00.000Z')),
+    },
+  ] as never)
+  deps.getActiveVerification.mockResolvedValue({
+    id: 'ver_1',
+    medicalRecordNumber: 'TESTMRN1',
+    verificationSlug: 'v_test',
+    issueDate: new Date(0),
+  } as never)
+  return deps
+}
+
 const RECORDED = {
   supportCase: CASE,
   inbound: stored({}),
@@ -151,6 +194,7 @@ beforeEach(() => {
   db.listCaseMessages.mockResolvedValue(EARLIER)
   db.listCaseChangeRequests.mockResolvedValue([])
   db.recordCaseTurn.mockResolvedValue(RECORDED)
+  db.agentPause.mockResolvedValue(null)
 })
 
 describe('handleCaseMessage: dry-run', () => {
@@ -214,7 +258,7 @@ describe('handleCaseMessage: history', () => {
       snapshot: expect.anything(),
       history: HISTORY,
       requests: [],
-      caseState: { status: 'WAITING_PATIENT', tag: null, lastReply: null },
+      caseState: { status: 'WAITING_PATIENT', tag: null, lastReply: null, clarified: false },
     })
   })
 
@@ -238,7 +282,12 @@ describe('handleCaseMessage: history', () => {
 
     expect(deps.extract).toHaveBeenCalledWith(
       expect.objectContaining({
-        caseState: { status: 'WAITING_PATIENT', tag: 'note_status', lastReply: 'ask_reference' },
+        caseState: {
+          status: 'WAITING_PATIENT',
+          tag: 'note_status',
+          lastReply: 'ask_reference',
+          clarified: false,
+        },
       })
     )
   })
@@ -253,7 +302,23 @@ describe('handleCaseMessage: history', () => {
 
     expect(deps.extract).toHaveBeenCalledWith(
       expect.objectContaining({
-        caseState: { status: 'WAITING_PATIENT', tag: null, lastReply: null },
+        caseState: { status: 'WAITING_PATIENT', tag: null, lastReply: null, clarified: false },
+      })
+    )
+  })
+
+  it('remembers a clarifying question asked earlier in the case', async () => {
+    db.listCaseMessages.mockResolvedValue([
+      stored({ id: 'm1', outcome: { workflow: null, reply: { templateId: 'clarify' } } }),
+      stored({ id: 'm2', outcome: { workflow: null, reply: null } }),
+    ])
+    const deps = fakeDeps()
+
+    await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'dry-run', gate: GATE })
+
+    expect(deps.extract).toHaveBeenCalledWith(
+      expect.objectContaining({
+        caseState: { status: 'WAITING_PATIENT', tag: null, lastReply: null, clarified: true },
       })
     )
   })
@@ -302,7 +367,7 @@ describe('handleCaseMessage: live', () => {
 
     expect(db.recordCaseTurn).toHaveBeenCalledTimes(1)
     expect(db.recordCaseTurn).toHaveBeenCalledWith(
-      { caseId: CASE.id },
+      { caseId: CASE.id, seen: { status: expect.any(String), updatedAt: expect.any(Date) } },
       {
         at: at(NOW),
         inbound: INBOUND,
@@ -316,6 +381,8 @@ describe('handleCaseMessage: live', () => {
           reason: 'no workflow',
         },
         step: 'awaitDoctor',
+        draft: false,
+        reopen: true,
       }
     )
     expect(turn).toMatchObject({ ok: true, caseId: CASE.id, recorded: RECORDED })
@@ -341,12 +408,126 @@ describe('handleCaseMessage: live', () => {
           subject: MESSAGE.subject,
           body: expect.stringContaining("We couldn't match this email"),
           sentAt: at(NOW),
+          templateId: 'ask_reference',
         },
         request: null,
         step: 'awaitPatient',
+        draft: false,
+        reopen: true,
       }
     )
     expect(turn).toMatchObject({ ok: true, caseId: CASE.id })
+  })
+
+  describe('drafts', () => {
+    async function draftFor(opts: { drafts?: boolean } = {}, found: SupportCase = CASE) {
+      db.findSupportCase.mockResolvedValue(found)
+      await handleCaseMessage(found.id, MESSAGE, fakeDeps(), { mode: 'live', gate: GATE, ...opts })
+      return db.recordCaseTurn.mock.calls.at(-1)?.[1].draft
+    }
+
+    it('sends a confident reply at once', async () => {
+      expect(await draftFor()).toBe(false)
+    })
+
+    it('never drafts, and runs every action, when the caller turns drafts off', async () => {
+      expect(await draftFor({ drafts: false })).toBe(false)
+      const deps = resending()
+      await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'live', gate: GATE, drafts: false })
+      expect(deps.resendNote).toHaveBeenCalled()
+    })
+
+    it('holds even a caller that turns drafts off while the agent is paused', async () => {
+      db.agentPause.mockResolvedValue({ paused: true, setBy: 'doc', setAt: at(NOW) })
+      const deps = resending()
+      await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'live', gate: GATE, drafts: false })
+      expect(db.recordCaseTurn.mock.calls.at(-1)?.[1].draft).toBe(true)
+      expect(deps.resendNote).not.toHaveBeenCalled()
+    })
+
+    it('drafts every reply, and acts on nothing, while the agent is paused', async () => {
+      db.agentPause.mockResolvedValue({ paused: true, setBy: 'doc', setAt: at(NOW) })
+      const deps = resending()
+      await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'live', gate: GATE })
+      const turn = db.recordCaseTurn.mock.calls.at(-1)?.[1]
+      expect(turn.draft).toBe(true)
+      expect(deps.resendNote).not.toHaveBeenCalled()
+      expect(turn.outcome.actions).toMatchObject([{ name: 'resendNote', executed: false }])
+    })
+
+    it('drafts the emergency reply too while the agent is paused', async () => {
+      db.agentPause.mockResolvedValue({ paused: true, setBy: 'doc', setAt: at(NOW) })
+      const deps = {
+        ...fakeDeps(),
+        checkSafety: vi.fn(async () => ({ emergency: 0.99, model: 'm' })),
+      }
+      await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'live', gate: GATE })
+      expect(db.recordCaseTurn.mock.calls.at(-1)?.[1].draft).toBe(true)
+    })
+
+    it('runs as usual once the agent is resumed', async () => {
+      db.agentPause.mockResolvedValue({ paused: false, setBy: 'doc', setAt: at(NOW) })
+      const deps = resending()
+      await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'live', gate: GATE })
+      expect(db.recordCaseTurn.mock.calls.at(-1)?.[1].draft).toBe(false)
+      expect(deps.resendNote).toHaveBeenCalled()
+    })
+
+    it('drafts, and acts on nothing, once someone on the team has written to the patient', async () => {
+      db.listCaseMessages.mockResolvedValue([
+        stored({
+          id: 'm0',
+          direction: 'OUTBOUND',
+          from: 'Jason (OnlineDoctorNote)',
+          body: 'Written by Jason.',
+          writtenBy: 'doc@example.com',
+        }),
+        ...EARLIER,
+      ])
+      expect(await draftFor()).toBe(true)
+    })
+
+    it('drafts every reply on a case Jason took over', async () => {
+      expect(await draftFor({}, { ...CASE, status: 'NEEDS_HUMAN' })).toBe(true)
+    })
+
+    it('sends the emergency reply at once', async () => {
+      const deps = {
+        ...fakeDeps(),
+        checkSafety: vi.fn(async () => ({ emergency: 0.99, model: 'm' })),
+      }
+      await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'live', gate: GATE })
+      expect(db.recordCaseTurn.mock.calls.at(-1)?.[1]).toMatchObject({
+        draft: false,
+        outcome: expect.objectContaining({ toJason: { reason: 'emergency' } }),
+      })
+    })
+  })
+
+  it('records a thank-you on a closed case without reopening it or replying', async () => {
+    db.findSupportCase.mockResolvedValue({ ...CASE, status: 'CLOSED', closedAt: at(NOW) })
+    const deps = fakeDeps()
+    deps.acknowledgesOnly.mockResolvedValue(0.9)
+
+    await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'live', gate: GATE })
+
+    expect(db.recordCaseTurn).toHaveBeenCalledWith(
+      { caseId: CASE.id, seen: { status: expect.any(String), updatedAt: expect.any(Date) } },
+      expect.objectContaining({ reply: null, request: null, reopen: false })
+    )
+  })
+
+  it('reopens a closed case when the patient asks for something', async () => {
+    db.findSupportCase.mockResolvedValue({ ...CASE, status: 'CLOSED', closedAt: at(NOW) })
+    const deps = fakeDeps()
+    deps.acknowledgesOnly.mockResolvedValue(0.1)
+
+    await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'live', gate: GATE })
+
+    expect(db.recordCaseTurn).toHaveBeenCalledWith(
+      { caseId: CASE.id, seen: { status: expect.any(String), updatedAt: expect.any(Date) } },
+      expect.objectContaining({ reopen: true })
+    )
   })
 
   it('records a knowledge gap on the case only in live mode', async () => {
@@ -398,7 +579,6 @@ describe('handleCaseMessage: live', () => {
 describe('handleCaseMessage: refusals before the agent runs', () => {
   it.each([
     ['missing', null, { reason: 'missing', caseId: CASE.id }],
-    ['closed', { ...CASE, status: 'CLOSED' }, { reason: 'closed', caseId: CASE.id }],
     [
       'sender',
       { ...CASE, patientEmail: 'someone.else@example.com' },
@@ -428,5 +608,103 @@ describe('toHistory', () => {
   ])('reads an outbound message from %s as %s', (from, who) => {
     const [message] = toHistory([stored({ direction: 'OUTBOUND', from })])
     expect(message.from).toBe(who)
+  })
+})
+
+describe('caseStep and draftsReply', () => {
+  const sent = (templateId: TemplateId, change: Partial<Outcome> = {}): Outcome =>
+    ({
+      reply: { templateId, slots: {}, text: 'x' },
+      actions: [],
+      queue: null,
+      toJason: null,
+      workflow: { tag: 'note_status', by: 'model' },
+      patientCase: { status: 'OPEN' },
+      ...change,
+    }) as Outcome
+  const queue = {
+    kind: 'DATES',
+    submissionId: null,
+    proposed: {},
+    summary: 's',
+    reason: 'r',
+  } as const
+
+  it('closes on a resolving reply, waits on the patient after a question, on Jason after a queue', () => {
+    expect(caseStep(sent('note_resent'), false)).toBe('close')
+    expect(caseStep(sent('clarify'), false)).toBe('awaitPatient')
+    expect(caseStep(sent('queued_dates', { queue }), false)).toBe('awaitDoctor')
+    expect(caseStep(sent('note_resent', { queue }), false)).toBe('awaitDoctor')
+  })
+
+  it('keeps a drafted reply’s case where the pipeline put it until Jason sends it', () => {
+    expect(caseStep(sent('note_resent'), true)).toBe('reopen')
+    expect(caseStep({ ...sent('note_resent'), reply: null }, false)).toBe('reopen')
+  })
+
+  it('sends every confident reply, and drafts only what is unsure or handed off', () => {
+    const run = { paused: false, humanReplied: false }
+    expect(draftsReply(sent('queued_dates', { queue }), null, true, run)).toBe(false)
+    expect(
+      draftsReply(
+        sent('queued_extension', { queue: { ...queue, kind: 'EXTENSION' } }),
+        null,
+        true,
+        run
+      )
+    ).toBe(false)
+    expect(
+      draftsReply(
+        sent('note_reissued', { workflow: { tag: 'change_dob', by: 'model' } }),
+        null,
+        true,
+        run
+      )
+    ).toBe(false)
+    expect(draftsReply(sent('note_resent'), null, true, run)).toBe(false)
+    expect(draftsReply(sent('kb_answer', { workflow: null }), null, true, run)).toBe(false)
+    expect(
+      draftsReply(sent('queued_review', { queue: { ...queue, kind: 'REVIEW' } }), null, true, run)
+    ).toBe(true)
+    expect(
+      draftsReply(sent('kb_answer', { toJason: { reason: 'knowledge gap' } }), null, true, run)
+    ).toBe(true)
+    expect(draftsReply(sent('clarify'), null, true, run)).toBe(true)
+    expect(
+      draftsReply(
+        {
+          ...sent('note_resent'),
+          actions: [{ name: 'resendNote', input: {}, executed: false }],
+        } as Outcome,
+        null,
+        true,
+        run
+      )
+    ).toBe(true)
+  })
+
+  it('drafts everything while paused or after a team reply, but sends an emergency after a team reply', () => {
+    const emergency = sent('emergency', { toJason: { reason: 'emergency' } })
+    const paused = { paused: true, humanReplied: false }
+    const human = { paused: false, humanReplied: true }
+    expect(draftsReply(sent('note_resent'), null, true, paused)).toBe(true)
+    expect(draftsReply(emergency, null, true, paused)).toBe(true)
+    expect(draftsReply(sent('note_resent'), null, true, human)).toBe(true)
+    expect(draftsReply(emergency, null, true, human)).toBe(false)
+    expect(draftsReply(sent('note_resent'), null, false, paused)).toBe(true)
+    expect(draftsReply({ ...sent('note_resent'), reply: null }, null, true, paused)).toBe(false)
+  })
+})
+
+describe('humanReplied', () => {
+  it('counts a team reply, not an agent draft the team edited and sent, nor the patient', () => {
+    expect(humanReplied(EARLIER)).toBe(false)
+    expect(
+      humanReplied([stored({ direction: 'OUTBOUND', from: 'Jason (OnlineDoctorNote)' })])
+    ).toBe(true)
+    expect(
+      humanReplied([stored({ direction: 'OUTBOUND', from: AGENT_SENDER, writtenBy: 'doc' })])
+    ).toBe(false)
+    expect(humanReplied([stored({ direction: 'INBOUND', writtenBy: null })])).toBe(false)
   })
 })

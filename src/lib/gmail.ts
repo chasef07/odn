@@ -1,10 +1,18 @@
-import { JWT } from 'google-auth-library'
+import { GoogleAuth } from 'google-auth-library'
 import { instantOf } from '@/lib/dates'
+import type { DmarcVerdict } from '@/db/types'
 import type { GmailMailbox } from '@/lib/env'
 
 const GMAIL_API = 'https://gmail.googleapis.com/gmail/v1/users/me'
-const GMAIL_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly'
+const READ_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly'
+const SEND_SCOPE = 'https://www.googleapis.com/auth/gmail.send'
+export const SEND_KEY_HEADER = 'X-ODN-Send-Key'
 const GMAIL_TIMEOUT_MS = 15_000
+const IAM_CREDENTIALS = 'https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts'
+const TOKEN_URL = 'https://oauth2.googleapis.com/token'
+const CLOUD_SCOPE = 'https://www.googleapis.com/auth/cloud-platform'
+const TOKEN_LIFETIME_S = 3600
+const TOKEN_MARGIN_MS = 60_000
 
 export type GmailEmail = {
   id: string
@@ -18,6 +26,21 @@ export type GmailEmail = {
   bodyText: string
 }
 
+export type GmailReply = {
+  threadId: string
+  from: string
+  to: string
+  subject: string
+  body: string
+  inReplyTo: string | null
+  references: string | null
+  sendKey: string
+}
+
+export type GmailSent = { id: string; threadId: string }
+
+export class GmailSendRejected extends Error {}
+
 export type GmailHistory =
   { expired: false; historyId: string; messageIds: string[] } | { expired: true }
 
@@ -25,6 +48,8 @@ export type GmailClient = {
   currentHistoryId(): Promise<string>
   listHistorySince(historyId: string): Promise<GmailHistory>
   getMessage(id: string): Promise<GmailEmail | null>
+  getThread(threadId: string): Promise<GmailEmail[]>
+  send(reply: GmailReply): Promise<GmailSent>
 }
 
 type MessagePart = {
@@ -42,30 +67,100 @@ type MessageResponse = {
   payload: MessagePart
 }
 
-type HistoryResponse = {
-  history?: { messagesAdded?: { message: { id: string } }[] }[]
+export type HistoryResponse = {
+  history?: { messagesAdded?: { message: { id: string; labelIds?: string[] } }[] }[]
   historyId: string
   nextPageToken?: string
 }
 
+const IMPORTED_LABELS = ['INBOX', 'SENT']
+
 class GmailNotFound extends Error {}
 
-export function gmailClient(account: GmailMailbox): GmailClient {
-  const auth = new JWT({
-    email: account.clientEmail,
-    key: account.privateKey,
-    scopes: [GMAIL_SCOPE],
-    subject: account.mailbox,
-  })
+let runtimeAuth: GoogleAuth | null = null
 
-  async function get<T>(path: string, query: Record<string, string> = {}): Promise<T> {
-    const { token } = await auth.getAccessToken()
-    if (!token) throw new Error(`Google returned no Gmail access token for ${account.mailbox}`)
-    const url = `${GMAIL_API}${path}?${new URLSearchParams(query)}`
-    const response = await fetch(url, {
-      headers: { authorization: `Bearer ${token}` },
+async function runtimeToken(): Promise<string> {
+  runtimeAuth ??= new GoogleAuth({ scopes: CLOUD_SCOPE })
+  const token = await runtimeAuth.getAccessToken()
+  if (!token) throw new Error('Google returned no access token for the Cloud Run service account')
+  return token
+}
+
+async function postJson<T>(url: string, init: RequestInit, what: string): Promise<T> {
+  const response = await fetch(url, { ...init, signal: AbortSignal.timeout(GMAIL_TIMEOUT_MS) })
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '')
+    throw new Error(`${what} failed with HTTP ${response.status}: ${detail}`)
+  }
+  return (await response.json()) as T
+}
+
+export function delegatedToken(account: GmailMailbox, scope: string): () => Promise<string> {
+  let cached: { token: string; expiresAt: number } | null = null
+  return async () => {
+    if (cached && cached.expiresAt - TOKEN_MARGIN_MS > Date.now()) return cached.token
+    const iat = Math.floor(Date.now() / 1000)
+    const claims = {
+      iss: account.serviceAccountEmail,
+      sub: account.mailbox,
+      scope,
+      aud: TOKEN_URL,
+      iat,
+      exp: iat + TOKEN_LIFETIME_S,
+    }
+    const { signedJwt } = await postJson<{ signedJwt: string }>(
+      `${IAM_CREDENTIALS}/${encodeURIComponent(account.serviceAccountEmail)}:signJwt`,
+      {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${await runtimeToken()}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ payload: JSON.stringify(claims) }),
+      },
+      `Signing the Gmail JWT as ${account.serviceAccountEmail}`
+    )
+    const exchanged = await postJson<{ access_token?: string; expires_in?: number }>(
+      TOKEN_URL,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({
+          grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer',
+          assertion: signedJwt,
+        }).toString(),
+      },
+      `Getting a Gmail token for ${account.mailbox}`
+    )
+    if (!exchanged.access_token) {
+      throw new Error(`Google returned no Gmail access token for ${account.mailbox}`)
+    }
+    cached = {
+      token: exchanged.access_token,
+      expiresAt: Date.now() + (exchanged.expires_in ?? TOKEN_LIFETIME_S) * 1000,
+    }
+    return cached.token
+  }
+}
+
+export function gmailClient(account: GmailMailbox): GmailClient {
+  const reader = delegatedToken(account, READ_SCOPE)
+  const sender = delegatedToken(account, SEND_SCOPE)
+
+  async function call(
+    token: () => Promise<string>,
+    path: string,
+    init: RequestInit = {}
+  ): Promise<Response> {
+    return fetch(`${GMAIL_API}${path}`, {
+      ...init,
+      headers: { authorization: `Bearer ${await token()}`, 'content-type': 'application/json' },
       signal: AbortSignal.timeout(GMAIL_TIMEOUT_MS),
     })
+  }
+
+  async function get<T>(path: string, query: Record<string, string> = {}): Promise<T> {
+    const response = await call(reader, `${path}?${new URLSearchParams(query)}`)
     if (response.status === 404) throw new GmailNotFound(path)
     if (!response.ok) {
       const detail = await response.text().catch(() => '')
@@ -89,12 +184,9 @@ export function gmailClient(account: GmailMailbox): GmailClient {
           const page: HistoryResponse = await get('/history', {
             startHistoryId: historyId,
             historyTypes: 'messageAdded',
-            labelId: 'INBOX',
             ...(pageToken ? { pageToken } : {}),
           })
-          for (const record of page.history ?? []) {
-            for (const added of record.messagesAdded ?? []) messageIds.add(added.message.id)
-          }
+          for (const id of addedMessageIds(page)) messageIds.add(id)
           latest = page.historyId
           pageToken = page.nextPageToken
         } while (pageToken)
@@ -113,7 +205,46 @@ export function gmailClient(account: GmailMailbox): GmailClient {
         throw error
       }
     },
+
+    async getThread(threadId) {
+      const thread = await get<{ messages?: MessageResponse[] }>(`/threads/${threadId}`, {
+        format: 'full',
+      })
+      return (thread.messages ?? []).map(parseMessage)
+    },
+
+    async send(reply) {
+      try {
+        await sender()
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error)
+        throw new GmailSendRejected(`No Gmail send token: ${message}`)
+      }
+      const response = await call(sender, '/messages/send', {
+        method: 'POST',
+        body: JSON.stringify({ threadId: reply.threadId, raw: replyMime(reply) }),
+      })
+      if (!response.ok) {
+        const detail = await response.text().catch(() => '')
+        const message = `Gmail send failed with HTTP ${response.status}: ${detail}`
+        if (response.status >= 400 && response.status < 500) throw new GmailSendRejected(message)
+        throw new Error(message)
+      }
+      const sent = (await response.json()) as GmailSent
+      return { id: sent.id, threadId: sent.threadId }
+    },
   }
+}
+
+export function addedMessageIds(page: HistoryResponse): string[] {
+  return (page.history ?? []).flatMap((record) =>
+    (record.messagesAdded ?? [])
+      .filter(({ message }) => {
+        const labels = message.labelIds ?? []
+        return !labels.includes('DRAFT') && labels.some((label) => IMPORTED_LABELS.includes(label))
+      })
+      .map(({ message }) => message.id)
+  )
 }
 
 export function parseMessage(message: MessageResponse): GmailEmail {
@@ -165,4 +296,56 @@ function bodyText(payload: MessagePart): string {
     .replace(/&nbsp;/g, ' ')
     .replace(/\n{3,}/g, '\n\n')
     .trim()
+}
+
+export function dmarcVerdict(headers: Record<string, string>, fromAddress: string): DmarcVerdict {
+  const results = headers['authentication-results']?.trim() ?? ''
+  if (!/^mx\.google\.com\s*;/i.test(results)) return 'none'
+  const found = /\bdmarc=(\w+)[^;]*?header\.from=([^\s;]+)/i.exec(results)
+  if (!found) return 'none'
+  const domain = fromAddress.slice(fromAddress.lastIndexOf('@') + 1)
+  if (found[2].toLowerCase() !== domain) return 'fail'
+  const verdict = found[1].toLowerCase()
+  if (verdict === 'pass') return 'pass'
+  return verdict === 'fail' ? 'fail' : 'none'
+}
+
+export function withoutQuotedReply(body: string): string {
+  const lines = body.split('\n')
+  const cut = lines.findIndex(
+    (line, index) =>
+      /^On .+wrote:\s*$/.test(line.trim()) ||
+      (/^On .+/.test(line.trim()) && /wrote:\s*$/.test(lines[index + 1]?.trim() ?? '')) ||
+      /^-+\s*Original Message\s*-+$/i.test(line.trim()) ||
+      (/^From: .+/.test(line.trim()) &&
+        lines.slice(index + 1, index + 4).some((next) => /^(Sent|Date): /.test(next.trim())))
+  )
+  const kept = (cut === -1 ? lines : lines.slice(0, cut)).filter((line) => !line.startsWith('>'))
+  const text = kept.join('\n').trim()
+  return text === '' ? body.trim() : text
+}
+
+function headerValue(value: string): string {
+  const flat = value.replace(/[\r\n]+/g, ' ').trim()
+  return /^[\x20-\x7e]*$/.test(flat)
+    ? flat
+    : `=?UTF-8?B?${Buffer.from(flat, 'utf8').toString('base64')}?=`
+}
+
+export function replyMime(reply: GmailReply): string {
+  const headers = [
+    `From: ${headerValue(reply.from)}`,
+    `To: ${headerValue(reply.to)}`,
+    `Subject: ${headerValue(reply.subject)}`,
+    ...(reply.inReplyTo ? [`In-Reply-To: ${headerValue(reply.inReplyTo)}`] : []),
+    ...(reply.references ? [`References: ${headerValue(reply.references)}`] : []),
+    `${SEND_KEY_HEADER}: ${headerValue(reply.sendKey)}`,
+    'MIME-Version: 1.0',
+    'Content-Type: text/plain; charset=UTF-8',
+    'Content-Transfer-Encoding: base64',
+  ]
+  const body = Buffer.from(reply.body.replace(/\r?\n/g, '\r\n'), 'utf8')
+    .toString('base64')
+    .replace(/.{76}/g, '$&\r\n')
+  return Buffer.from(`${headers.join('\r\n')}\r\n\r\n${body}`, 'utf8').toString('base64url')
 }

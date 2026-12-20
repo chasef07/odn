@@ -69,6 +69,7 @@ function row(overrides: Partial<EmailAgentSubmission> = {}): EmailAgentSubmissio
     firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
     lastDayOff: new Date('2026-12-03T00:00:00.000Z'),
     denialReason: null,
+    stripeRefundId: null,
     state: 'CA',
     notePurpose: 'work',
     createdAt: instantOf(at('2026-12-01T15:00:00.000Z')),

@@ -90,13 +90,6 @@ Staging never uses live credentials:
   `Intake failed validation rules` and the payment proceeds. Set the substitution to
   `true` to reject them with a 400 instead.
 
-- The email agent playground, `/admin/email-agent`, is on
-  (`EMAIL_AGENT_PLAYGROUND=true`, `EMAIL_AGENT_PLAYGROUND_LIVE=true`, the
-  `_EMAIL_AGENT_PLAYGROUND` and `_EMAIL_AGENT_PLAYGROUND_LIVE` substitutions set
-  by the staging job in `.github/workflows/deploy.yml`). Its `live` mode really
-  resends a note through Resend. Production leaves both empty, which reads as
-  `false`.
-
 `/verify/staging-smoke-test-slug` reads a fake record (submission
 `staging-smoke-submission`) seeded in the staging database; use it to check
 that a deploy can read the database.
@@ -127,27 +120,11 @@ The bearer token is stored in the job definition, so anyone with
 `cloudscheduler.jobs.get` can read it. After rotating `CRON_SECRET`, update the
 jobs with `gcloud scheduler jobs update http ... --update-headers`.
 
-### To do: Gmail poller
+### Gmail poller and email agent
 
-`/api/cron/poll-gmail` reads new inbox mail every minute and stores customer
-emails in `support_email_messages`. It does nothing until both env vars are set.
-None of this exists yet; staging polls a demo inbox, never `hello@`.
-
-1. A service account with domain-wide delegation for the
-   `https://www.googleapis.com/auth/gmail.readonly` scope, granted by a
-   Workspace admin.
-2. Two secrets per environment, mounted on the service:
-   - `odn-$ENV-gmail-poll-mailbox` as `GMAIL_POLL_MAILBOX`: the mailbox to read.
-   - `odn-$ENV-gmail-service-account-key` as `GMAIL_SERVICE_ACCOUNT_KEY`: the
-     service account's JSON key.
-3. The scheduler job:
-
-```bash
-gcloud scheduler jobs create http odn-$ENV-poll-gmail --location=us-east4 \
-  --schedule="* * * * *" --time-zone=Etc/UTC --http-method=GET \
-  --uri="$URL/api/cron/poll-gmail" \
-  --headers="Authorization=Bearer $CRON_SECRET" --attempt-deadline=120s
-```
+`/api/cron/poll-gmail` polls a mailbox every minute. The credentials, env vars,
+scheduler job and the cutover runbook are in `docs/GMAIL_AGENT.md`. Staging polls
+a demo inbox, never `hello@`.
 
 ## Analytics reader
 

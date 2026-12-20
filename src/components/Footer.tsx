@@ -25,7 +25,6 @@ export default function Footer() {
             >
               <Phone className="h-4 w-4" />
               917-300-8543
-              <span className="text-gray-400">{t('(8am–8pm EST)')}</span>
             </a>
           </div>
 
