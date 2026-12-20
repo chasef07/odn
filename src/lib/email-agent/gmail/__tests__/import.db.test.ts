@@ -382,6 +382,7 @@ describe('importPendingEmails', () => {
     await receive(
       email('team', {
         fromAddress: MAILBOX,
+        toAddress: `Fake Pending <${PATIENT.toUpperCase()}>`,
         labelIds: ['SENT'],
         bodyText: 'Hi, Jason here. Your note is on the way.',
         headers: { from: `Jason <${MAILBOX}>` },
@@ -403,6 +404,34 @@ describe('importPendingEmails', () => {
       caseMessageId: messages.at(-1)?.id,
     })
     expect((await findSupportCase(caseId))?.draftedAt).toBeNull()
+  })
+
+  it("skips a team email in the patient's thread that is not addressed to the patient", async () => {
+    models.classifyIntent.mockResolvedValueOnce(UNSURE)
+    await receive(email('m1'))
+    await importPendingEmails(deps)
+    const caseId = await caseOf('m1')
+    const before = await findSupportCase(caseId)
+    await receive(
+      email('forward', {
+        fromAddress: MAILBOX,
+        toAddress: 'Kyle <kyle@example.com>',
+        labelIds: ['SENT'],
+        subject: 'Fwd: Where is my note?',
+        bodyText: 'Can you please see this thread?',
+        headers: { from: `Jason <${MAILBOX}>` },
+      })
+    )
+
+    expect(await importPendingEmails(deps)).toMatchObject({ skipped: 1 })
+    expect(await row('forward')).toMatchObject({
+      status: 'SKIPPED',
+      lastError: 'team email not addressed to the patient',
+    })
+    expect((await listCaseMessages(caseId)).map((m) => m.body)).not.toContain(
+      'Can you please see this thread?'
+    )
+    expect(await findSupportCase(caseId)).toEqual(before)
   })
 
   it('skips a team email on a thread with no case', async () => {
