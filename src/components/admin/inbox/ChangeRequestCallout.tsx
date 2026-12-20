@@ -1,10 +1,25 @@
 import Link from 'next/link'
 import type { ReactNode } from 'react'
+import type { InlineNoteEdits } from '@/app/admin/changes/actions'
 import { SupportIssueButtons } from '@/components/admin/SupportIssueButtons'
 import { refundState, type RefundState } from '@/db/submission-lifecycle'
 import type { ChangeRequest, Submission } from '@/db/types'
-import { dateOnlyFromUtcDate, formatDateOnlyRange, formatInstantET, instantOf } from '@/lib/dates'
-import { askForInfo, formatDollars, issueKind, type IssueKind } from '@/lib/email-agent/decisions'
+import {
+  dateOnlyFromUtcDate,
+  formatDateOnlyRange,
+  formatInstantET,
+  instantOf,
+  parseDateOnly,
+  todayET,
+} from '@/lib/dates'
+import {
+  askForInfo,
+  defaultDeclineText,
+  formatDollars,
+  isNoteIssue,
+  issueKind,
+  type IssueKind,
+} from '@/lib/email-agent/decisions'
 import { handOffLabel, requestChanges } from '@/lib/email-agent/inbox'
 import { refundReasonLabel } from '@/lib/email-agent/labels'
 
@@ -18,7 +33,21 @@ export type IssueOrder = Pick<
   | 'lastDayOff'
   | 'paymentAmount'
   | 'stripeRefundId'
->
+> &
+  Partial<
+    Pick<
+      Submission,
+      | 'approvalDiagnosis'
+      | 'approvalWithRestrictions'
+      | 'symptoms'
+      | 'otherSymptomText'
+      | 'additionalInformation'
+      | 'notePurpose'
+      | 'otherNotePurpose'
+      | 'absenceReason'
+      | 'otherAbsenceReason'
+    >
+  >
 
 const REFUND_NOTES: Record<RefundState, string> = {
   none: '',
@@ -29,13 +58,14 @@ const REFUND_NOTES: Record<RefundState, string> = {
 const ISSUE_TITLES: Record<IssueKind, string> = {
   refund: 'Refund request',
   dates: 'Date change request',
+  note: 'Note change request',
   question: 'Question for the doctor',
   handOff: 'Needs a look',
 }
 
 export function refundLabel(order: IssueOrder | null): string | null {
   if (!order || order.stripeRefundId !== null || !order.paymentAmount) return null
-  return `Refund ${formatDollars(order.paymentAmount)} and email patient`
+  return `Approve & refund ${formatDollars(order.paymentAmount)}`
 }
 
 function headline(request: ChangeRequest): string {
@@ -49,18 +79,55 @@ function headline(request: ChangeRequest): string {
   return `Refund request. Reason: ${refundReasonLabel(proposed.reason)}`
 }
 
+function buildInitialNoteEdits(
+  request: ChangeRequest,
+  note: IssueOrder | null
+): InlineNoteEdits | null {
+  if (!note || !isNoteIssue(request.kind)) return null
+  const proposed =
+    typeof request.proposed === 'object' &&
+    request.proposed !== null &&
+    !Array.isArray(request.proposed)
+      ? (request.proposed as Record<string, unknown>)
+      : {}
+  const proposedFirst =
+    typeof proposed.firstDay === 'string' ? parseDateOnly(proposed.firstDay) : null
+  const proposedLast = typeof proposed.lastDay === 'string' ? parseDateOnly(proposed.lastDay) : null
+  const proposedDiagnosis =
+    typeof proposed.diagnosis === 'string' && proposed.diagnosis.trim().length > 0
+      ? proposed.diagnosis.trim()
+      : null
+
+  return {
+    firstDayOff: proposedFirst ?? dateOnlyFromUtcDate(note.firstDayOff),
+    lastDayOff: proposedLast ?? dateOnlyFromUtcDate(note.lastDayOff),
+    evaluationDate: todayET(),
+    diagnosis: proposedDiagnosis ?? note.approvalDiagnosis ?? '',
+    withRestrictions: Boolean(note.approvalWithRestrictions),
+    symptoms: Array.isArray(note.symptoms)
+      ? note.symptoms.filter((item): item is string => typeof item === 'string')
+      : [],
+    otherSymptomText: note.otherSymptomText ?? '',
+    additionalInformation: note.additionalInformation ?? '',
+    patientFirstName: note.patientFirstName,
+    patientLastName: note.patientLastName,
+    notePurpose: note.notePurpose ?? 'work',
+    otherNotePurpose: note.otherNotePurpose ?? '',
+    absenceReason: note.absenceReason ?? 'Feeling sick',
+    otherAbsenceReason: note.otherAbsenceReason ?? '',
+  }
+}
+
 export function ChangeRequestCallout({
   request,
   note,
   patientMessage = null,
-  showCaseLink = false,
   nextHref = null,
   actions,
 }: {
   request: ChangeRequest
   note: IssueOrder | null
   patientMessage?: string | null
-  showCaseLink?: boolean
   nextHref?: string | null
   actions?: ReactNode
 }) {
@@ -73,6 +140,8 @@ export function ChangeRequestCallout({
     }
   )
   const refund = kind === 'refund' ? refundLabel(note) : null
+  const initialNoteEdits = buildInitialNoteEdits(request, note)
+
   return (
     <article
       aria-label={ISSUE_TITLES[kind]}
@@ -140,26 +209,24 @@ export function ChangeRequestCallout({
           </tbody>
         </table>
       )}
-      <div className="mb-3 flex flex-wrap gap-4 text-sm">
-        {request.submissionId && (
+      {request.submissionId && (
+        <div className="mb-3 flex flex-wrap gap-4 text-sm">
           <Link href={`/admin/search/${request.submissionId}`} className="underline">
-            Intake form
+            Patient chart
           </Link>
-        )}
-        {showCaseLink && (
-          <Link href={`/admin/cases/${request.caseId}`} className="underline">
-            Case
-          </Link>
-        )}
-      </div>
+        </div>
+      )}
       {actions ?? (
         <SupportIssueButtons
           key={request.id}
           requestId={request.id}
           kind={kind}
+          orderStatus={note?.status ?? null}
+          initialNoteEdits={initialNoteEdits}
           refundLabel={refund}
           canAskForInfo={request.status === 'PENDING'}
           askText={askForInfo(request.kind, request.proposed)}
+          declineText={defaultDeclineText(request.kind)}
           nextHref={nextHref}
         />
       )}

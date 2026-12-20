@@ -241,6 +241,10 @@ export type TemplateId = keyof typeof TEMPLATES
 
 export type Reply = { templateId: TemplateId; slots: Record<string, string>; text: string }
 
+export function wrapEmailBody(body: string, language: Language = 'en'): string {
+  return `${GREETINGS[language]}\n\n${body}\n\n${SIGN_OFFS[language]}`
+}
+
 export function renderTemplate(
   templateId: TemplateId,
   slots: Record<string, string> = {},
@@ -254,6 +258,6 @@ export function renderTemplate(
   return {
     templateId,
     slots,
-    text: `${GREETINGS[language]}\n\n${body}\n\n${SIGN_OFFS[language]}`,
+    text: wrapEmailBody(body, language),
   }
 }

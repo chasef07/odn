@@ -1,9 +1,10 @@
 import { db } from './pool'
-import { array, sql } from './sql'
+import { and, array, sql } from './sql'
 import { insert, selectAll } from './table'
 import { changeRequests, replacedDrafts, supportCaseMessages, supportCases } from './tables'
 import {
   CHANGE_REQUEST_STATUS,
+  SUPPORT_CASE_STATUS,
   type ChangeRequest,
   type ChangeRequestStatus,
   type ReplacedDraft,
@@ -65,5 +66,27 @@ export async function listReplacedDrafts(caseId: string): Promise<ReplacedDraft[
 export async function findChangeRequest(requestId: string): Promise<ChangeRequest | null> {
   return db.one(
     sql`SELECT ${selectAll(changeRequests)} FROM change_requests WHERE id = ${requestId}`
+  )
+}
+
+const OPEN_REQUEST_STATUSES = [CHANGE_REQUEST_STATUS.PENDING, CHANGE_REQUEST_STATUS.NEEDS_INFO]
+
+export async function listOpenChangeRequestsForSubmission(
+  submissionId: string
+): Promise<ChangeRequest[]> {
+  return db.rows(
+    sql`SELECT ${selectAll(changeRequests)} FROM change_requests WHERE ${and(
+      sql`submission_id = ${submissionId}`,
+      sql`status = ANY(${array(OPEN_REQUEST_STATUSES)})`
+    )} ORDER BY created_at`
+  )
+}
+
+export async function listOpenCasesForSubmission(submissionId: string): Promise<SupportCase[]> {
+  return db.rows(
+    sql`SELECT ${selectAll(supportCases)} FROM support_cases WHERE ${and(
+      sql`submission_id = ${submissionId}`,
+      sql`status <> ${SUPPORT_CASE_STATUS.CLOSED}`
+    )} ORDER BY created_at`
   )
 }

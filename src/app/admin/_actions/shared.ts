@@ -2,22 +2,43 @@ import { revalidatePath } from 'next/cache'
 import type Stripe from 'stripe'
 import { stripe } from '@/lib/stripe'
 import { logger } from '@/lib/logger'
-import { sendDenialEmail, sendMaybeEmail } from '@/lib/email'
-import { denialSentSms, maybeUpdateSms } from '@/lib/sms-templates'
+import { sendApprovalEmail, sendDenialEmail, sendMaybeEmail } from '@/lib/email'
+import { approvalSentSms, denialSentSms, maybeUpdateSms } from '@/lib/sms-templates'
 import { sendTransactionalSmsForSubmission } from '@/lib/telnyx'
+import { generateDoctorNotePDF, generatePDFFilename } from '@/lib/pdf/generate-pdf'
+import { generateQrCodeDataUrl } from '@/lib/qr-code'
+import {
+  createNoteVerification,
+  getVerificationUrl,
+  parseIssueDateInput,
+} from '@/lib/note-verification'
+import {
+  settleSupportCasesForSubmission,
+  type SubmissionSettlementOutcome,
+} from '@/lib/email-agent/settle-submission-cases'
 import {
   getMaybeReasonConfig,
   isMaybeApprovedDays,
   maybeReasonRequiresApprovedDays,
   type MaybeApprovedDays,
 } from '@/lib/maybe-reasons'
-import { findSubmissionById, recordDenialEmailSent, recordMaybeEmailSent } from '@/db/submissions'
-import { revokeNoteVerificationForSubmission } from '@/db/note-verifications'
+import {
+  findSubmissionById,
+  recordApprovalEmailSent,
+  recordDenialEmailSent,
+  recordMaybeEmailSent,
+} from '@/db/submissions'
+import {
+  revokeNoteVerificationById,
+  revokeNoteVerificationForSubmission,
+  revokeOtherNoteVerificationsForSubmission,
+} from '@/db/note-verifications'
 import {
   permit,
   refundState,
   RELEASE_TARGETS,
   transition,
+  type Approval,
   type Denial,
   type Permit,
   type Refusal,
@@ -364,4 +385,161 @@ export async function moveSubmissionToMaybe({
   revalidate(revalidatePaths)
 
   return { success: true, warning: emailWarning }
+}
+
+export async function issueSubmissionApproval(
+  allowed: Permit<'approve' | 'reapprove'>,
+  approval: Approval,
+  evaluationDate: string | undefined
+): Promise<ActionResult> {
+  const submission = allowed.row
+  const reapproving = allowed.transition === 'reapprove'
+  const issueDate = parseIssueDateInput(evaluationDate)
+  const noteVerification = await createNoteVerification(submission, issueDate)
+  const verificationUrl = getVerificationUrl(noteVerification.verificationSlug)
+
+  let pdfBuffer: Buffer
+  let pdfFilename: string
+  try {
+    const qrCodeDataUrl = await generateQrCodeDataUrl(verificationUrl)
+    pdfBuffer = await generateDoctorNotePDF(
+      submission,
+      issueDate,
+      approval.diagnosis ?? undefined,
+      approval.withRestrictions,
+      {
+        medicalRecordNumber: noteVerification.medicalRecordNumber,
+        verificationUrl,
+        qrCodeDataUrl,
+      }
+    )
+    pdfFilename = generatePDFFilename(submission.id)
+  } catch (pdfError) {
+    await revokeNoteVerificationById(noteVerification.id)
+    logger.error('PDF generation failed:', pdfError)
+    return {
+      success: false,
+      error: `Failed to generate PDF: ${errorMessage(pdfError)}`,
+    }
+  }
+
+  const approved = await transition(allowed, approval)
+  if (!approved.ok) {
+    await revokeNoteVerificationById(noteVerification.id, approval.at)
+    return refused(reapproving ? 're-approve' : 'approve', approved.refusal)
+  }
+  await revokeOtherNoteVerificationsForSubmission(submission.id, noteVerification.id, approval.at)
+
+  const current = approved.value
+  try {
+    await sendApprovalEmail({
+      to: current.email,
+      patientName: `${current.patientFirstName} ${current.patientLastName}`,
+      notePurpose: current.notePurpose,
+      absenceReason: current.absenceReason,
+      medicalRecordNumber: noteVerification.medicalRecordNumber,
+      verificationUrl,
+      pdfBuffer,
+      pdfFilename,
+    })
+
+    await recordApprovalEmailSent(submission.id, new Date())
+
+    await sendTransactionalSmsForSubmission({
+      submission: current,
+      type: 'APPROVAL_SENT',
+      body: approvalSentSms(),
+    })
+
+    return { success: true }
+  } catch (emailError) {
+    logger.error('Failed to send approval email:', emailError)
+    return {
+      success: true,
+      warning: `${reapproving ? 'Re-approval processed' : 'Submission approved'}, but email notification failed to send`,
+    }
+  }
+}
+
+export async function approveOrReapproveOrder({
+  submissionId,
+  doctorId,
+  evaluationDate,
+  diagnosis,
+  withRestrictions = false,
+  at,
+}: {
+  submissionId: string
+  doctorId: string
+  evaluationDate?: string
+  diagnosis?: string
+  withRestrictions?: boolean
+  at: Date
+}): Promise<ActionResult> {
+  const allowed = await permit(submissionId, 'approveManual', 'approve', 'reapprove')
+  if (!allowed.ok) return refused('approve', allowed.refusal)
+  if (allowed.value.transition === 'approveManual') {
+    const approved = await transition(allowed.value, { adminId: doctorId, at })
+    if (!approved.ok) return refused('approve', approved.refusal)
+    return { success: true }
+  }
+  return issueSubmissionApproval(
+    allowed.value,
+    { adminId: doctorId, at, diagnosis: diagnosis || null, withRestrictions },
+    evaluationDate
+  )
+}
+
+export async function denyPendingOrder({
+  submissionId,
+  doctorId,
+  input,
+  at,
+}: {
+  submissionId: string
+  doctorId: string
+  input: DenialChoice
+  at: Date
+}): Promise<ActionResult> {
+  const parsed = parseDenial(input)
+  if (!parsed.ok) return { success: false, error: parsed.error }
+  const allowed = await permit(submissionId, 'denyManual', 'denyRefunded', 'deny')
+  if (!allowed.ok) return refused('deny', allowed.refusal)
+  const denial = { adminId: doctorId, at, ...parsed.denial }
+
+  if (allowed.value.transition !== 'deny') {
+    const denied = await transition(allowed.value, denial)
+    if (!denied.ok) return refused('deny', denied.refusal)
+    await revokeNoteVerificationForSubmission(submissionId, denial.at)
+    return allowed.value.transition === 'denyRefunded'
+      ? await notifyDenial(denied.value, denial.reason, denied.value.paymentAmount ?? 0)
+      : { success: true }
+  }
+
+  return denyAndRefund(allowed.value, denial, 'admin-denial-automation')
+}
+
+export async function settleOrderSupportCases(
+  submissionId: string,
+  outcome: SubmissionSettlementOutcome,
+  by: string,
+  at: Date
+): Promise<void> {
+  try {
+    const closedCaseIds = await settleSupportCasesForSubmission({
+      submissionId,
+      outcome,
+      by,
+      at,
+    })
+    if (closedCaseIds.length > 0) {
+      revalidate([
+        '/admin/changes',
+        '/admin/inbox',
+        ...closedCaseIds.map((caseId) => `/admin/cases/${caseId}`),
+      ])
+    }
+  } catch (error) {
+    logger.error(`Failed to auto-close support cases for submission ${submissionId}:`, error)
+  }
 }

@@ -1,6 +1,6 @@
 import { renderToString } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { ChangeRequest } from '@/db/types'
+import type { ChangeRequest, SupportCaseMessage } from '@/db/types'
 
 const db = vi.hoisted(() => ({
   listChangeRequests: vi.fn(),
@@ -9,6 +9,7 @@ const db = vi.hoisted(() => ({
   findChangeRequest: vi.fn(),
   findSupportCase: vi.fn(),
   listCaseChangeRequests: vi.fn(),
+  loadPatientPanel: vi.fn(),
 }))
 
 vi.mock('@/lib/admin-session', () => ({
@@ -29,6 +30,7 @@ vi.mock('@/db/support-cases', () => ({
   listCaseChangeRequests: db.listCaseChangeRequests,
 }))
 vi.mock('@/db/submissions', () => ({ findSubmissionById: db.findSubmissionById }))
+vi.mock('@/db/patient-panel', () => ({ loadPatientPanel: db.loadPatientPanel }))
 
 const { default: ReviewSupportIssuePage } = await import('./page')
 
@@ -51,6 +53,23 @@ function request(id: string, change: Partial<ChangeRequest>): ChangeRequest {
   }
 }
 
+function message(id: string, change: Partial<SupportCaseMessage>): SupportCaseMessage {
+  return {
+    id,
+    caseId: 'case_dates',
+    direction: 'INBOUND',
+    from: 'pat@example.com',
+    subject: 'Help with my note',
+    body: 'Please fix my dates.',
+    sentAt: at,
+    outcome: null,
+    writtenBy: null,
+    templateId: null,
+    createdAt: at,
+    ...change,
+  }
+}
+
 async function render(id?: string) {
   const container = document.createElement('div')
   container.innerHTML = renderToString(
@@ -63,16 +82,63 @@ const ORDER = {
   id: 'abcd1234-0000',
   patientFirstName: 'Pat',
   patientLastName: 'Example',
+  patientDateOfBirth: new Date('1990-05-15T00:00:00.000Z'),
+  recipient: 'myself',
+  guardianFirstName: null,
+  guardianLastName: null,
+  guardianDateOfBirth: null,
+  email: 'pat@example.com',
+  phone: '(555) 123-4567',
+  state: 'FL',
+  notePurpose: 'work',
+  otherNotePurpose: null,
+  travelInsuranceClaim: null,
+  absenceReason: 'Feeling sick',
+  otherAbsenceReason: null,
+  appointmentType: null,
+  injuryBodyPart: null,
+  caregiverMedicalIssue: null,
+  symptoms: ['Fever', 'Cough'],
+  otherSymptomText: null,
+  additionalInformation: 'Needed for HR',
+  approvalDiagnosis: 'Viral URI',
+  approvalWithRestrictions: false,
   status: 'APPROVED',
   firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
   lastDayOff: new Date('2026-12-02T00:00:00.000Z'),
   paymentAmount: 2495,
   stripeRefundId: null,
+  createdAt: at,
 }
 
 beforeEach(() => {
   vi.clearAllMocks()
   db.listCaseChangeRequests.mockResolvedValue([])
+  db.findSupportCase.mockResolvedValue({
+    id: 'case_dates',
+    patientEmail: 'pat@example.com',
+    submissionId: ORDER.id,
+    draftedAt: null,
+    draftBody: null,
+    draftTemplateId: null,
+  })
+  db.loadPatientPanel.mockResolvedValue({
+    email: 'pat@example.com',
+    phones: ['(555) 123-4567'],
+    orders: [
+      {
+        id: ORDER.id,
+        status: 'APPROVED',
+        createdAt: at,
+        firstDayOff: ORDER.firstDayOff,
+        lastDayOff: ORDER.lastDayOff,
+        email: ORDER.email,
+      },
+    ],
+    openCases: [],
+    openSmsTickets: [],
+    possibleMatch: { emails: [], orders: [] },
+  })
   db.listChangeRequests.mockResolvedValue([
     request('dates', {}),
     request('handoff', { kind: 'REVIEW' }),
@@ -85,46 +151,64 @@ beforeEach(() => {
   ])
   db.findSubmissionById.mockResolvedValue(ORDER)
   db.listCaseMessages.mockResolvedValue([
-    { direction: 'INBOUND', body: 'Please fix my dates.' },
-    { direction: 'OUTBOUND', body: 'We passed it to the doctor.' },
+    message('m1', { direction: 'INBOUND', body: 'Please fix my dates.' }),
+    message('m2', {
+      direction: 'OUTBOUND',
+      from: 'agent',
+      body: 'We passed it to the doctor.',
+    }),
   ])
 })
 
 describe('reviewing customer support issues one at a time', () => {
-  it('opens the first issue with the patient’s message and what each button does', async () => {
+  it('shows the issue, full conversation, and patient sidebar on one screen without a Case link', async () => {
     const page = await render()
 
     expect(page.querySelector('h1')?.textContent).toBe('Customer support issue 1 of 2')
     expect(page.textContent).toContain('Please fix my dates.')
-    expect(page.textContent).not.toContain('We passed it to the doctor.')
-    expect([...page.querySelectorAll('li button')].map((b) => b.textContent)).toEqual([
-      'Change dates and send new note',
-      'Deny and email patient',
-      'Ask patient for more info',
+    expect(page.textContent).toContain('We passed it to the doctor.')
+    expect(page.querySelector('section[aria-label="Conversation"]')?.textContent).toContain(
+      'We passed it to the doctor.'
+    )
+    expect(page.querySelector('section[aria-label="Patient"]')?.textContent).toContain(
+      'pat@example.com'
+    )
+    expect(page.querySelector('a[href^="/admin/cases/"]')).toBeNull()
+    expect([...page.querySelectorAll('article li button')].map((b) => b.textContent)).toEqual([
+      'Approve',
+      'Deny',
+      'Maybe',
     ])
-    expect(page.textContent).toContain('Issues a new note with the requested dates')
     expect(page.textContent).toContain('Their answer comes back to this queue.')
     expect(page.querySelector('a[href="/admin/changes/review?id=refund"]')?.textContent).toBe(
       'Skip to next'
     )
   })
 
-  it('opens the chosen refund in plain words, with the amount and the order', async () => {
+  it('shows the Patient chart inline alongside the refund decision without an Intake form label', async () => {
     const page = await render('refund')
 
     expect(page.querySelector('h1')?.textContent).toBe('Customer support issue 2 of 2')
     expect(page.textContent).toContain('Refund request. Reason: no longer needs the note')
     expect(page.textContent).not.toContain('no_longer_needed')
     expect(page.textContent).not.toContain('{')
+    expect(page.textContent).not.toContain('Intake form')
     expect(page.textContent).toContain('Pat Example · #ABCD1234 · APPROVED')
-    expect([...page.querySelectorAll('li button')].map((b) => b.textContent)).toEqual([
-      'Refund $24.95 and email patient',
-      'Deny and email patient',
-      'Ask patient for more info',
+    expect(page.querySelector('a[href="/admin/search/abcd1234-0000"]')?.textContent).toBe(
+      'Patient chart'
+    )
+    const chart = page.querySelector('section[aria-label="Patient chart"]')
+    expect(chart?.textContent).toContain('Fever, Cough')
+    expect(chart?.textContent).toContain('Viral URI')
+    expect(chart?.textContent).toContain('Needed for HR')
+    expect([...page.querySelectorAll('article li button')].map((b) => b.textContent)).toEqual([
+      'Approve & refund $24.95',
+      'Deny',
+      'Maybe',
     ])
   })
 
-  it('never swaps in another patient when the chosen issue was just decided', async () => {
+  it('never swaps in another patient when the chosen issue was just decided and keeps conversation inline without a Case link', async () => {
     db.findChangeRequest.mockResolvedValue(
       request('decided', { status: 'DECLINED', decidedBy: 'doctor@example.test' })
     )
@@ -134,20 +218,30 @@ describe('reviewing customer support issues one at a time', () => {
       draftBody: 'The doctor cannot refund this request.',
       draftTemplateId: 'decision_refund_declined',
     })
+    db.listCaseMessages.mockResolvedValue([
+      message('m_decided', {
+        caseId: 'case_decided',
+        direction: 'INBOUND',
+        body: 'Decided patient message.',
+      }),
+    ])
 
     const page = await render('decided')
 
     expect(page.querySelector('h1')?.textContent).toBe('This issue is decided')
     expect(page.textContent).toContain('summary decided: declined by doctor@example.test')
-    expect(page.querySelector('li button')).toBeNull()
+    expect(page.querySelector('article li button')).toBeNull()
     expect(page.textContent).not.toContain('Please fix my dates.')
+    expect(page.querySelector('section[aria-label="Conversation"]')?.textContent).toContain(
+      'Decided patient message.'
+    )
     const unsent = page.querySelector('section[aria-label="Email not sent"]')
     expect(unsent?.textContent).toContain("Email not sent: Jason's reply (refund declined)")
     expect([...(unsent?.querySelectorAll('button') ?? [])].map((b) => b.textContent)).toEqual([
       'Retry sending',
       'Mark as sent (I checked Gmail)',
     ])
-    expect(page.querySelector('a[href="/admin/cases/case_decided"]')).not.toBeNull()
+    expect(page.querySelector('a[href^="/admin/cases/"]')).toBeNull()
     expect(page.querySelector('a[href="/admin/changes/review?id=dates"]')?.textContent).toBe(
       'Next issue'
     )

@@ -145,6 +145,7 @@ export async function mailCaseDraft(
   const recorded = await sendDraft(caseId, input)
   if (recorded.ok) {
     await linkGmailSendMessage(sendKey, recorded.value.id)
+    await markThreadReadSafely(deps.gmail, mailed.gmailThreadId, caseId)
     return { ok: true }
   }
   await recordedInstead(caseId, sendKey, {
@@ -215,19 +216,35 @@ export async function deliverAgentReply(
       })
   if (mailed.ok) {
     await linkGmailSendMessage(sendKey, message.id)
-    try {
-      await deps.gmail.markThreadRead(mailed.gmailThreadId)
-    } catch (error) {
-      logger.error(
-        `Agent reply ${message.id} on case ${message.caseId} was sent, but marking thread ${mailed.gmailThreadId} read failed:`,
-        error
-      )
-    }
+    await markThreadReadSafely(deps.gmail, mailed.gmailThreadId, message.caseId)
     return { ok: true }
   }
   logger.error(`Agent reply ${message.id} on case ${message.caseId}: ${mailed.error}`)
   await transitionCase('takeOver', message.caseId, { at: deps.now() })
   return mailed
+}
+
+export async function markCaseThreadRead(
+  caseId: string,
+  mailDeps: () => MailDeps | null = gmailMailDeps
+): Promise<void> {
+  const thread = await findCaseThread(caseId)
+  if (!thread) return
+  const deps = mailDeps()
+  if (!deps) return
+  await markThreadReadSafely(deps.gmail, thread.gmailThreadId, caseId)
+}
+
+async function markThreadReadSafely(
+  gmail: GmailClient,
+  gmailThreadId: string,
+  caseId: string
+): Promise<void> {
+  try {
+    await gmail.markThreadRead(gmailThreadId)
+  } catch (error) {
+    logger.error(`Marking Gmail thread ${gmailThreadId} read for case ${caseId} failed:`, error)
+  }
 }
 
 function lifecycleResult(

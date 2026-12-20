@@ -223,11 +223,12 @@ describe('support case page', () => {
       '2026-12-02',
       '2026-12-02',
     ])
-    expect([...(decide?.querySelectorAll('button') ?? [])].map((b) => b.textContent)).toEqual([
-      'Change dates and send new note',
-      'Deny and email patient',
-      'Ask patient for more info',
+    expect([...(decide?.querySelectorAll('li button') ?? [])].map((b) => b.textContent)).toEqual([
+      'Approve',
+      'Deny',
+      'Maybe',
     ])
+    expect(decide?.querySelector('section[aria-label="Note edits"]')).not.toBeNull()
     expect(withoutDetails(decide)).not.toContain('DATES')
     expect(decide?.querySelector(`a[href="/admin/search/${SUBMISSION}"]`)).not.toBeNull()
     expect(db.findSubmissionById).toHaveBeenCalledExactlyOnceWith(SUBMISSION)

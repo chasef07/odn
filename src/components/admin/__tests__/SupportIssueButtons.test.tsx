@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { SupportIssueButtons } from '../SupportIssueButtons'
 import { ChangeRequestCallout } from '../inbox/ChangeRequestCallout'
-import type { ChangeRequest } from '@/db/types'
+import { SubmissionStatus, type ChangeRequest } from '@/db/types'
 
 const resolveIssue = vi.hoisted(() => vi.fn())
 const router = vi.hoisted(() => ({ refresh: vi.fn(), push: vi.fn() }))
@@ -36,19 +36,20 @@ function request(id: string, change: Partial<ChangeRequest> = {}): ChangeRequest
 }
 
 describe('SupportIssueButtons', () => {
-  it('shows the prewritten question in an editable box and sends only the edited text', async () => {
+  it('shows the prewritten question in an editable box and sends only the edited text on Maybe', async () => {
     const user = userEvent.setup()
     render(
       <SupportIssueButtons
         requestId="req_1"
         kind="dates"
+        orderStatus={SubmissionStatus.APPROVED}
         refundLabel={null}
         canAskForInfo
         askText="Why do the dates need to change?"
       />
     )
 
-    await user.click(screen.getByRole('button', { name: 'Ask patient for more info' }))
+    await user.click(screen.getByRole('button', { name: 'Maybe' }))
     const box = screen.getByRole('textbox', { name: 'Message to the patient' })
     expect(box).toHaveValue('Why do the dates need to change?')
     expect(resolveIssue).not.toHaveBeenCalled()
@@ -60,7 +61,8 @@ describe('SupportIssueButtons', () => {
     expect(resolveIssue).toHaveBeenCalledExactlyOnceWith(
       'req_1',
       'askInfo',
-      'Which day did you return to work?'
+      'Which day did you return to work?',
+      undefined
     )
   })
 
@@ -76,7 +78,7 @@ describe('SupportIssueButtons', () => {
       />
     )
 
-    await user.click(screen.getByRole('button', { name: 'Ask patient for more info' }))
+    await user.click(screen.getByRole('button', { name: 'Maybe' }))
     await user.click(screen.getByRole('button', { name: 'Cancel' }))
 
     expect(screen.queryByRole('textbox')).toBeNull()
@@ -88,7 +90,7 @@ describe('SupportIssueButtons', () => {
     resolveIssue.mockResolvedValue({ ok: false, error: 'Something failed' })
     const { rerender } = render(<ChangeRequestCallout request={request('first')} note={null} />)
 
-    await user.click(screen.getByRole('button', { name: 'Ask patient for more info' }))
+    await user.click(screen.getByRole('button', { name: 'Maybe' }))
     await user.type(screen.getByRole('textbox'), ' Extra.')
     await user.click(screen.getByRole('button', { name: 'Email this to patient' }))
     expect(screen.getByRole('alert').textContent).toBe('Something failed')
@@ -97,10 +99,10 @@ describe('SupportIssueButtons', () => {
 
     expect(screen.queryByRole('textbox')).toBeNull()
     expect(screen.queryByRole('alert')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Change dates and send new note' })).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'Approve' })).not.toBeNull()
   })
 
-  it('stays on the decided request and says the email failed, instead of moving on', async () => {
+  it('opens an editable decline box on Deny for an approved note and stays on warning', async () => {
     const user = userEvent.setup()
     resolveIssue.mockResolvedValue({
       ok: true,
@@ -110,17 +112,22 @@ describe('SupportIssueButtons', () => {
       <SupportIssueButtons
         requestId="req_1"
         kind="dates"
+        orderStatus={SubmissionStatus.APPROVED}
         refundLabel={null}
         canAskForInfo
         askText="Why?"
+        declineText="Sorry, you have already reached the limit for note changes."
         nextHref="/admin/changes/review?id=req_2"
       />
     )
 
-    await user.click(screen.getByRole('button', { name: 'Deny and email patient' }))
+    await user.click(screen.getByRole('button', { name: 'Deny' }))
+    const box = screen.getByRole('textbox', { name: 'Decline message to the patient' })
+    expect(box).toHaveValue('Sorry, you have already reached the limit for note changes.')
+    await user.click(screen.getByRole('button', { name: 'Send decline & close' }))
 
     expect(screen.getByRole('status').textContent).toContain('Gmail refused it.')
-    expect(screen.queryByRole('button', { name: 'Deny and email patient' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Deny' })).toBeNull()
     expect(router.push).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: 'Next issue' }))
     expect(router.push).toHaveBeenCalledExactlyOnceWith('/admin/changes/review?id=req_2')
@@ -132,16 +139,107 @@ describe('SupportIssueButtons', () => {
       <SupportIssueButtons
         requestId="req_1"
         kind="dates"
+        orderStatus={SubmissionStatus.APPROVED}
         refundLabel={null}
         canAskForInfo
         askText="Why?"
+        declineText="Sorry, you have already reached the limit."
         nextHref="/admin/changes/review?id=req_2"
       />
     )
 
-    await user.click(screen.getByRole('button', { name: 'Deny and email patient' }))
+    await user.click(screen.getByRole('button', { name: 'Deny' }))
+    await user.click(screen.getByRole('button', { name: 'Send decline & close' }))
 
     expect(router.push).toHaveBeenCalledExactlyOnceWith('/admin/changes/review?id=req_2')
+  })
+
+  it('edits diagnosis and symptoms inline on the same screen and sends them on Approve', async () => {
+    const user = userEvent.setup()
+    render(
+      <ChangeRequestCallout
+        request={request('diag', {
+          kind: 'DIAGNOSIS',
+          submissionId: 'sub_1',
+          proposed: { diagnosis: 'Influenza' },
+        })}
+        note={{
+          id: 'sub_1',
+          patientFirstName: 'Pat',
+          patientLastName: 'Example',
+          status: SubmissionStatus.APPROVED,
+          firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
+          lastDayOff: new Date('2026-12-02T00:00:00.000Z'),
+          paymentAmount: 2999,
+          stripeRefundId: null,
+          approvalDiagnosis: 'Viral URI',
+          approvalWithRestrictions: false,
+          symptoms: ['Fever or chills'],
+          absenceReason: 'Feeling sick',
+        }}
+      />
+    )
+
+    const diagnosisInput = screen.getByLabelText('Diagnosis')
+    expect(diagnosisInput).toHaveValue('Influenza')
+    await user.clear(diagnosisInput)
+    await user.type(diagnosisInput, 'Acute bronchitis')
+    await user.click(screen.getByLabelText('Cough or chest congestion'))
+    await user.click(screen.getByRole('button', { name: 'Approve' }))
+
+    expect(resolveIssue).toHaveBeenCalledWith(
+      'diag',
+      'approve',
+      '',
+      expect.objectContaining({
+        noteEdits: expect.objectContaining({
+          firstDayOff: '2026-12-01',
+          lastDayOff: '2026-12-02',
+          diagnosis: 'Acute bronchitis',
+          symptoms: ['Fever or chills', 'Cough or chest congestion'],
+        }),
+      })
+    )
+  })
+
+  it('opens the standard denial reason dialog when denying a pending review order', async () => {
+    const user = userEvent.setup()
+    render(
+      <SupportIssueButtons
+        requestId="req_pending"
+        kind="note"
+        orderStatus={SubmissionStatus.PENDING_REVIEW}
+        refundLabel={null}
+        canAskForInfo
+        askText="Need more info?"
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Deny' }))
+
+    expect(screen.getByRole('dialog')).not.toBeNull()
+    expect(screen.getByText('Deny & Refund Submission')).not.toBeNull()
+    expect(resolveIssue).not.toHaveBeenCalled()
+  })
+
+  it('opens the standard Maybe reason dialog when clicking Maybe on a pending review order', async () => {
+    const user = userEvent.setup()
+    render(
+      <SupportIssueButtons
+        requestId="req_pending"
+        kind="note"
+        orderStatus={SubmissionStatus.PENDING_REVIEW}
+        refundLabel={null}
+        canAskForInfo
+        askText="Need more info?"
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Maybe' }))
+
+    expect(screen.getByRole('dialog')).not.toBeNull()
+    expect(screen.getByText('Move to Maybe')).not.toBeNull()
+    expect(resolveIssue).not.toHaveBeenCalled()
   })
 
   it('says a refund that started without a known outcome is not a finished refund', () => {

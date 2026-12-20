@@ -13,6 +13,7 @@ import {
   parseDenial,
   refused,
   revalidate,
+  settleOrderSupportCases,
   type ActionResult,
 } from './shared'
 import { adminAction } from '@/lib/admin-session'
@@ -32,7 +33,7 @@ function isOverrideTarget(status: string): status is OverrideTarget {
 
 export const changeSubmissionStatus = adminAction(
   async (
-    { doctorId },
+    { doctorId, email },
     submissionId: string,
     newStatus: OverrideTarget,
     denialInput?: DenialChoice,
@@ -58,7 +59,10 @@ export const changeSubmissionStatus = adminAction(
 
           if (allowed.value.transition === 'overrideDeny') {
             const result = await denyAndRefund(allowed.value, denial, 'admin-status-change')
-            if (result.success) revalidate(paths)
+            if (result.success) {
+              await settleOrderSupportCases(submissionId, 'denied', email, now)
+              revalidate(paths)
+            }
             return result
           }
 
@@ -72,6 +76,7 @@ export const changeSubmissionStatus = adminAction(
             denied.value.paymentAmount ?? 0
           )
 
+          await settleOrderSupportCases(submissionId, 'denied', email, now)
           revalidate(paths)
 
           return notified

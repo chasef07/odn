@@ -2,8 +2,10 @@ import { describe, expect, it } from 'vitest'
 import {
   allowsAction,
   askForInfo,
+  defaultDeclineText,
   formatDollars,
   isDoctorDecision,
+  isNoteIssue,
   issueKind,
   issueReply,
   issueTransition,
@@ -15,10 +17,14 @@ describe('support issue decisions', () => {
     expect(issueKind('REFUND')).toBe('refund')
     expect(issueKind('DATES')).toBe('dates')
     expect(issueKind('EXTENSION')).toBe('dates')
-    expect(issueKind('DIAGNOSIS')).toBe('question')
-    expect(issueKind('MAYBE_REPLY')).toBe('question')
+    expect(issueKind('DIAGNOSIS')).toBe('note')
+    expect(issueKind('MAYBE_REPLY')).toBe('note')
     expect(issueKind('FORM')).toBe('question')
     expect(issueKind('REVIEW')).toBe('handOff')
+    expect(isNoteIssue('DATES')).toBe(true)
+    expect(isNoteIssue('DIAGNOSIS')).toBe(true)
+    expect(isNoteIssue('REFUND')).toBe(false)
+    expect(isNoteIssue('FORM')).toBe(false)
   })
 
   it("keeps hand-offs out of Jason's queue", () => {
@@ -38,10 +44,13 @@ describe('support issue decisions', () => {
     expect(allowsAction('REVIEW', 'approve')).toBe(false)
   })
 
-  it('needs written text only to ask for info or to answer a question', () => {
+  it('needs written text only to ask for info or to answer a question without a linked order', () => {
     expect(takesText('REFUND', 'askInfo')).toBe(true)
     expect(takesText('FORM', 'approve')).toBe(true)
+    expect(takesText('DIAGNOSIS', 'approve', false)).toBe(true)
+    expect(takesText('DIAGNOSIS', 'approve', true)).toBe(false)
     expect(takesText('REFUND', 'approve')).toBe(false)
+    expect(takesText('DATES', 'approve')).toBe(false)
     expect(takesText('DATES', 'deny')).toBe(false)
   })
 
@@ -52,14 +61,21 @@ describe('support issue decisions', () => {
     expect(issueTransition('askInfo')).toBe('needInfo')
   })
 
-  it('emails the agreed wording for each action', () => {
+  it('emails the agreed wording for each action and skips extra replies when a note email goes out', () => {
     expect(issueReply('REFUND', 'approve', '', '$24.95')?.text).toContain(
       'we have issued a refund of $24.95'
     )
     expect(() => issueReply('REFUND', 'approve', '')).toThrow('amount')
-    expect(issueReply('DATES', 'approve', '')?.templateId).toBe('decision_note_updated')
+    expect(issueReply('DATES', 'approve', '')).toBeNull()
+    expect(issueReply('DIAGNOSIS', 'approve', '', undefined, true)).toBeNull()
+    expect(issueReply('DIAGNOSIS', 'approve', 'Updated answer.', undefined, false)?.text).toContain(
+      'Updated answer.'
+    )
     expect(issueReply('REFUND', 'deny', '')?.templateId).toBe('decision_refund_declined')
     expect(issueReply('EXTENSION', 'deny', '')?.templateId).toBe('decision_dates_declined')
+    expect(
+      issueReply('EXTENSION', 'deny', 'Sorry, you already reached the limit.')?.text
+    ).toContain('Sorry, you already reached the limit.')
     expect(issueReply('FORM', 'deny', '')?.templateId).toBe('decision_question_declined')
     expect(issueReply('DATES', 'askInfo', 'Which day did you return?')?.text).toContain(
       'Which day did you return?'
@@ -68,6 +84,13 @@ describe('support issue decisions', () => {
       'We do not fill out that form.'
     )
     expect(issueReply('REVIEW', 'handled', '')).toBeNull()
+  })
+
+  it('provides an editable default decline message per issue kind', () => {
+    expect(defaultDeclineText('DATES')).toMatch(/already reached the limit/)
+    expect(defaultDeclineText('DIAGNOSIS')).toMatch(/already reached the limit/)
+    expect(defaultDeclineText('REFUND')).toMatch(/not able to issue a refund/)
+    expect(defaultDeclineText('FORM')).toMatch(/not able to help/)
   })
 
   it('formats cents as dollars', () => {
