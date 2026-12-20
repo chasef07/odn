@@ -423,6 +423,15 @@ describe('a refund made in the Stripe dashboard', () => {
       note: null,
     })
     const refundsBefore = mockRefundsCreate.mock.calls.length
+    const bothListed = Promise.withResolvers<void>()
+    let waiting = 0
+    const listAtOnce: typeof listRefunds = async (params) => {
+      waiting += 1
+      if (waiting === 2) bothListed.resolve()
+      await bothListed.promise
+      return listRefunds(params)
+    }
+    mockRefundsList.mockImplementationOnce(listAtOnce).mockImplementationOnce(listAtOnce)
 
     const settled = await Promise.all([
       settleRefundReservation(approved.id, undefined),
@@ -438,7 +447,13 @@ describe('a refund made in the Stripe dashboard', () => {
     const settling = new Promise<RefundSettlement>((resolve, reject) => {
       mockRefundsCreate.mockImplementationOnce(async () => {
         stripeRefunds.push(dashboardRefund(pending))
+        const readReserved = Promise.withResolvers<void>()
+        mockRefundsList.mockImplementationOnce(async (params) => {
+          readReserved.resolve()
+          return listRefunds(params)
+        })
         settleRefundReservation(pending.id, undefined).then(resolve, reject)
+        await readReserved.promise
         return { id: 're_dashboard', amount: 2495 }
       })
     })
