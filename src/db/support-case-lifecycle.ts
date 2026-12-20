@@ -190,6 +190,9 @@ export async function decideChangeRequest(
 ): Promise<Outcome<ChangeRequest, ChangeRequestStatus>> {
   const rule = requestRules[name]
   return db.transaction(async (tx) => {
+    await tx.one(
+      sql`SELECT id FROM support_cases WHERE id = (SELECT case_id FROM change_requests WHERE id = ${requestId}) FOR UPDATE`
+    )
     const row = await tx.one(
       sql`UPDATE change_requests SET ${set<ChangeRequest>(changeRequests, rule.write(input))} WHERE ${and(sql`id = ${requestId}`, admitting(rule))} RETURNING ${selectAll(changeRequests)}`
     )
@@ -290,7 +293,64 @@ export type RecordedTurn = {
   readonly move: StatusMove
 }
 
-export type TurnTarget = { readonly caseId: string } | { readonly open: NewCase }
+export type SeenCase = Pick<SupportCase, 'status' | 'updatedAt'>
+
+export type TurnTarget =
+  { readonly caseId: string; readonly seen?: SeenCase } | { readonly open: NewCase }
+
+export const UNSENT_DECISION_REASON = 'patient wrote while a decision email is unsent'
+export const CASE_CHANGED_REASON = 'the case changed while the agent read it'
+
+function changedSince(found: SupportCase, target: TurnTarget): boolean {
+  if (!('caseId' in target) || !target.seen) return false
+  return (
+    found.status !== target.seen.status ||
+    found.updatedAt.getTime() !== target.seen.updatedAt.getTime()
+  )
+}
+
+async function flagInstead(
+  found: SupportCase,
+  turn: CaseTurn,
+  reason: string,
+  tx: Db
+): Promise<RecordedTurn> {
+  const supportCase =
+    found.status === SUPPORT_CASE_STATUS.CLOSED ? await reopenClosed(found, turn.at, tx) : found
+  const inbound = await addCaseMessage({
+    ...turn.inbound,
+    caseId: supportCase.id,
+    direction: SUPPORT_MESSAGE_DIRECTION.INBOUND,
+    outcome: turn.outcome,
+    writtenBy: null,
+  })
+  const pending = await tx.rows(
+    sql`SELECT ${select(changeRequests, ['id'])} FROM change_requests WHERE ${and(sql`case_id = ${supportCase.id}`, sql`status = ${CHANGE_REQUEST_STATUS.PENDING}`)}`
+  )
+  const request =
+    pending.length > 0
+      ? null
+      : await tx.one(
+          sql`${insert(changeRequests, {
+            kind: 'REVIEW',
+            submissionId: turn.request?.submissionId ?? supportCase.submissionId,
+            proposed: turn.request ? { queued: turn.request.kind, ...turn.request.proposed } : {},
+            summary: turn.request?.summary ?? turn.inbound.subject,
+            reason,
+            caseId: supportCase.id,
+            status: CHANGE_REQUEST_STATUS.PENDING,
+            createdAt: turn.at,
+          })} RETURNING ${selectAll(changeRequests)}`
+        )
+  return {
+    supportCase,
+    inbound,
+    reply: null,
+    drafted: false,
+    request,
+    move: { kind: 'held', status: supportCase.status },
+  }
+}
 
 async function lockOrOpen(target: TurnTarget, at: Date, tx: Db): Promise<SupportCase> {
   if ('open' in target) return openSupportCase({ ...target.open, at })
@@ -337,6 +397,8 @@ export async function recordCaseTurn(target: TurnTarget, turn: CaseTurn): Promis
         move: { kind: 'held', status: found.status },
       }
     }
+    if (holdsDecisionReply(found)) return flagInstead(found, turn, UNSENT_DECISION_REASON, tx)
+    if (changedSince(found, target)) return flagInstead(found, turn, CASE_CHANGED_REASON, tx)
     const supportCase =
       found.status === SUPPORT_CASE_STATUS.CLOSED ? await reopenClosed(found, turn.at, tx) : found
     const caseId = supportCase.id

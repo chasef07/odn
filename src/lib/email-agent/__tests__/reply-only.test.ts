@@ -74,6 +74,7 @@ function submission(overrides: Partial<EmailAgentSubmission> = {}): EmailAgentSu
     maybeApprovedDays: null,
     maybeEmailSentAt: null,
     denialReason: null,
+    stripeRefundId: null,
     state: 'CA',
     notePurpose: 'work',
     firstDayOff: new Date('2026-12-01T00:00:00.000Z'),

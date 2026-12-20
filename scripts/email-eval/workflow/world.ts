@@ -73,6 +73,7 @@ function row(s: WorldSubmission, scenario: Scenario): EmailAgentSubmission {
     firstDayOff: noteDay(s.firstDayOff, s, scenario),
     lastDayOff: noteDay(s.lastDayOff, s, scenario),
     denialReason: null,
+    stripeRefundId: null,
     createdAt: instant(s.createdAt, scenario),
     state: 'CA',
     notePurpose: 'work',

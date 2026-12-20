@@ -32,7 +32,10 @@ vi.mock('@/db/support-cases', () => ({
   listCaseChangeRequests: db.listCaseChangeRequests,
 }))
 
-vi.mock('@/db/support-case-lifecycle', () => ({ recordCaseTurn: db.recordCaseTurn }))
+vi.mock('@/db/support-case-lifecycle', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/db/support-case-lifecycle')>()),
+  recordCaseTurn: db.recordCaseTurn,
+}))
 vi.mock('@/db/knowledge-gaps', () => ({ recordKnowledgeGap: db.recordKnowledgeGap }))
 vi.mock('@/db/email-agent-pause', () => ({ agentPause: db.agentPause }))
 
@@ -364,7 +367,7 @@ describe('handleCaseMessage: live', () => {
 
     expect(db.recordCaseTurn).toHaveBeenCalledTimes(1)
     expect(db.recordCaseTurn).toHaveBeenCalledWith(
-      { caseId: CASE.id },
+      { caseId: CASE.id, seen: { status: expect.any(String), updatedAt: expect.any(Date) } },
       {
         at: at(NOW),
         inbound: INBOUND,
@@ -509,7 +512,7 @@ describe('handleCaseMessage: live', () => {
     await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'live', gate: GATE })
 
     expect(db.recordCaseTurn).toHaveBeenCalledWith(
-      { caseId: CASE.id },
+      { caseId: CASE.id, seen: { status: expect.any(String), updatedAt: expect.any(Date) } },
       expect.objectContaining({ reply: null, request: null, reopen: false })
     )
   })
@@ -522,7 +525,7 @@ describe('handleCaseMessage: live', () => {
     await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'live', gate: GATE })
 
     expect(db.recordCaseTurn).toHaveBeenCalledWith(
-      { caseId: CASE.id },
+      { caseId: CASE.id, seen: { status: expect.any(String), updatedAt: expect.any(Date) } },
       expect.objectContaining({ reopen: true })
     )
   })

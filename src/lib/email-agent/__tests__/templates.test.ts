@@ -8,6 +8,7 @@ const MENTIONS_REFUND: TemplateId[] = [
   'ask_refund_reason',
   'queued_refund',
   'queued_refund_duplicate',
+  'refund_already_started',
   'request_declined',
   'employer_feedback',
   'school_feedback',

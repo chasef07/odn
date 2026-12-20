@@ -3,14 +3,22 @@
 import { revalidatePath } from 'next/cache'
 import { z } from 'zod'
 import { refundForCustomer } from '@/app/admin/_actions/shared'
+import { refundState } from '@/db/submission-lifecycle'
 import { findSubmissionById } from '@/db/submissions'
 import {
+  closeCase,
   decideChangeRequest,
   describeRefusal,
   holdsDecisionReply,
   isUndecided,
+  sendDraft,
 } from '@/db/support-case-lifecycle'
-import { findChangeRequest, findSupportCase, listCaseMessages } from '@/db/support-cases'
+import {
+  findChangeRequest,
+  findSupportCase,
+  listCaseChangeRequests,
+  listCaseMessages,
+} from '@/db/support-cases'
 import type { ChangeRequest } from '@/db/types'
 import { adminAction, type AdminSession } from '@/lib/admin-session'
 import { dateOnlyFromUtcDate, now, parseDateOnly } from '@/lib/dates'
@@ -38,8 +46,6 @@ const textSchema = z
   .max(2000, 'Keep the message under 2000 characters')
 
 export type IssueResult = { ok: true; warning: string | null } | { ok: false; error: string }
-
-type Done = { ok: true; warning: string | null } | { ok: false; error: string }
 
 export const resolveIssue = adminAction(
   async (admin, requestId: string, action: IssueAction, text = ''): Promise<IssueResult> => {
@@ -77,7 +83,10 @@ export const resolveIssue = adminAction(
       const done = effect.did ? `${effect.did}, but the request ` : 'The request '
       return { ok: false, error: `${done}was not updated: ${describeRefusal(decided.refusal)}` }
     }
-    if (!reply) return { ok: true, warning: effect.warning }
+    if (!reply) {
+      if (parsed.data === 'handled') await closeIfSettled(request.caseId, admin.email)
+      return { ok: true, warning: effect.warning }
+    }
 
     const sent = await mailCaseDraft(request.caseId, {
       at: now(),
@@ -94,6 +103,39 @@ export const resolveIssue = adminAction(
       sent.ok ? null : `Decision saved, but the email to the patient was not sent: ${sent.error}.`,
     ].filter((warning) => warning !== null)
     return { ok: true, warning: warnings.length > 0 ? warnings.join(' ') : null }
+  }
+)
+
+async function closeIfSettled(caseId: string, by: string): Promise<void> {
+  const [supportCase, requests] = await Promise.all([
+    findSupportCase(caseId),
+    listCaseChangeRequests(caseId),
+  ])
+  if (!supportCase || supportCase.draftedAt !== null || supportCase.status === 'CLOSED') return
+  if (requests.some((open) => isUndecided(open.status))) return
+  await closeCase(caseId, { at: now(), by })
+  revalidateIssue(caseId)
+}
+
+export const markDecisionReplySent = adminAction(
+  async (admin, caseId: string): Promise<IssueResult> => {
+    const supportCase = await findSupportCase(caseId)
+    if (!supportCase?.draftedAt || !supportCase.draftBody || !holdsDecisionReply(supportCase)) {
+      return { ok: false, error: 'Not updated: there is no unsent decision email on this case' }
+    }
+    const recorded = await sendDraft(caseId, {
+      at: now(),
+      draftedAt: supportCase.draftedAt,
+      from: AGENT_SENDER,
+      body: supportCase.draftBody,
+      sentBy: admin.email,
+      tag: null,
+      step: null,
+    })
+    revalidateIssue(caseId)
+    return recorded.ok
+      ? { ok: true, warning: null }
+      : { ok: false, error: `Not updated: ${describeRefusal(recorded.refusal)}` }
   }
 )
 
@@ -126,12 +168,37 @@ async function runEffect(
   request: ChangeRequest,
   admin: AdminSession
 ): Promise<Effect> {
-  if (action !== 'approve') return { ok: true, did: null, refunded: null, warning: null }
   const kind = issueKind(request.kind)
+  if (action === 'deny' && kind === 'refund' && request.submissionId) {
+    const order = await findSubmissionById(request.submissionId)
+    if (order && refundState(order.stripeRefundId) !== 'none') {
+      return {
+        ok: false,
+        error: 'This order already has a refund, so it cannot be denied. Approve to record it.',
+      }
+    }
+  }
+  if (action !== 'approve') return { ok: true, did: null, refunded: null, warning: null }
   if (kind === 'refund') {
     if (!request.submissionId) return { ok: false, error: 'No order is linked to this request' }
     const order = await findSubmissionById(request.submissionId)
     if (!order?.paymentAmount) return { ok: false, error: 'No payment is linked to this request' }
+    const state = refundState(order.stripeRefundId)
+    if (state === 'refunded') {
+      return {
+        ok: true,
+        did: null,
+        refunded: formatDollars(order.paymentAmount),
+        warning: null,
+      }
+    }
+    if (state === 'reserved') {
+      return {
+        ok: false,
+        error:
+          'A refund for this order was started but its outcome is unknown. Settle it on the order page, then decide here.',
+      }
+    }
     const refunded = await refundForCustomer(request.submissionId, admin.doctorId, now())
     if (!refunded.success) return { ok: false, error: refunded.error ?? 'The refund failed' }
     return {
@@ -143,14 +210,21 @@ async function runEffect(
   }
   if (kind === 'dates') {
     const changed = await changeDates(request)
-    return changed.ok
-      ? { ok: true, did: 'The new note was issued', refunded: null, warning: changed.warning }
-      : changed
+    if (!changed.ok) return changed
+    return {
+      ok: true,
+      did: changed.reissued ? 'The new note was issued' : null,
+      refunded: null,
+      warning: changed.warning,
+    }
   }
   return { ok: true, did: null, refunded: null, warning: null }
 }
 
-async function changeDates(request: ChangeRequest): Promise<Done> {
+type Changed =
+  { ok: true; reissued: boolean; warning: string | null } | { ok: false; error: string }
+
+async function changeDates(request: ChangeRequest): Promise<Changed> {
   if (!request.submissionId) return { ok: false, error: 'No order is linked to this request' }
   const submission = await findSubmissionById(request.submissionId)
   if (!submission) return { ok: false, error: 'The order was not found' }
@@ -161,17 +235,25 @@ async function changeDates(request: ChangeRequest): Promise<Done> {
     return { ok: false, error: 'The request has no new dates' }
   }
   if (lastDayOff < firstDayOff) return { ok: false, error: 'The last day is before the first day' }
+  const current = {
+    first: dateOnlyFromUtcDate(submission.firstDayOff),
+    last: dateOnlyFromUtcDate(submission.lastDayOff),
+  }
+  if (current.first === firstDayOff && current.last === lastDayOff) {
+    return { ok: true, reissued: false, warning: null }
+  }
   try {
     await reissueNote(
       { submissionId: submission.id, kind: 'DATES', value: { firstDayOff, lastDayOff } },
       { sendPatientEmail: deliverApprovalEmail }
     )
-    return { ok: true, warning: null }
+    return { ok: true, reissued: true, warning: null }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     if (error instanceof NoteEmailFailedError) {
       return {
         ok: true,
+        reissued: true,
         warning: `The dates changed and the new note was issued, but its email failed (${message}). Resend the note from the order page.`,
       }
     }

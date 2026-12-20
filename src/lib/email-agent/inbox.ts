@@ -46,6 +46,12 @@ const HAND_OFF_LABELS: readonly [RegExp, string][] = [
   [/^not resending the note/, 'Note not resent'],
   [/^also asks for a /, 'Also asks for something else'],
   [/^patient wrote while the case is/, 'Patient wrote while waiting on Jason'],
+  [/^duplicate charge/, 'Charged twice: check the payments'],
+  [
+    /^patient wrote while a decision email is unsent$/,
+    "Patient wrote while Jason's email is unsent",
+  ],
+  [/^the case changed while the agent read it$/, 'Case changed while the agent was reading it'],
   [/submission|denial reason|denied followup/, 'Order status needs a look'],
 ]
 

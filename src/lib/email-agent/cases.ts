@@ -1,6 +1,11 @@
 import { AGENT_SENDER, isTeamSender } from './senders'
 import { agentPause } from '@/db/email-agent-pause'
-import { recordCaseTurn, type CaseTransition, type RecordedTurn } from '@/db/support-case-lifecycle'
+import {
+  holdsDecisionReply,
+  recordCaseTurn,
+  type CaseTransition,
+  type RecordedTurn,
+} from '@/db/support-case-lifecycle'
 import { findSupportCase, listCaseChangeRequests, listCaseMessages } from '@/db/support-cases'
 import type {
   ChangeRequest,
@@ -79,7 +84,10 @@ export async function handleCaseMessage(
     deps,
     {
       ...opts,
-      acts: async () => !hold.paused && (opts.drafts === false || !hold.humanReplied),
+      acts: async () =>
+        !hold.paused &&
+        !(existing && holdsDecisionReply(existing)) &&
+        (opts.drafts === false || !hold.humanReplied),
     }
   )
 
@@ -91,7 +99,7 @@ export async function handleCaseMessage(
   const draft = draftsReply(outcome, existing, opts.drafts !== false, hold)
   const recorded = await recordCaseTurn(
     existing
-      ? { caseId: existing.id }
+      ? { caseId: existing.id, seen: { status: existing.status, updatedAt: existing.updatedAt } }
       : { open: { channel: opts.channel ?? 'EMAIL', patientEmail: sender, submissionId: null } },
     {
       at,

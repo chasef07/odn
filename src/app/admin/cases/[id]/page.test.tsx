@@ -33,6 +33,7 @@ vi.mock('@/app/admin/cases/actions', () => ({
 vi.mock('@/app/admin/changes/actions', () => ({
   resolveIssue: vi.fn(),
   retryDecisionReply: vi.fn(),
+  markDecisionReplySent: vi.fn(),
 }))
 vi.mock('@/db/support-cases', () => db)
 vi.mock('@/db/knowledge-gaps', () => ({ listKnowledgeGaps: db.listKnowledgeGaps }))

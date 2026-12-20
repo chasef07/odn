@@ -53,7 +53,9 @@ If a button fails, it says why and nothing is decided. The decision is saved onc
 button again never refunds or reissues a second time. If the decision is saved but the email does
 not go out, the button says so and stays on that request. The case still closes (or waits on the
 patient after ?), and it shows in Flagged as **Email not sent: Jason's reply** with a **Retry
-sending** button on the case page; Retry sends that same email and decides nothing again. If a date
+sending** button on the case page; Retry sends that same email and decides nothing again. If Retry says an earlier send did not finish, check Sent in Gmail; if the email is
+there, click **Mark as sent (I checked Gmail)**. If the patient writes while Jason's email is
+unsent, the agent sends nothing and the case stays in Flagged. If a date
 change issued the new note but the note's own email failed, it says so; resend the note from the
 order page.
 

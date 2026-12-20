@@ -18,6 +18,7 @@ vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: vi.fn(), push: 
 vi.mock('@/app/admin/changes/actions', () => ({
   resolveIssue: vi.fn(),
   retryDecisionReply: vi.fn(),
+  markDecisionReplySent: vi.fn(),
 }))
 vi.mock('@/db/support-cases', () => ({
   listChangeRequests: db.listChangeRequests,
@@ -139,7 +140,10 @@ describe('reviewing customer support issues one at a time', () => {
     expect(page.textContent).not.toContain('Please fix my dates.')
     const unsent = page.querySelector('section[aria-label="Email not sent"]')
     expect(unsent?.textContent).toContain("Email not sent: Jason's reply (refund declined)")
-    expect(unsent?.querySelector('button')?.textContent).toBe('Retry sending')
+    expect([...(unsent?.querySelectorAll('button') ?? [])].map((b) => b.textContent)).toEqual([
+      'Retry sending',
+      'Mark as sent (I checked Gmail)',
+    ])
     expect(page.querySelector('a[href="/admin/cases/case_decided"]')).not.toBeNull()
     expect(page.querySelector('a[href="/admin/changes/review?id=dates"]')?.textContent).toBe(
       'Next issue'

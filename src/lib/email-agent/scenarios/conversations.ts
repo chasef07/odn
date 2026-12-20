@@ -1209,7 +1209,7 @@ export const CONVERSATIONS: Conversation[] = [
   {
     id: 'refund-after-denial',
     tag: 'refund',
-    title: 'Denied patient asks for their money back; the reply does not promise it',
+    title: 'Denied patient asks for their money back; the denial already started the refund',
     patient: 'denied',
     turns: [
       {
@@ -1219,9 +1219,9 @@ export const CONVERSATIONS: Conversation[] = [
         expect: {
           tag: 'refund',
           actions: [],
-          reply: 'queued_refund',
-          queue: 'REFUND',
-          status: 'WAITING_DOCTOR',
+          reply: 'refund_already_started',
+          queue: null,
+          status: 'CLOSED',
         },
       },
     ],

@@ -134,6 +134,9 @@ Before Sunday:
 1. The token creator grant and the delegation above exist; delegation shows both scopes for client ID `102550718381982588063`.
 2. PR merged and deployed with migration `0027_add_gmail_agent.sql` applied
    (`npm run db:migrate` runs in the deploy).
+   Keep `GMAIL_AGENT_ENABLED` off across the deploy that runs migration
+   `0028_add_gmail_agent_since.sql`, and turn it on only after the new revision
+   is serving.
 3. Staging dry run on the demo mailbox with `GMAIL_AGENT_ENABLED=true`:
    - The first poll's response has `"started": true`. A 403 from `signJwt` means
      the token creator grant is missing; `unauthorized_client` from the token

@@ -64,6 +64,7 @@ export const TEMPLATE_LABELS: Record<TemplateId, string> = {
   queued_dates: 'date change passed to the doctor',
   queued_diagnosis: 'diagnosis request passed to the doctor',
   queued_refund: 'refund request passed to the doctor',
+  refund_already_started: 'refund already started',
   queued_maybe_reply: 'answer passed to the doctor',
   queued_form: 'form passed to the doctor',
   still_reviewing: 'doctor is still reviewing',

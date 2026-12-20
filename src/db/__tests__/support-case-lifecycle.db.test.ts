@@ -249,6 +249,20 @@ describe('decideChangeRequest', () => {
     })
   })
 
+  it('decides one request among requests on other cases', async () => {
+    const first = await requestIn('PENDING')
+    const target = await requestIn('PENDING')
+    const last = await requestIn('PENDING')
+
+    const decided = await decideChangeRequest('approve', target.id, { at, decidedBy: 'doc-1' })
+
+    expect(decided).toEqual({
+      ok: true,
+      value: { ...target, status: 'APPROVED', decidedBy: 'doc-1', decidedAt: at },
+    })
+    expect(await allRequests()).toEqual(expect.arrayContaining([first, last]))
+  })
+
   it('refuses a request that does not exist', async () => {
     await requestIn('PENDING')
 
@@ -1197,6 +1211,93 @@ describe('draft history and decisions', () => {
 
       expect(sent).toMatchObject({ ok: true, value: { body: 'Done.' } })
       expect(await findSupportCase(opened.id)).toMatchObject({ status: 'CLOSED', draftedAt: null })
+    })
+
+    async function closedWithUnsentDecision() {
+      const opened = await caseIn('WAITING_DOCTOR')
+      const request = await requestOn(opened.id, 'PENDING')
+      await decideChangeRequest(
+        'approve',
+        request.id,
+        { at: later, decidedBy: 'doc@example.com' },
+        { ...decisionDraft, templateId: 'decision_refund_issued' }
+      )
+      const found = await findSupportCase(opened.id)
+      if (!found) throw new Error('no case')
+      return found
+    }
+
+    it("keeps Jason's unsent decision email when the patient writes, sends nothing and flags the case", async () => {
+      const found = await closedWithUnsentDecision()
+      const sending = { ...drafting, at: latest, draft: false, step: 'awaitDoctor' as const }
+
+      const recorded = await recordCaseTurn(
+        { caseId: found.id, seen: { status: 'WAITING_DOCTOR', updatedAt: openedAt } },
+        sending
+      )
+
+      expect(recorded.reply).toBeNull()
+      expect(recorded.request).toMatchObject({
+        kind: 'REVIEW',
+        status: 'PENDING',
+        reason: 'patient wrote while a decision email is unsent',
+      })
+      expect(await findSupportCase(found.id)).toMatchObject({
+        status: 'OPEN',
+        closedAt: null,
+        draftBody: decisionDraft.body,
+        draftTemplateId: 'decision_refund_issued',
+        draftedAt: later,
+      })
+      expect(await allReplaced()).toEqual([])
+      expect((await allMessages()).map((message) => message.direction)).toEqual(['INBOUND'])
+    })
+
+    it('adds no second hand-off while one is already pending', async () => {
+      const found = await closedWithUnsentDecision()
+      await requestOn(found.id, 'PENDING')
+
+      const recorded = await recordCaseTurn(
+        { caseId: found.id },
+        { ...drafting, at: latest, draft: false }
+      )
+
+      expect(recorded.request).toBeNull()
+      expect(
+        (await allRequests()).filter((row) => row.caseId === found.id && row.status === 'PENDING')
+      ).toHaveLength(1)
+    })
+
+    it('flags instead of replying when the case changed after the agent read it', async () => {
+      const opened = await caseIn('WAITING_DOCTOR')
+      const other = await caseIn('OPEN')
+
+      const recorded = await recordCaseTurn(
+        { caseId: opened.id, seen: { status: 'OPEN', updatedAt: openedAt } },
+        { ...drafting, at: latest, draft: false }
+      )
+      const moved = await recordCaseTurn(
+        { caseId: other.id, seen: { status: 'OPEN', updatedAt: later } },
+        { ...drafting, at: latest, draft: false }
+      )
+
+      expect(recorded.reply).toBeNull()
+      expect(recorded.request?.reason).toBe('the case changed while the agent read it')
+      expect(await findSupportCase(opened.id)).toMatchObject({ status: 'WAITING_DOCTOR' })
+      expect(moved.reply).toBeNull()
+      expect(moved.request?.reason).toBe('the case changed while the agent read it')
+    })
+
+    it('replies as usual when the case is as the agent read it', async () => {
+      const opened = await caseIn('OPEN')
+
+      const recorded = await recordCaseTurn(
+        { caseId: opened.id, seen: { status: 'OPEN', updatedAt: openedAt } },
+        { ...drafting, at: latest, draft: false }
+      )
+
+      expect(recorded.reply).not.toBeNull()
+      expect(recorded.request).toBeNull()
     })
 
     it('drafts nothing when the decision is refused', async () => {

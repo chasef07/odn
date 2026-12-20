@@ -29,6 +29,7 @@ export const REPLY_EFFECT: Record<TemplateId, ReplyEffect> = {
   queued_diagnosis: 'queues',
   queued_refund: 'queues',
   queued_refund_duplicate: 'queues',
+  refund_already_started: 'resolves',
   queued_maybe_reply: 'queues',
   queued_form: 'queues',
   still_reviewing: 'resolves',

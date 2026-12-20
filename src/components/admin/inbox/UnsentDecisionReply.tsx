@@ -1,5 +1,5 @@
 import { ActionButton } from '@/components/admin/inbox/ActionButton'
-import { retryDecisionReply } from '@/app/admin/changes/actions'
+import { markDecisionReplySent, retryDecisionReply } from '@/app/admin/changes/actions'
 import { holdsDecisionReply } from '@/db/support-case-lifecycle'
 import type { SupportCase } from '@/db/types'
 import { templateLabel } from '@/lib/email-agent/labels'
@@ -27,7 +27,20 @@ export function UnsentDecisionReply({
         does not decide again.
       </p>
       <p className="mb-3 text-sm whitespace-pre-wrap">{supportCase.draftBody}</p>
-      <ActionButton label="Retry sending" action={retryDecisionReply.bind(null, supportCase.id)} />
+      <div className="flex flex-wrap gap-2">
+        <ActionButton
+          label="Retry sending"
+          action={retryDecisionReply.bind(null, supportCase.id)}
+        />
+        <ActionButton
+          label="Mark as sent (I checked Gmail)"
+          action={markDecisionReplySent.bind(null, supportCase.id)}
+        />
+      </div>
+      <p className="text-muted-foreground mt-2 text-xs">
+        If Retry says an earlier send did not finish, look in Sent in Gmail. If the email is there,
+        mark it as sent.
+      </p>
     </section>
   )
 }
