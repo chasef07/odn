@@ -1,7 +1,6 @@
 import { findSubmissionById } from '@/db/submissions'
 import { listChangeRequests } from '@/db/support-cases'
 import type { ChangeRequest, Submission } from '@/db/types'
-import { isDoctorDecision } from '@/lib/email-agent/decisions'
 
 export async function notesFor(requests: ChangeRequest[]): Promise<Map<string, Submission>> {
   const ids = [...new Set(requests.flatMap((request) => request.submissionId ?? []))]
@@ -10,5 +9,5 @@ export async function notesFor(requests: ChangeRequest[]): Promise<Map<string, S
 }
 
 export async function listSupportIssues(): Promise<ChangeRequest[]> {
-  return (await listChangeRequests('PENDING')).filter((request) => isDoctorDecision(request.kind))
+  return listChangeRequests('PENDING')
 }

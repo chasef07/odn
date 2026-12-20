@@ -59,7 +59,13 @@ beforeEach(() => {
   vi.clearAllMocks()
   db.listChangeRequests.mockImplementation(async (status: string) =>
     status === 'PENDING'
-      ? [request('dates', {}), request('handoff', { kind: 'REVIEW' })]
+      ? [
+          request('dates', {}),
+          request('handoff', {
+            kind: 'REVIEW',
+            reason: 'patient already answered ask_which_submission and is still not matched',
+          }),
+        ]
       : [request('refund', { kind: 'REFUND', status: 'NEEDS_INFO' })]
   )
   db.listDecidedChangeRequests.mockResolvedValue([
@@ -74,24 +80,27 @@ beforeEach(() => {
 })
 
 describe('Customer support issues', () => {
-  it('lists only pending doctor decisions, each with a Review link, like Pending reviews', async () => {
+  it('lists every pending decision and hand-off, each with its reason and a Review link', async () => {
     const page = await render()
 
     expect(page.querySelector('h1')?.textContent).toBe('Customer support issues')
-    expect(page.textContent).toContain('1 issue waiting on the doctor')
+    expect(page.textContent).toContain('2 issues waiting on the doctor')
     expect(
       [...page.querySelectorAll('nav[aria-label="Customer support issues tabs"] a')].map(
         (a) => a.textContent
       )
-    ).toEqual(['To decide (1)', 'Activity'])
+    ).toEqual(['To decide (2)', 'Activity'])
     const rows = [...page.querySelectorAll('tbody tr')]
-    expect(rows).toHaveLength(1)
+    expect(rows).toHaveLength(2)
     expect(rows[0].textContent).toContain('date change')
     expect(rows[0].querySelector('a')?.getAttribute('href')).toBe('/admin/changes/review?id=dates')
+    expect(rows[1].textContent).toContain('Needs a look: Patient answered, but no order matched')
+    expect(rows[1].querySelector('a')?.getAttribute('href')).toBe(
+      '/admin/changes/review?id=handoff'
+    )
     expect(page.querySelector('a[href="/admin/changes/review"]')?.textContent).toBe(
       'Review one at a time'
     )
-    expect(page.textContent).not.toContain('summary handoff')
   })
 
   it('lists decided and waiting requests on Activity, without hand-offs or buttons', async () => {
@@ -114,7 +123,7 @@ describe('Customer support issues', () => {
   })
 
   it('says when nothing waits on the doctor', async () => {
-    db.listChangeRequests.mockResolvedValue([request('handoff', { kind: 'REVIEW' })])
+    db.listChangeRequests.mockResolvedValue([])
 
     const page = await render()
 

@@ -31,7 +31,7 @@ const STANDARD_DENY_STATUSES: ReadonlySet<SubmissionStatus> = new Set([
 ])
 
 function approveChoice(
-  kind: DoctorIssueKind,
+  kind: IssueKind,
   refundLabel: string | null,
   orderStatus: SubmissionStatus | null
 ): Choice | null {
@@ -65,6 +65,11 @@ function approveChoice(
       return {
         label: 'Approve',
         explains: `Opens a box to write your answer and emails it in the patient's thread. ${CLOSES}`,
+      }
+    case 'handOff':
+      return {
+        label: 'Answer the patient',
+        explains: `Emails your answer in the patient's thread. ${CLOSES}`,
       }
   }
 }
@@ -218,22 +223,27 @@ export function SupportIssueButtons({
     )
   }
 
-  if (kind === 'handOff') {
+  if (kind === 'handOff' && open !== 'approve') {
     return (
       <div className="flex flex-col gap-2">
-        <div>
-          <Button size="sm" disabled={pending} onClick={() => run('handled')}>
+        <div className="flex gap-2">
+          <Button size="sm" disabled={pending} onClick={() => setOpen('approve')}>
+            Answer the patient
+          </Button>
+          <Button size="sm" variant="outline" disabled={pending} onClick={() => run('handled')}>
             Mark as handled
           </Button>
         </div>
-        <p className="text-muted-foreground text-xs">Sends nothing to the patient.</p>
+        <p className="text-muted-foreground text-xs">
+          Mark as handled sends nothing to the patient.
+        </p>
         {failure}
       </div>
     )
   }
 
   const approve = approveChoice(kind, refundLabel, orderStatus)
-  const deny = denyChoice(kind, usesStandardDeny)
+  const deny = denyChoice(kind === 'handOff' ? 'question' : kind, usesStandardDeny)
   const maybe = maybeChoice(usesStandardMaybe)
 
   if (open === 'confirmRefund' && approve) {

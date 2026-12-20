@@ -164,7 +164,7 @@ describe('reviewing customer support issues one at a time', () => {
   it('shows the issue, full conversation, and patient sidebar on one screen without a Case link', async () => {
     const page = await render()
 
-    expect(page.querySelector('h1')?.textContent).toBe('Customer support issue 1 of 2')
+    expect(page.querySelector('h1')?.textContent).toBe('Customer support issue 1 of 3')
     expect(page.textContent).toContain('Please fix my dates.')
     expect(page.textContent).toContain('We passed it to the doctor.')
     expect(page.querySelector('section[aria-label="Conversation"]')?.textContent).toContain(
@@ -180,7 +180,7 @@ describe('reviewing customer support issues one at a time', () => {
       'Maybe',
     ])
     expect(page.textContent).toContain('Their answer comes back to this queue.')
-    expect(page.querySelector('a[href="/admin/changes/review?id=refund"]')?.textContent).toBe(
+    expect(page.querySelector('a[href="/admin/changes/review?id=handoff"]')?.textContent).toBe(
       'Skip to next'
     )
   })
@@ -188,7 +188,7 @@ describe('reviewing customer support issues one at a time', () => {
   it('shows the Patient chart inline alongside the refund decision without an Intake form label', async () => {
     const page = await render('refund')
 
-    expect(page.querySelector('h1')?.textContent).toBe('Customer support issue 2 of 2')
+    expect(page.querySelector('h1')?.textContent).toBe('Customer support issue 3 of 3')
     expect(page.textContent).toContain('Refund request. Reason: no longer needs the note')
     expect(page.textContent).not.toContain('no_longer_needed')
     expect(page.textContent).not.toContain('{')
@@ -280,7 +280,7 @@ describe('reviewing customer support issues one at a time', () => {
   })
 
   it('says when every issue is decided', async () => {
-    db.listChangeRequests.mockResolvedValue([request('handoff', { kind: 'REVIEW' })])
+    db.listChangeRequests.mockResolvedValue([])
 
     const page = await render()
 
