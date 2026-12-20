@@ -246,7 +246,6 @@ function caseStatus(decided: Decided, queue: QueueRequest | null): PatientCaseSt
 }
 
 type Route =
-  | { kind: 'team' }
   | { kind: 'workflow'; workflow: Workflow }
   | { kind: 'pending'; workflow: Workflow }
   | { kind: 'answered'; workflow: Workflow | null }
@@ -257,12 +256,7 @@ function changesNote(tag: IntentTag): boolean {
   return isQueueTag(tag) || isReissueTag(tag) || isDateTag(tag)
 }
 
-function repliesToTeam(email: InboundEmail): boolean {
-  return (email.history ?? []).findLast((message) => message.from !== 'patient')?.from === 'team'
-}
-
 export function route(email: InboundEmail, gated: GateResult): Route {
-  if (repliesToTeam(email)) return { kind: 'team' }
   const state = email.caseState
   const caseTag = state?.tag ?? null
   if ((email.requests ?? []).some((r) => r.status === 'NEEDS_INFO')) {
@@ -342,16 +336,6 @@ async function decide(
   const classified = { safety, intent, gate: gated }
   const routed = route(email, gated)
 
-  if (routed.kind === 'team') {
-    return {
-      ...classified,
-      workflow: null,
-      extracted: null,
-      actions: [],
-      reply: null,
-      toJason: { reason: 'patient replied to a team member' },
-    }
-  }
   if (routed.kind === 'answered') {
     return {
       ...classified,

@@ -433,10 +433,16 @@ describe('importPendingEmails', () => {
       ['OUTBOUND', 'Jason: we are looking into it.'],
       ['INBOUND', 'Thanks, any news?'],
     ])
-    expect(gmail.sent).toEqual([])
-    expect(messages[1].outcome).toMatchObject({
+    expect(messages[1].outcome).not.toMatchObject({
       toJason: { reason: 'patient replied to a team member' },
     })
+    expect(models.classifyIntent).toHaveBeenCalledWith(
+      expect.objectContaining({
+        messages: expect.arrayContaining([
+          expect.objectContaining({ from: 'us', text: 'Jason: we are looking into it.' }),
+        ]),
+      })
+    )
   })
 
   it('does not send an agent reply while the agent is paused', async () => {
@@ -579,17 +585,19 @@ describe('mailTeamReply', () => {
     writtenBy: 'doctor@example.com',
   }
 
-  it('sends a team reply from Gmail and refuses the same text twice', async () => {
+  it('sends a team reply from Gmail, closes the case and sends nothing more', async () => {
     models.classifyIntent.mockResolvedValueOnce(UNSURE)
     await receive(email('m1'))
     await importPendingEmails(deps)
     const caseId = await caseOf('m1')
 
     expect(await mailTeamReply(caseId, reply, () => deps.mail)).toEqual({ ok: true })
+    expect(await findSupportCase(caseId)).toMatchObject({ status: 'CLOSED' })
     expect(await mailTeamReply(caseId, reply, () => deps.mail)).toEqual({
       ok: false,
-      error: 'Not sent again: this reply was already sent from Gmail',
+      error: 'Not sent: the case is closed',
     })
+    expect(gmail.sent.filter((sent) => sent.body === 'Sending it now.')).toHaveLength(1)
     expect(gmail.sent.at(-1)).toMatchObject({
       from: `Jason (OnlineDoctorNote) <${MAILBOX}>`,
       body: 'Sending it now.',

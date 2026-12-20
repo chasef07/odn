@@ -821,8 +821,8 @@ export const CONVERSATIONS: Conversation[] = [
   },
   {
     id: 'team-reply-goes-to-team',
-    tag: 'general_question',
-    title: 'A reply to a message a team member wrote goes to the team, not a workflow',
+    tag: 'refund',
+    title: "A reply to a team member's offer is read with the whole thread: a refund goes to Jason",
     patient: 'approved',
     turns: [
       {
@@ -839,14 +839,16 @@ export const CONVERSATIONS: Conversation[] = [
       },
       {
         subject: 'Re: Insurance',
-        body: 'It was the 3rd and the 4th. Thanks!',
+        body: 'Refund please, I no longer need the note.',
         teamReplyBefore:
-          'Hi, this is Jason from OnlineDoctorNote. Which dates did your employer ask about?',
+          'Hi, this is Jason from OnlineDoctorNote. We cannot help with insurance. Otherwise, we can issue a refund.',
+        classified: { tag: 'refund', probability: 0.99 },
+        extracted: { refundReason: 'no_longer_needed' },
         expect: {
-          tag: null,
+          tag: 'refund',
           actions: [],
-          reply: null,
-          queue: 'REVIEW',
+          reply: 'queued_refund',
+          queue: 'REFUND',
           status: 'WAITING_DOCTOR',
         },
       },
@@ -1700,7 +1702,7 @@ export const CONVERSATIONS: Conversation[] = [
   {
     id: 'team-question-date-answer',
     tag: 'dates_wrong',
-    title: "Dates that answer a team member's question go to the team, not the dates workflow",
+    title: "Dates that answer a team member's question go to Jason as a date change",
     patient: 'approved',
     turns: [
       {
@@ -1720,10 +1722,10 @@ export const CONVERSATIONS: Conversation[] = [
         teamReplyBefore: 'Hi, this is Jason. Which days were you actually out of work?',
         extracted: { firstDay: '{daysAgo:2}', lastDay: '{daysAgo:1}' },
         expect: {
-          tag: null,
+          tag: 'dates_wrong',
           actions: [],
-          reply: null,
-          queue: 'REVIEW',
+          reply: 'queued_dates',
+          queue: 'DATES',
           status: 'WAITING_DOCTOR',
         },
       },
