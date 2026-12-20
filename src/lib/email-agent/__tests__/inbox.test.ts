@@ -96,6 +96,40 @@ describe('bucketActive', () => {
     expect(waitingOnJason(cases)).toHaveLength(5)
   })
 
+  it("puts a closed case with Jason's unsent reply in Flagged, after urgent cases and before older flags", () => {
+    const unsent = found('unsent', {
+      status: 'CLOSED',
+      closedAt: t(30),
+      updatedAt: t(30),
+      draftSubject: 'Re: dates',
+      draftBody: 'Unfortunately the doctor is not able to change the dates.',
+      draftedAt: t(30),
+      draftTemplateId: 'decision_dates_declined',
+    })
+    const cases = [
+      found('older', { draftedAt: t(2), draftTemplateId: 'ask_reference' }),
+      unsent,
+      found('urgent', { lastOutcome: handedOff('emergency') }),
+      found('decisionToo', {
+        ...unsent,
+        id: 'decisionToo',
+        status: 'WAITING_DOCTOR',
+        closedAt: null,
+        decisions: 1,
+        oldestDecisionAt: t(40),
+      }),
+    ]
+
+    expect(bucketActive(cases).flagged.map((c) => c.id)).toEqual([
+      'urgent',
+      'unsent',
+      'decisionToo',
+      'older',
+    ])
+    expect(caseLine(unsent)).toBe("Email not sent: Jason's reply (dates cannot change)")
+    expect(caseLine(cases[3])).toBe("Email not sent: Jason's reply (dates cannot change)")
+  })
+
   it('waits from the oldest decision, else the draft, else the last update', () => {
     expect(waitingSince(found('a', { oldestDecisionAt: t(2), draftedAt: t(3) }))).toEqual(t(2))
     expect(waitingSince(found('a', { draftedAt: t(3) }))).toEqual(t(3))

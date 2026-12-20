@@ -82,15 +82,15 @@ export function caseLine(
   >
 ): string {
   const outcome = record(found.lastOutcome)
+  if (holdsUnsentDecision(found)) {
+    const label = templateLabel(found.draftTemplateId)
+    return label ? `Email not sent: Jason's reply (${label})` : "Email not sent: Jason's reply"
+  }
   if (found.decisions > 0) {
     const kind = kindLabel(record(outcome?.queue)?.kind)
     return kind && kind !== REQUEST_KIND_LABELS.REVIEW
       ? `Waiting on your decision: ${kind}`
       : 'Waiting on your decision'
-  }
-  if (found.draftedAt && found.draftTemplateId?.startsWith(DECISION_REPLY_PREFIX)) {
-    const label = templateLabel(found.draftTemplateId)
-    return label ? `Email not sent: Jason's reply (${label})` : "Email not sent: Jason's reply"
   }
   const reason =
     (found.status === 'WAITING_PATIENT' ? null : handOffReason(found)) ?? found.reviewReason
@@ -132,13 +132,23 @@ export function waitingSince(found: InboxCase): Date {
   return found.oldestDecisionAt ?? found.draftedAt ?? found.updatedAt
 }
 
+export function holdsUnsentDecision(
+  found: Pick<InboxCase, 'draftedAt' | 'draftTemplateId'>
+): boolean {
+  return (
+    found.draftedAt !== null && found.draftTemplateId?.startsWith(DECISION_REPLY_PREFIX) === true
+  )
+}
+
 function byUrgencyThenWait(a: InboxCase, b: InboxCase): number {
   const urgent = Number(isUrgent(b)) - Number(isUrgent(a))
-  return urgent !== 0 ? urgent : waitingSince(a).getTime() - waitingSince(b).getTime()
+  if (urgent !== 0) return urgent
+  const unsent = Number(holdsUnsentDecision(b)) - Number(holdsUnsentDecision(a))
+  return unsent !== 0 ? unsent : waitingSince(a).getTime() - waitingSince(b).getTime()
 }
 
 export function isFlagged(found: InboxCase): boolean {
-  if (isUrgent(found)) return true
+  if (isUrgent(found) || holdsUnsentDecision(found)) return true
   if (found.decisions > 0) return false
   if (found.handOffs > 0 || found.draftedAt !== null) return true
   if (found.status === 'NEEDS_HUMAN') return true
