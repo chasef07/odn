@@ -1,5 +1,12 @@
 # Changelog
 
+## [7.2.0](https://github.com/chasef07/odn/compare/v7.1.0...v7.2.0) (2026-12-20)
+
+
+### Features
+
+* **admin:** inline note actions, unified Approve/Deny/Maybe, and auto-close cases ([#149](https://github.com/chasef07/odn/issues/149)) ([46001c1](https://github.com/chasef07/odn/commit/46001c113a585346395634bc0b26253184e7b800))
+
 ## [7.1.0](https://github.com/chasef07/odn/compare/v7.0.0...v7.1.0) (2026-12-20)
 
 
