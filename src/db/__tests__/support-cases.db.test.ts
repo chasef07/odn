@@ -228,7 +228,7 @@ describe('listReplacedDrafts', () => {
 })
 
 describe('listOpenChangeRequestsForSubmission and listOpenCasesForSubmission', () => {
-  it('lists only undecided change requests and open cases linked to a submission', async () => {
+  it('lists only undecided change requests and open cases linked to a submission, oldest first', async () => {
     const subA = await seedSubmission(
       { status: SubmissionStatus.APPROVED, refund: 'none' },
       { email: 'a@example.com' }
@@ -237,11 +237,19 @@ describe('listOpenChangeRequestsForSubmission and listOpenCasesForSubmission', (
       { status: SubmissionStatus.APPROVED, refund: 'none' },
       { email: 'b@example.com' }
     )
-    const openA = await openSupportCase({
+    const earlier = new Date(at.getTime() + 60_000)
+    const later = new Date(at.getTime() + 120_000)
+    const openLaterA = await openSupportCase({
       channel: 'PLAYGROUND',
       patientEmail: 'a@example.com',
       submissionId: subA.id,
-      at,
+      at: later,
+    })
+    const openEarlyA = await openSupportCase({
+      channel: 'PLAYGROUND',
+      patientEmail: 'a@example.com',
+      submissionId: subA.id,
+      at: earlier,
     })
     const closedA = await openSupportCase({
       channel: 'PLAYGROUND',
@@ -260,7 +268,8 @@ describe('listOpenChangeRequestsForSubmission and listOpenCasesForSubmission', (
     const insertForSub = async (
       caseId: string,
       submissionId: string,
-      status: ChangeRequestStatus
+      status: ChangeRequestStatus,
+      createdAt: Date
     ) => {
       const row = await db.one(
         sql`${insert(changeRequests, {
@@ -271,19 +280,20 @@ describe('listOpenChangeRequestsForSubmission and listOpenCasesForSubmission', (
           summary: `${status}`,
           reason: 'r',
           status,
-          createdAt: at,
+          createdAt,
         })} RETURNING ${selectAll(changeRequests)}`
       )
       if (!row) throw new Error('no change request')
       return row
     }
 
-    const pending = await insertForSub(openA.id, subA.id, 'PENDING')
-    const needsInfo = await insertForSub(openA.id, subA.id, 'NEEDS_INFO')
-    await insertForSub(openA.id, subA.id, 'APPROVED')
-    await insertForSub(openA.id, subB.id, 'PENDING')
+    const needsInfo = await insertForSub(openEarlyA.id, subA.id, 'NEEDS_INFO', later)
+    const pending = await insertForSub(openEarlyA.id, subA.id, 'PENDING', earlier)
+    await insertForSub(openEarlyA.id, subA.id, 'APPROVED', at)
+    await insertForSub(openEarlyA.id, subA.id, 'DECLINED', at)
+    await insertForSub(openEarlyA.id, subB.id, 'PENDING', at)
 
     expect(await listOpenChangeRequestsForSubmission(subA.id)).toEqual([pending, needsInfo])
-    expect(await listOpenCasesForSubmission(subA.id)).toEqual([openA])
+    expect(await listOpenCasesForSubmission(subA.id)).toEqual([openEarlyA, openLaterA])
   })
 })
