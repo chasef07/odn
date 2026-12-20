@@ -6,6 +6,7 @@ import type { GmailMailbox } from '@/lib/env'
 const GMAIL_API = 'https://gmail.googleapis.com/gmail/v1/users/me'
 const READ_SCOPE = 'https://www.googleapis.com/auth/gmail.readonly'
 const SEND_SCOPE = 'https://www.googleapis.com/auth/gmail.send'
+const MODIFY_SCOPE = 'https://www.googleapis.com/auth/gmail.modify'
 export const SEND_KEY_HEADER = 'X-ODN-Send-Key'
 const GMAIL_TIMEOUT_MS = 15_000
 const IAM_CREDENTIALS = 'https://iamcredentials.googleapis.com/v1/projects/-/serviceAccounts'
@@ -50,6 +51,7 @@ export type GmailClient = {
   getMessage(id: string): Promise<GmailEmail | null>
   getThread(threadId: string): Promise<GmailEmail[]>
   send(reply: GmailReply): Promise<GmailSent>
+  markThreadRead(threadId: string): Promise<void>
 }
 
 type MessagePart = {
@@ -146,6 +148,7 @@ export function delegatedToken(account: GmailMailbox, scope: string): () => Prom
 export function gmailClient(account: GmailMailbox): GmailClient {
   const reader = delegatedToken(account, READ_SCOPE)
   const sender = delegatedToken(account, SEND_SCOPE)
+  const modifier = delegatedToken(account, MODIFY_SCOPE)
 
   async function call(
     token: () => Promise<string>,
@@ -232,6 +235,19 @@ export function gmailClient(account: GmailMailbox): GmailClient {
       }
       const sent = (await response.json()) as GmailSent
       return { id: sent.id, threadId: sent.threadId }
+    },
+
+    async markThreadRead(threadId) {
+      const response = await call(modifier, `/threads/${encodeURIComponent(threadId)}/modify`, {
+        method: 'POST',
+        body: JSON.stringify({ removeLabelIds: ['UNREAD'] }),
+      })
+      if (!response.ok) {
+        const detail = await response.text().catch(() => '')
+        throw new Error(
+          `Gmail markThreadRead ${threadId} failed with HTTP ${response.status}: ${detail}`
+        )
+      }
     },
   }
 }

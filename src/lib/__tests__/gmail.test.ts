@@ -417,4 +417,24 @@ describe('gmailClient', () => {
       'https://gmail.googleapis.com/gmail/v1/users/me/threads/thread_1?format=full'
     )
   })
+
+  it('marks a thread read with the modify scope', async () => {
+    gmailReplies.push(json(200, { id: 'thread_1' }))
+
+    await gmailClient(account).markThreadRead('thread_1')
+
+    const [url, init] = gmailCalls()[0]
+    expect(url).toBe('https://gmail.googleapis.com/gmail/v1/users/me/threads/thread_1/modify')
+    expect(init.method).toBe('POST')
+    expect(JSON.parse(String(init.body))).toEqual({ removeLabelIds: ['UNREAD'] })
+    expect(init.headers).toMatchObject({ authorization: 'Bearer token:gmail.modify' })
+  })
+
+  it('throws when marking a thread read fails', async () => {
+    gmailReplies.push(json(403, { error: 'forbidden' }))
+
+    await expect(gmailClient(account).markThreadRead('thread_1')).rejects.toThrow(
+      /markThreadRead thread_1 failed with HTTP 403/
+    )
+  })
 })
