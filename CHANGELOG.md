@@ -1,5 +1,12 @@
 # Changelog
 
+## [7.4.0](https://github.com/chasef07/odn/compare/v7.3.0...v7.4.0) (2026-12-20)
+
+
+### Features
+
+* **email-agent:** customer-service wording, Tahoma HTML replies, after-hours notice ([#155](https://github.com/chasef07/odn/issues/155)) ([0c4e5b1](https://github.com/chasef07/odn/commit/0c4e5b108daa563948887f3358923211da5035ad))
+
 ## [7.3.0](https://github.com/chasef07/odn/compare/v7.2.0...v7.3.0) (2026-12-20)
 
 
