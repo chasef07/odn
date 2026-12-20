@@ -55,7 +55,7 @@ Across all threads: 285 auto (28%), 573 need a queue item for Jason (55%), 178 n
 | Launch mode    | Live, auto-send, no draft mode. A reply the agent is confident in sends at once. When it is unsure it sends nothing and the case goes to **Flagged** for Acuity. The global pause holds every automatic send; the case goes to Flagged.                                                                                 |
 | Support cases  | Email and SMS share one support case model.                                                                                                                                                                                                                                                                             |
 | Approver       | Jason is the only approver. Refunds and date changes always wait for him in **Customer support issues**; the agent never offers or promises either. It collects what he needs and queues the request.                                                                                                                   |
-| Hours          | Support runs 24/7. The agent replies at any hour and never adds an offline line.                                                                                                                                                                                                                                        |
+| Hours          | Support runs 24/7. The agent replies at any hour; between midnight and 7am ET its reply opens with an after-hours notice.                                                                                                                                                                                               |
 | Agent scope    | Approved FAQs plus approved workflows. Anything else is flagged for a human.                                                                                                                                                                                                                                            |
 | SMS            | Stays the existing menu bot. We only add what the client spec asks: linking SMS and email cases, and closing one when the other resolves.                                                                                                                                                                               |
 | Under 18       | A note for a minor is reissued in the parent or guardian format once the guardian authorizes.                                                                                                                                                                                                                           |
@@ -162,7 +162,11 @@ Twenty-one options is a lot for one `choice`. If the test on last week's labels 
 
 ### Hours and sending
 
-Support runs 24/7, so there are no business hours and no offline line. The agent sends a reply at once when it is confident: note status and resends, knowledge-base answers, workflow questions and templates, acknowledgements of a queued request, and the emergency reply. It sends nothing, and the case goes to **Flagged**, when it is unsure or nothing fits: a hand-off, a clarifying question after an unsure classification, an action it did not run, a case someone on the team has written on or taken over. The reply it would have written is kept on the case as a note only the team sees, never called a draft. The global **Pause the agent** button holds every automatic send, the emergency reply included. `draftsReply` in `src/lib/email-agent/cases.ts` is the one rule.
+Support runs 24/7. The agent sends a reply at once when it is confident: note status and resends, knowledge-base answers, workflow questions and templates, acknowledgements of a queued request, and the emergency reply. It sends nothing, and the case goes to **Flagged**, when it is unsure or nothing fits: a hand-off, a clarifying question after an unsure classification, an action it did not run, a case someone on the team has written on or taken over. The reply it would have written is kept on the case as a note only the team sees, never called a draft. The global **Pause the agent** button holds every automatic send, the emergency reply included. `draftsReply` in `src/lib/email-agent/cases.ts` is the one rule.
+
+Between midnight and 7am ET (`isAfterHoursET` in `src/lib/dates.ts`) every reply the agent sends at once, except the emergency reply, opens with an after-hours notice under the greeting and then answers in full, exactly as by day. A reply that waits on Jason opens with Jason's own wording (the message will be addressed as soon as the team is available); any other says we're happy to help right away. Spanish replies get the notice in Spanish. Held drafts, Jason's decisions and team replies get no notice. `replyToSend` in `src/lib/email-agent/cases.ts` is the one rule.
+
+Every Gmail reply carries a plain text part and an HTML part in Tahoma that keeps the same lines: one blank line between paragraphs, none inside one (`replyMime` in `src/lib/gmail.ts`). Replies to the patient speak as customer service: the `decision_` templates never say the doctor reviewed the message, and Jason's typed answer is sent as he wrote it.
 
 A closed case reopens only when the patient asks for something, such as "still waiting" or a new request. When the decision model reads the new message as only a thank-you or an acknowledgement (`ACKNOWLEDGEMENT_QUESTION`, at or above `ACKNOWLEDGES_THRESHOLD` in `src/lib/email-agent/pipeline.ts`), the message is recorded, nothing is sent, and the case stays closed.
 
@@ -200,7 +204,7 @@ A closed case reopens only when the patient asks for something, such as "still w
 Jason decides each queued item on **Customer support issues** (`/admin/changes`), which works like the pending review queue: a list with a **Review** button per request, and a one-at-a-time screen (`/admin/changes/review`). On arrival the agent has already sent the holding reply. Each request offers ✓, ✗ and ?, with what each does written beside it. ✓ and ✗ send exactly one email in the patient's original Gmail thread, through the normal send path, and then close the case:
 
 - Refund: ✓ **Refund $<amount> and email patient** asks to confirm the amount, then refunds through the existing Stripe refund path (`denyAndRefund`, reason `Refund (Customer)`, which voids the note) without the separate refund-processed email or text, and sends "we have issued a refund of $<amount>". ✗ **Deny and email patient** sends the refund-declined template.
-- Date change or extension: ✓ **Change dates and send new note** reissues the note with the new dates (new MRN and QR code, old one revoked, the new note emailed as every reissue is), then sends "The doctor is sending an updated note now." ✗ **Deny and email patient** sends the dates-declined template.
+- Date change or extension: ✓ **Change dates and send new note** reissues the note with the new dates (new MRN and QR code, old one revoked, the new note emailed as every reissue is), then sends "We're sending your updated note now." ✗ **Deny and email patient** sends the dates-declined template.
 - Question for the doctor (diagnosis, an answer to his maybe question, a form): ✓ Jason types an answer and it is sent. ✗ **Decline and email patient** sends the question-declined template.
 - ? **Ask patient for more info** opens a prewritten message Jason can edit, emails it, and the case waits on the patient.
 
@@ -332,7 +336,7 @@ Launch status (2026-12-20): #137, #141, #144 and #145 (Gmail import and send, th
 - Q3. Forms: which form types besides Amazon? Which get the "cannot assist" reply? Should we prefill them? Who sends the completed form to the employer, and how?
 - Q4. Missing templates: duplicate submission, Stripe receipt, flag acknowledgement. Templates we wrote where the doc has none are assumed correct for V1 (Kyle, 2026-12-18); the emergency reply uses the doc's ER and 988 wording.
 - Q5. Emergencies: the patient gets the safety reply automatically. Who on the team is alerted, how, and after hours?
-- Q6. Business hours: resolved, support runs 24/7.
+- Q6. Business hours: resolved, support runs 24/7, with an after-hours notice from midnight to 7am ET.
 - Q7. The accuracy bar before a workflow goes live.
 - Q8. MAYBE reminders every 24 hours: is there a limit, or do they stop after some days?
 
@@ -343,7 +347,7 @@ Launch status (2026-12-20): #137, #141, #144 and #145 (Gmail import and send, th
 - [ ] A demo Gmail inbox for staging, so no patient email reaches the staging database.
 - [x] A Telnyx inference key on this machine for local evals.
 - [x] Confirmation that the Telnyx BAA covers the inference API, not only voice and SMS.
-- [x] Business hours: 24/7.
+- [x] Business hours: 24/7, after-hours notice midnight to 7am ET.
 - [ ] Client answers to section 12.
 - [ ] CTO review of sections 5 and 8.
 

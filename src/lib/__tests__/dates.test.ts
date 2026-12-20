@@ -13,6 +13,7 @@ import {
   formatInstantET,
   formatInstantETStamp,
   hourET,
+  isAfterHoursET,
   inclusiveDayCount,
   instantOf,
   nextHourET,
@@ -188,6 +189,19 @@ describe('hourET', () => {
     expect(hourET(at('2026-07-01T11:00:00Z'))).toBe(7)
     expect(hourET(at('2026-11-01T05:30:00Z'))).toBe(1)
     expect(hourET(at('2026-11-01T06:30:00Z'))).toBe(1)
+  })
+})
+
+describe('isAfterHoursET', () => {
+  it('is true from midnight until 7am on the business clock, in winter and summer', () => {
+    expect(isAfterHoursET(at('2026-11-19T04:59:59Z'))).toBe(false)
+    expect(isAfterHoursET(at('2026-11-19T05:00:00Z'))).toBe(true)
+    expect(isAfterHoursET(at('2026-11-19T11:59:59Z'))).toBe(true)
+    expect(isAfterHoursET(at('2026-11-19T12:00:00Z'))).toBe(false)
+    expect(isAfterHoursET(at('2026-07-01T03:59:59Z'))).toBe(false)
+    expect(isAfterHoursET(at('2026-07-01T04:00:00Z'))).toBe(true)
+    expect(isAfterHoursET(at('2026-07-01T10:59:59Z'))).toBe(true)
+    expect(isAfterHoursET(at('2026-07-01T11:00:00Z'))).toBe(false)
   })
 })
 

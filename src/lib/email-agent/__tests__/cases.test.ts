@@ -10,11 +10,13 @@ import {
   draftsReply,
   handleCaseMessage,
   humanReplied,
+  replyToSend,
   toHistory,
   type CaseMessage,
 } from '../cases'
 import { NO_DETAILS } from '../extract-request'
-import type { TemplateId } from '../templates'
+import { renderTemplate, withAfterHoursNotice, type TemplateId } from '../templates'
+import { patientMessagesAfter, timesSent } from '../workflows/queue'
 import type { Outcome, WorkflowDeps } from '../types'
 
 const db = vi.hoisted(() => ({
@@ -571,6 +573,55 @@ describe('handleCaseMessage: live', () => {
   })
 })
 
+describe('after-hours notice', () => {
+  const NIGHT = '2026-12-07T08:00:00.000Z'
+  const ANSWERED =
+    "Thank you for your email. You have reached us outside of our regular business hours, but we're happy to help right away."
+  const QUEUED =
+    'Thank you for your email. You have reached us outside of our regular business hours. Your message has been received and will be addressed as soon as our team is available.\n\nWe appreciate your patience and understanding.'
+
+  function opened(text: string, notice: string): string {
+    return text.replace('Hi there,\n\n', `Hi there,\n\n${notice}\n\n`)
+  }
+
+  it('opens a reply the agent sends at 3am ET with the notice and still sends the full answer', async () => {
+    const deps = fakeDeps()
+    deps.now.mockReturnValue(at(NIGHT))
+    await handleCaseMessage(null, MESSAGE, deps, { mode: 'live', gate: GATE })
+
+    const write = db.recordCaseTurn.mock.calls.at(-1)?.[1]
+    expect(write).toMatchObject({ draft: false, step: 'awaitPatient' })
+    expect(write.reply.body).toBe(opened(renderTemplate('ask_reference').text, ANSWERED))
+    expect(write.outcome.reply.text).toBe(renderTemplate('ask_reference').text)
+  })
+
+  it('tells a patient whose request waits on Jason that the team follows up when back', () => {
+    const night = at(NIGHT)
+    const queued = renderTemplate('queued_refund')
+    expect(replyToSend(queued, { at: night, draft: false, queued: false }).text).toBe(
+      opened(queued.text, QUEUED)
+    )
+    const asked = renderTemplate('ask_reference')
+    expect(replyToSend(asked, { at: night, draft: false, queued: true }).text).toBe(
+      opened(asked.text, QUEUED)
+    )
+    const answered = renderTemplate('note_resent', { email: SENDER })
+    expect(replyToSend(answered, { at: night, draft: false, queued: false }).text).toBe(
+      opened(answered.text, ANSWERED)
+    )
+  })
+
+  it('leaves daytime replies, drafts a person sends later, and the emergency reply unchanged', () => {
+    const reply = renderTemplate('note_resent', { email: SENDER })
+    const emergency = renderTemplate('emergency')
+    expect(
+      replyToSend(reply, { at: at('2026-12-07T12:00:00.000Z'), draft: false, queued: false })
+    ).toBe(reply)
+    expect(replyToSend(reply, { at: at(NIGHT), draft: true, queued: false })).toBe(reply)
+    expect(replyToSend(emergency, { at: at(NIGHT), draft: false, queued: true })).toBe(emergency)
+  })
+})
+
 describe('handleCaseMessage: refusals before the agent runs', () => {
   it('refuses a missing or mismatched-sender case without running the agent', async () => {
     const cases = [
@@ -606,6 +657,27 @@ describe('toHistory', () => {
       const [message] = toHistory([stored({ direction: 'OUTBOUND', from })])
       expect(message.from).toBe(who)
     }
+  })
+  it('reads an agent reply sent after hours as the plain template, so the workflows still find it', () => {
+    const asked = renderTemplate('diagnosis_privacy')
+    const history = toHistory([
+      stored({
+        id: 'm2',
+        direction: 'OUTBOUND',
+        from: AGENT_SENDER,
+        body: withAfterHoursNotice(asked, 'answered').text,
+        sentAt: at('2026-12-07T08:00:00.000Z'),
+      }),
+      stored({ id: 'm3', body: 'Yes, please add it.', sentAt: at('2026-12-07T15:00:00.000Z') }),
+    ])
+    expect(history[0].text).toBe(asked.text)
+
+    const email = { ...MESSAGE, history }
+    expect(timesSent(email, 'diagnosis_privacy')).toBe(1)
+    expect(patientMessagesAfter(email, 'diagnosis_privacy')).toEqual([
+      { text: 'Yes, please add it.', sentAt: '2026-12-07T15:00:00.000Z' },
+      { text: MESSAGE.bodyText, sentAt: MESSAGE.receivedAt },
+    ])
   })
 })
 

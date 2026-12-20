@@ -67,7 +67,7 @@ describe('support issue decisions', () => {
 
   it('emails the agreed wording for each action and skips extra replies when a note email goes out', () => {
     expect(issueReply('REFUND', 'approve', '', '$24.95')?.text).toContain(
-      'we have issued a refund of $24.95'
+      'We have issued a refund of $24.95'
     )
     expect(() => issueReply('REFUND', 'approve', '')).toThrow('amount')
     expect(issueReply('DATES', 'approve', '')).toBeNull()
@@ -99,6 +99,9 @@ describe('support issue decisions', () => {
     expect(defaultDeclineText('DIAGNOSIS')).toMatch(/already reached the limit/)
     expect(defaultDeclineText('REFUND')).toMatch(/not able to issue a refund/)
     expect(defaultDeclineText('FORM')).toMatch(/not able to help/)
+    for (const kind of ['REFUND', 'FORM', 'REVIEW'] as const) {
+      expect(defaultDeclineText(kind)).not.toMatch(/doctor/i)
+    }
   })
 
   it('formats cents as dollars', () => {

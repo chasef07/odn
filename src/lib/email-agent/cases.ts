@@ -15,11 +15,17 @@ import type {
   SupportCaseMessage,
 } from '@/db/types'
 import { recordKnowledgeGap } from '@/db/knowledge-gaps'
-import { parseInstant } from '@/lib/dates'
+import { isAfterHoursET, parseInstant, type Instant } from '@/lib/dates'
 import { INTENT_TAGS, type GateConfig, type IntentTag } from '@/lib/email-agent/classify'
 import { processEmail } from './pipeline'
-import { stepAfterReply } from './reply-effects'
-import { TEMPLATES, type TemplateId } from './templates'
+import { REPLY_EFFECT, stepAfterReply } from './reply-effects'
+import {
+  TEMPLATES,
+  withAfterHoursNotice,
+  withoutAfterHoursNotice,
+  type Reply,
+  type TemplateId,
+} from './templates'
 import type {
   CaseRequest,
   CaseState,
@@ -110,7 +116,7 @@ export async function handleCaseMessage(
       reply: outcome.reply && {
         from: AGENT_SENDER,
         subject: replySubject(message.subject),
-        body: outcome.reply.text,
+        body: replyToSend(outcome.reply, { at, draft, queued: request !== null }).text,
         sentAt: at,
         templateId: outcome.reply.templateId,
       },
@@ -157,6 +163,15 @@ export function caseStep(outcome: Outcome, drafted: boolean): CaseTransition {
 
 export type Hold = { paused: boolean; humanReplied: boolean }
 
+export function replyToSend(
+  reply: Reply,
+  opts: { at: Instant; draft: boolean; queued: boolean }
+): Reply {
+  if (opts.draft || reply.templateId === 'emergency' || !isAfterHoursET(opts.at)) return reply
+  const queued = opts.queued || REPLY_EFFECT[reply.templateId] === 'queues'
+  return withAfterHoursNotice(reply, queued ? 'queued' : 'answered')
+}
+
 export function humanReplied(messages: SupportCaseMessage[]): boolean {
   return messages.some((message) => message.direction === 'OUTBOUND' && isTeamSender(message.from))
 }
@@ -193,7 +208,7 @@ export function toHistory(messages: SupportCaseMessage[]): HistoryMessage[] {
         }
       : {
           from: isTeamSender(message.from) ? 'team' : 'us',
-          text: message.body,
+          text: withoutAfterHoursNotice(message.body),
           sentAt: message.sentAt.toISOString(),
         }
   )
