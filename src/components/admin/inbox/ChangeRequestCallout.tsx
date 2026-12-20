@@ -122,14 +122,12 @@ export function ChangeRequestCallout({
   request,
   note,
   patientMessage = null,
-  showCaseLink = false,
   nextHref = null,
   actions,
 }: {
   request: ChangeRequest
   note: IssueOrder | null
   patientMessage?: string | null
-  showCaseLink?: boolean
   nextHref?: string | null
   actions?: ReactNode
 }) {
@@ -211,18 +209,13 @@ export function ChangeRequestCallout({
           </tbody>
         </table>
       )}
-      <div className="mb-3 flex flex-wrap gap-4 text-sm">
-        {request.submissionId && (
+      {request.submissionId && (
+        <div className="mb-3 flex flex-wrap gap-4 text-sm">
           <Link href={`/admin/search/${request.submissionId}`} className="underline">
-            Intake form
+            Patient chart
           </Link>
-        )}
-        {showCaseLink && (
-          <Link href={`/admin/cases/${request.caseId}`} className="underline">
-            Case
-          </Link>
-        )}
-      </div>
+        </div>
+      )}
       {actions ?? (
         <SupportIssueButtons
           key={request.id}

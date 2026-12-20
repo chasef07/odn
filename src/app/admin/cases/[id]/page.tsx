@@ -2,7 +2,7 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { AdminPageShell } from '@/components/admin/AdminPageShell'
 import { ActionButton } from '@/components/admin/inbox/ActionButton'
-import { AgentDetails } from '@/components/admin/inbox/AgentDetails'
+import { MessageItem } from '@/components/admin/inbox/CaseConversation'
 import { CaseReplyBox } from '@/components/admin/inbox/CaseReplyBox'
 import { ChangeRequestCallout } from '@/components/admin/inbox/ChangeRequestCallout'
 import { CloseCaseButton, type OtherTicket } from '@/components/admin/inbox/CloseCaseButton'
@@ -12,7 +12,7 @@ import { UnsentDecisionReply } from '@/components/admin/inbox/UnsentDecisionRepl
 import { agentPause } from '@/db/email-agent-pause'
 import { listKnowledgeGaps } from '@/db/knowledge-gaps'
 import { loadPatientPanel, type PatientPanel as Panel } from '@/db/patient-panel'
-import { DECISION_REPLY_PREFIX, holdsDecisionReply, isUndecided } from '@/db/support-case-lifecycle'
+import { holdsDecisionReply, isUndecided } from '@/db/support-case-lifecycle'
 import {
   findSupportCase,
   listCaseChangeRequests,
@@ -20,11 +20,11 @@ import {
   listReplacedDrafts,
 } from '@/db/support-cases'
 import { notesFor } from '@/components/admin/inbox/notes'
-import type { ReplacedDraft, SupportCaseMessage } from '@/db/types'
+import type { ReplacedDraft } from '@/db/types'
 import { moveCase, resolveGap } from '@/app/admin/cases/actions'
 import { requireAdminSession } from '@/lib/admin-session'
 import { formatInstantET, instantOf } from '@/lib/dates'
-import { AGENT_SENDER, RECORDED_SENDER, replySubject } from '@/lib/email-agent/cases'
+import { replySubject } from '@/lib/email-agent/cases'
 import { plannedActions, storedOutcome } from '@/lib/email-agent/inbox'
 import { isDoctorDecision } from '@/lib/email-agent/decisions'
 import {
@@ -276,35 +276,4 @@ function otherTickets(panel: Panel, caseId: string): OtherTicket[] {
       label: `Text ticket (${SMS_STATUS_LABELS[ticket.status].toLowerCase()}), ${formatInstantET(instantOf(ticket.createdAt), { includeYear: false })}`,
     })),
   ]
-}
-
-function author(message: SupportCaseMessage): string {
-  if (message.direction === 'INBOUND') return 'Patient'
-  if (message.templateId?.startsWith(DECISION_REPLY_PREFIX))
-    return message.writtenBy
-      ? `Doctor's decision, edited by ${message.writtenBy}`
-      : "Doctor's decision"
-  if (message.from === AGENT_SENDER)
-    return message.writtenBy ? `Agent, edited by ${message.writtenBy}` : 'Agent'
-  if (message.from === RECORDED_SENDER) return 'Agent (recorded email)'
-  return message.writtenBy ? `Team (${message.writtenBy})` : 'Team'
-}
-
-function MessageItem({ message }: { message: SupportCaseMessage }) {
-  const outcome = storedOutcome(message.outcome)
-  return (
-    <li
-      className={`rounded-lg border p-4 shadow-sm ${
-        message.direction === 'INBOUND' ? 'bg-white' : 'bg-blue-50'
-      }`}
-    >
-      <div className="text-muted-foreground mb-1 flex flex-wrap gap-2 text-xs">
-        <span className="font-medium text-gray-900">{author(message)}</span>
-        <span>{formatInstantET(instantOf(message.sentAt))}</span>
-      </div>
-      <p className="mb-1 text-sm font-medium">{message.subject}</p>
-      <p className="text-sm whitespace-pre-wrap">{message.body}</p>
-      {outcome && <AgentDetails outcome={outcome} />}
-    </li>
-  )
 }

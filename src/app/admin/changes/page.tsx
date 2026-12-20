@@ -188,8 +188,8 @@ function ActivityList({ requests }: { requests: ChangeRequest[] }) {
           <span className="text-muted-foreground">
             {formatInstantET(instantOf(request.decidedAt ?? request.createdAt))}
           </span>
-          <Link href={`/admin/cases/${request.caseId}`} className="underline">
-            Case
+          <Link href={`/admin/changes/review?id=${request.id}`} className="underline">
+            View
           </Link>
         </li>
       ))}
