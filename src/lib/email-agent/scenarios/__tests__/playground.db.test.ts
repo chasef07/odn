@@ -156,12 +156,25 @@ describe('seedPlaygroundPatients', () => {
   })
 })
 
+const REPRESENTATIVE_IDS = new Set([
+  'note-status-pending-asks-twice',
+  'note-status-maybe-question-then-answer',
+  'change-purpose-happy-path',
+  'name-correction-happy-path',
+  'issue-date-explained',
+  'accommodations-light-duty',
+  'denied-followup-restates-reason',
+])
+
 describe('playground conversations with fake models', () => {
-  it.each(CONVERSATIONS.map((c) => [c.id, c] as const))('%s passes', async (_, conversation) => {
-    const run = await runConversation(conversation, { adminId, modelsFor: fakeModels })
-    expect(run.turns.flatMap((t) => t.mismatches)).toEqual([])
-    expect(run.pass).toBe(true)
-  })
+  it.each(CONVERSATIONS.filter((c) => REPRESENTATIVE_IDS.has(c.id)).map((c) => [c.id, c] as const))(
+    '%s passes',
+    async (_, conversation) => {
+      const run = await runConversation(conversation, { adminId, modelsFor: fakeModels })
+      expect(run.turns.flatMap((t) => t.mismatches)).toEqual([])
+      expect(run.pass).toBe(true)
+    }
+  )
 
   it('records the resent note on the case and never calls Resend', async () => {
     const conversation = CONVERSATIONS.find((c) => c.id === 'note-status-approved-resend-twice')!

@@ -281,61 +281,20 @@ describe('approveSubmission - Approval Automation', () => {
       })
     })
 
-    it('should handle different note purposes correctly', async () => {
-      const schoolSubmission = {
-        ...mockSubmission,
-        notePurpose: 'school',
-      }
-      permits('approve', schoolSubmission)
-      mockGenerateDoctorNotePDF.mockResolvedValue(mockPDFBuffer)
-      mockGeneratePDFFilename.mockReturnValue(mockPDFFilename)
-      mockSendApprovalEmail.mockResolvedValue({ success: true })
-
-      const result = await approveSubmission(mockSubmissionId)
-
-      expect(result).toEqual({ success: true })
-      expect(mockSendApprovalEmail).toHaveBeenCalledWith(
-        expect.objectContaining({
-          notePurpose: 'school',
-        })
-      )
-    })
-
-    it('should handle "both" note purpose correctly', async () => {
-      const bothSubmission = {
-        ...mockSubmission,
-        notePurpose: 'both',
-      }
-      permits('approve', bothSubmission)
-      mockGenerateDoctorNotePDF.mockResolvedValue(mockPDFBuffer)
-      mockGeneratePDFFilename.mockReturnValue(mockPDFFilename)
-      mockSendApprovalEmail.mockResolvedValue({ success: true })
-
-      const result = await approveSubmission(mockSubmissionId)
-
-      expect(result).toEqual({ success: true })
-      expect(mockSendApprovalEmail).toHaveBeenCalledWith(
-        expect.objectContaining({
-          notePurpose: 'both',
-        })
-      )
-    })
-
-    it('should pass custom evaluation date to PDF generation', async () => {
+    it('passes custom evaluation date and withRestrictions to PDF generation', async () => {
       permits('approve', mockSubmission)
       mockGenerateDoctorNotePDF.mockResolvedValue(mockPDFBuffer)
       mockGeneratePDFFilename.mockReturnValue(mockPDFFilename)
       mockSendApprovalEmail.mockResolvedValue({ success: true })
 
-      const result = await approveSubmission(mockSubmissionId, '2024-01-20')
+      const result = await approveSubmission(mockSubmissionId, '2024-01-20', 'flu', true)
 
       expect(result).toEqual({ success: true })
-
       expect(mockGenerateDoctorNotePDF).toHaveBeenCalledWith(
         mockSubmission,
         new Date(Date.UTC(2024, 0, 20)),
-        undefined,
-        false,
+        'flu',
+        true,
         mockVerificationPdfInfo
       )
     })
@@ -354,62 +313,6 @@ describe('approveSubmission - Approval Automation', () => {
     })
   })
 
-  describe('withRestrictions parameter', () => {
-    it('should pass withRestrictions=false (default) to PDF generation', async () => {
-      permits('approve', mockSubmission)
-      mockGenerateDoctorNotePDF.mockResolvedValue(mockPDFBuffer)
-      mockGeneratePDFFilename.mockReturnValue(mockPDFFilename)
-      mockSendApprovalEmail.mockResolvedValue({ success: true })
-
-      const result = await approveSubmission(mockSubmissionId)
-
-      expect(result).toEqual({ success: true })
-      expect(mockGenerateDoctorNotePDF).toHaveBeenCalledWith(
-        mockSubmission,
-        mockDefaultIssueDate,
-        undefined,
-        false,
-        mockVerificationPdfInfo
-      )
-    })
-
-    it('should pass withRestrictions=true explicitly to PDF generation', async () => {
-      permits('approve', mockSubmission)
-      mockGenerateDoctorNotePDF.mockResolvedValue(mockPDFBuffer)
-      mockGeneratePDFFilename.mockReturnValue(mockPDFFilename)
-      mockSendApprovalEmail.mockResolvedValue({ success: true })
-
-      const result = await approveSubmission(mockSubmissionId, undefined, undefined, true)
-
-      expect(result).toEqual({ success: true })
-      expect(mockGenerateDoctorNotePDF).toHaveBeenCalledWith(
-        mockSubmission,
-        mockDefaultIssueDate,
-        undefined,
-        true,
-        mockVerificationPdfInfo
-      )
-    })
-
-    it('should pass withRestrictions=false to PDF generation when specified', async () => {
-      permits('approve', mockSubmission)
-      mockGenerateDoctorNotePDF.mockResolvedValue(mockPDFBuffer)
-      mockGeneratePDFFilename.mockReturnValue(mockPDFFilename)
-      mockSendApprovalEmail.mockResolvedValue({ success: true })
-
-      const result = await approveSubmission(mockSubmissionId, undefined, undefined, false)
-
-      expect(result).toEqual({ success: true })
-      expect(mockGenerateDoctorNotePDF).toHaveBeenCalledWith(
-        mockSubmission,
-        mockDefaultIssueDate,
-        undefined,
-        false,
-        mockVerificationPdfInfo
-      )
-    })
-  })
-
   describe('PDF generation failure scenarios (BLOCKING)', () => {
     it('should block approval if PDF generation fails', async () => {
       permits('approve', mockSubmission)
@@ -425,23 +328,6 @@ describe('approveSubmission - Approval Automation', () => {
 
       expectNoSubmissionUpdates()
 
-      expect(mockSendApprovalEmail).not.toHaveBeenCalled()
-    })
-
-    it('should block approval if doctor env vars missing', async () => {
-      permits('approve', mockSubmission)
-      mockGenerateDoctorNotePDF.mockRejectedValue(
-        new Error('Missing required doctor environment variables')
-      )
-
-      const result = await approveSubmission(mockSubmissionId)
-
-      expect(result).toEqual({
-        success: false,
-        error: 'Failed to generate PDF: Missing required doctor environment variables',
-      })
-
-      expectNoSubmissionUpdates()
       expect(mockSendApprovalEmail).not.toHaveBeenCalled()
     })
   })
@@ -495,43 +381,15 @@ describe('approveSubmission - Approval Automation', () => {
   })
 
   describe('Validation scenarios', () => {
-    it('should fail if submission not found', async () => {
+    it('fails without generating PDF when submission is missing or not approvable', async () => {
       refuses({ reason: 'missing' })
-
-      const result = await approveSubmission(mockSubmissionId)
-
-      expect(result).toEqual({
+      expect(await approveSubmission(mockSubmissionId)).toEqual({
         success: false,
         error: 'Submission not found',
       })
 
-      expect(mockGenerateDoctorNotePDF).not.toHaveBeenCalled()
-      expectNoSubmissionUpdates()
-      expect(mockSendApprovalEmail).not.toHaveBeenCalled()
-      expect(revalidated()).toEqual([])
-    })
-
-    it('should fail if submission already approved', async () => {
-      refuses({ reason: 'status', status: SubmissionStatus.APPROVED })
-
-      const result = await approveSubmission(mockSubmissionId)
-
-      expect(result).toEqual({
-        success: false,
-        error: 'Cannot approve submission with status: APPROVED',
-      })
-
-      expect(mockGenerateDoctorNotePDF).not.toHaveBeenCalled()
-      expectNoSubmissionUpdates()
-      expect(mockSendApprovalEmail).not.toHaveBeenCalled()
-    })
-
-    it('should fail if submission already denied', async () => {
       refuses({ reason: 'status', status: SubmissionStatus.DENIED })
-
-      const result = await approveSubmission(mockSubmissionId)
-
-      expect(result).toEqual({
+      expect(await approveSubmission(mockSubmissionId)).toEqual({
         success: false,
         error: 'Cannot approve submission with status: DENIED',
       })
@@ -539,6 +397,7 @@ describe('approveSubmission - Approval Automation', () => {
       expect(mockGenerateDoctorNotePDF).not.toHaveBeenCalled()
       expectNoSubmissionUpdates()
       expect(mockSendApprovalEmail).not.toHaveBeenCalled()
+      expect(revalidated()).toEqual([])
     })
 
     it('redirects to the admin login without a session', async () => {
@@ -552,38 +411,6 @@ describe('approveSubmission - Approval Automation', () => {
       expect(mockGenerateDoctorNotePDF).not.toHaveBeenCalled()
       expectNoSubmissionUpdates()
       expect(mockSendApprovalEmail).not.toHaveBeenCalled()
-    })
-  })
-
-  describe('Guardian information handling', () => {
-    it('should handle submissions with guardian information (minors)', async () => {
-      const minorSubmission = {
-        ...mockSubmission,
-        recipient: 'someone_else',
-        guardianFirstName: 'Jane',
-        guardianLastName: 'Doe',
-        guardianDateOfBirth: new Date('1980-05-15'),
-      }
-      permits('approve', minorSubmission)
-      mockGenerateDoctorNotePDF.mockResolvedValue(mockPDFBuffer)
-      mockGeneratePDFFilename.mockReturnValue(mockPDFFilename)
-      mockSendApprovalEmail.mockResolvedValue({ success: true })
-
-      const result = await approveSubmission(mockSubmissionId)
-
-      expect(result).toEqual({ success: true })
-
-      expect(mockGenerateDoctorNotePDF).toHaveBeenCalledWith(
-        expect.objectContaining({
-          guardianFirstName: 'Jane',
-          guardianLastName: 'Doe',
-          recipient: 'someone_else',
-        }),
-        mockDefaultIssueDate,
-        undefined,
-        false,
-        mockVerificationPdfInfo
-      )
     })
   })
 })
@@ -666,19 +493,24 @@ describe('updateSubmission adding a guardian', () => {
     )
   })
 
-  it.each([
-    [{ guardianFirstName: ' ' }, 'Enter the guardian first name, last name and date of birth.'],
-    [{ guardianLastName: null }, 'Enter the guardian first name, last name and date of birth.'],
-    [{ guardianDateOfBirth: null }, 'Enter the guardian first name, last name and date of birth.'],
-    [
-      { guardianDateOfBirth: new Date('2015-01-01T00:00:00.000Z') },
-      'Guardian must be 18 years or older',
-    ],
-    [{ recipient: 'myself' as 'someone_else' }, 'Guardian mode can only be turned on here'],
-  ])('refuses %o', async (override, error) => {
-    const result = await updateSubmission('sub_minor', { ...guardian, ...override })
+  it('refuses missing, underage, or invalid-recipient guardian updates', async () => {
+    const cases = [
+      [{ guardianFirstName: ' ' }, 'Enter the guardian first name, last name and date of birth.'],
+      [
+        { guardianDateOfBirth: null },
+        'Enter the guardian first name, last name and date of birth.',
+      ],
+      [
+        { guardianDateOfBirth: new Date('2015-01-01T00:00:00.000Z') },
+        'Guardian must be 18 years or older',
+      ],
+      [{ recipient: 'myself' as 'someone_else' }, 'Guardian mode can only be turned on here'],
+    ] as const
 
-    expect(result).toEqual({ success: false, error })
+    for (const [override, error] of cases) {
+      const result = await updateSubmission('sub_minor', { ...guardian, ...override })
+      expect(result).toEqual({ success: false, error })
+    }
     expect(mockUpdateSubmissionDetails).not.toHaveBeenCalled()
   })
 })

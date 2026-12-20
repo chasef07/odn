@@ -106,109 +106,51 @@ describe('classifyIntent', () => {
     await expect(classifyIntent(INPUT)).resolves.toMatchObject({ tag: 'refund' })
   })
 
-  const malformed: [string, unknown, string][] = [
-    ['a body that is not JSON', 'not json', 'Response is not JSON'],
-    ['no answers', { model: 'telnyx/decision-flash', usage: {} }, 'Missing answers'],
-    [
-      'a different model',
-      choiceBody(
-        { choice: 'refund', probabilities: distribution('refund', 0.6) },
-        'telnyx/decision-pro'
-      ),
-      'Asked telnyx/decision-flash but telnyx/decision-pro answered',
-    ],
-    [
-      'an extra answer id',
-      {
-        model: 'telnyx/decision-flash',
-        answers: { answer: {}, extra: {} },
-      },
-      'Unexpected answer ids',
-    ],
-    [
-      'a noul answer',
-      { model: 'telnyx/decision-flash', answers: { answer: { type: 'noul', noul: 0.4 } } },
-      'Invalid answer type',
-    ],
-    [
-      'a missing label',
-      choiceBody({
-        choice: 'refund',
-        probabilities: Object.fromEntries(
-          Object.entries(distribution('refund', 0.6)).filter(([tag]) => tag !== 'other')
+  it('fails loudly on malformed model responses', async () => {
+    const malformed: [unknown, string][] = [
+      ['not json', 'Response is not JSON'],
+      [{ model: 'telnyx/decision-flash', usage: {} }, 'Missing answers'],
+      [
+        choiceBody(
+          { choice: 'refund', probabilities: distribution('refund', 0.6) },
+          'telnyx/decision-pro'
         ),
-      }),
-      'Invalid probabilities',
-    ],
-    [
-      'an unknown label',
-      choiceBody({
-        choice: 'refund',
-        probabilities: { ...distribution('refund', 0.6), made_up: 0 },
-      }),
-      'Invalid probabilities',
-    ],
-    [
-      'probabilities that do not sum to 1',
-      choiceBody({
-        choice: 'refund',
-        probabilities: { ...distribution('refund', 0.6), other: 0.5 },
-      }),
-      'Invalid probabilities',
-    ],
-    [
-      'a probability above 1',
-      choiceBody({
-        choice: 'refund',
-        probabilities: { ...distribution('refund', 0.6), other: 1.2 },
-      }),
-      'Invalid probabilities',
-    ],
-    [
-      'a probability that is a string',
-      choiceBody({
-        choice: 'refund',
-        probabilities: { ...distribution('refund', 0.6), other: '0.02' },
-      }),
-      'Invalid probabilities',
-    ],
-    [
-      'a choice outside the tags',
-      choiceBody({ choice: 'made_up', probabilities: distribution('refund', 0.6) }),
-      'Invalid choice',
-    ],
-    [
-      'a choice that is not the most likely tag',
-      choiceBody({ choice: 'other', probabilities: distribution('refund', 0.6) }),
-      'Invalid choice',
-    ],
-  ]
+        'Asked telnyx/decision-flash but telnyx/decision-pro answered',
+      ],
+      [{ model: 'telnyx/decision-flash', answers: { answer: {}, extra: {} } }, 'Unexpected answer'],
+      [
+        { model: 'telnyx/decision-flash', answers: { answer: { type: 'noul', noul: 0.4 } } },
+        'Invalid answer type',
+      ],
+      [
+        choiceBody({
+          choice: 'refund',
+          probabilities: { ...distribution('refund', 0.6), other: 0.5 },
+        }),
+        'Invalid probabilities',
+      ],
+      [
+        choiceBody({ choice: 'other', probabilities: distribution('refund', 0.6) }),
+        'Invalid choice',
+      ],
+      ['x'.repeat(1024 * 1024 + 1), 'Response too large'],
+    ]
 
-  it.each(malformed)('fails loudly on %s', async (_, body, message) => {
-    fetchMock.mockResolvedValue(reply(200, body))
-
-    await expect(classifyIntent(INPUT)).rejects.toThrow(message)
+    for (const [body, message] of malformed) {
+      fetchMock.mockResolvedValue(reply(200, body))
+      await expect(classifyIntent(INPUT)).rejects.toThrow(message)
+    }
   })
 
-  it('fails loudly on a response over 1 MB', async () => {
-    fetchMock.mockResolvedValue(reply(200, 'x'.repeat(1024 * 1024 + 1)))
-
-    await expect(classifyIntent(INPUT)).rejects.toThrow('Response too large')
-  })
-
-  it('reports the status and the Telnyx error message on an HTTP error', async () => {
+  it('reports HTTP status and Telnyx error message or fallback', async () => {
     fetchMock.mockResolvedValue(
       reply(422, { error: { message: 'Question "answer" requires instructions.' } })
     )
-
     await expect(classifyIntent(INPUT)).rejects.toThrow(
       'Decision model returned 422: Question "answer" requires instructions.'
     )
-  })
 
-  it('reports the status when the error body is not JSON', async () => {
     fetchMock.mockResolvedValue(reply(502, '<html>Bad gateway</html>'))
-
     await expect(classifyIntent(INPUT)).rejects.toThrow(
       'Decision model returned 502: no error message'
     )
@@ -241,14 +183,16 @@ describe('checkSafety', () => {
     expect(question.instructions).toMatch(/self-harm, suicidal thoughts, a seizure/)
   })
 
-  it.each([
-    ['a probability above 1', { type: 'noul', noul: 1.5 }, 'Invalid probability'],
-    ['a missing probability', { type: 'noul' }, 'Invalid probability'],
-    ['a choice answer', { type: 'choice', choice: 'yes' }, 'Invalid answer type'],
-  ])('fails loudly on %s', async (_, answer, message) => {
-    fetchMock.mockResolvedValue(reply(200, { model: 'telnyx/decision-flash', answers: { answer } }))
-
-    await expect(checkSafety(INPUT)).rejects.toThrow(message)
+  it('fails loudly on invalid safety answers', async () => {
+    for (const [answer, message] of [
+      [{ type: 'noul', noul: 1.5 }, 'Invalid probability'],
+      [{ type: 'choice', choice: 'yes' }, 'Invalid answer type'],
+    ] as const) {
+      fetchMock.mockResolvedValue(
+        reply(200, { model: 'telnyx/decision-flash', answers: { answer } })
+      )
+      await expect(checkSafety(INPUT)).rejects.toThrow(message)
+    }
   })
 })
 

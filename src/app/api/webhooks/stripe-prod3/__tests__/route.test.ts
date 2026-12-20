@@ -506,112 +506,17 @@ describe('POST /api/webhooks/stripe-prod3 - server-side re-validation', () => {
     consoleError.mockRestore()
   })
 
-  it('routes to MAYBE when recipient=myself but patient is under 18', async () => {
-    mockWebhookConstructEvent.mockReturnValue(buildEvent())
-    const dob = new Date(now)
-    dob.setUTCFullYear(dob.getUTCFullYear() - 10)
-    const badFormData = {
-      ...validFormData,
-      recipient: 'myself' as const,
-      patientDateOfBirth: toISODate(dob),
-    }
-    mockFindTempByPaymentIntent.mockResolvedValue({
-      id: 'temp_minor',
-      paymentIntentId: 'pi_test_123',
-      formData: badFormData,
-    })
-    mockInsertSubmission.mockResolvedValue({
-      submission: {
-        id: 'sub_minor_maybe',
-        email: badFormData.email,
-        patientFirstName: badFormData.patientFirstName,
-      },
-      inserted: true,
-    })
-
-    vi.spyOn(console, 'error').mockImplementation(() => {})
-
-    const response = await POST(buildRequest())
-    expect(response.status).toBe(200)
-
-    const createArg = mockInsertSubmission.mock.calls[0][0]
-    expect(createArg.status).toBe('MAYBE')
-    expect(createArg.denialReason).toBeNull()
-    expect(createArg.maybeReason).toBe('INTERNAL_ONLY')
-    expect(createArg.maybeInternalNote).toMatch(/18 or older/i)
-  })
-
-  it('routes to MAYBE when recipient=someone_else and patient DOB is in the future', async () => {
-    mockWebhookConstructEvent.mockReturnValue(buildEvent())
-    const badFormData = {
-      ...validFormData,
-      recipient: 'someone_else' as const,
-      patientDateOfBirth: daysFromToday(30),
-      guardianFirstName: 'Jane',
-      guardianLastName: 'Doe',
-      guardianDateOfBirth: '1980-01-01',
-    }
-    mockFindTempByPaymentIntent.mockResolvedValue({
-      id: 'temp_future_dob',
-      paymentIntentId: 'pi_test_123',
-      formData: badFormData,
-    })
-    mockInsertSubmission.mockResolvedValue({
-      submission: {
-        id: 'sub_future_maybe',
-        email: badFormData.email,
-        patientFirstName: badFormData.patientFirstName,
-      },
-      inserted: true,
-    })
-
-    vi.spyOn(console, 'error').mockImplementation(() => {})
-
-    const response = await POST(buildRequest())
-    expect(response.status).toBe(200)
-
-    const createArg = mockInsertSubmission.mock.calls[0][0]
-    expect(createArg.status).toBe('MAYBE')
-    expect(createArg.denialReason).toBeNull()
-    expect(createArg.maybeReason).toBe('INTERNAL_ONLY')
-    expect(createArg.maybeInternalNote).toMatch(/cannot be in the future/i)
-  })
-
-  it('persists a paid legal-purpose draft as MAYBE', async () => {
-    mockWebhookConstructEvent.mockReturnValue(buildEvent())
-    mockFindTempByPaymentIntent.mockResolvedValue({
-      id: 'temp_legal',
-      paymentIntentId: 'pi_test_123',
-      formData: { ...validFormData, notePurpose: 'legal' },
-    })
-    mockInsertSubmission.mockResolvedValue({
-      submission: {
-        id: 'sub_legal',
-        email: validFormData.email,
-        patientFirstName: validFormData.patientFirstName,
-      },
-      inserted: true,
-    })
-    vi.spyOn(console, 'error').mockImplementation(() => {})
-
-    const response = await POST(buildRequest())
-
-    expect({ status: response.status, created: mockInsertSubmission.mock.calls.length }).toEqual({
-      status: 200,
-      created: 1,
-    })
-    const createArg = mockInsertSubmission.mock.calls[0][0]
-    expect(createArg.status).toBe('MAYBE')
-    expect(createArg.maybeInternalNote).toMatch(/notePurpose: .*legal matters/i)
-    expect(mockDeleteTemp).toHaveBeenCalledTimes(1)
-  })
-
-  it('notes every failing field when persisting as MAYBE', async () => {
+  it('notes every failing field when persisting a rule-failing draft as MAYBE', async () => {
     mockWebhookConstructEvent.mockReturnValue(buildEvent())
     mockFindTempByPaymentIntent.mockResolvedValue({
       id: 'temp_state',
       paymentIntentId: 'pi_test_123',
-      formData: { ...validFormData, state: 'CA', email: 'john@gmail.con' },
+      formData: {
+        ...validFormData,
+        state: 'CA',
+        email: 'john@gmail.con',
+        notePurpose: 'legal',
+      },
     })
     mockInsertSubmission.mockResolvedValue({
       submission: {
@@ -630,14 +535,25 @@ describe('POST /api/webhooks/stripe-prod3 - server-side re-validation', () => {
     expect(createArg.status).toBe('MAYBE')
     expect(createArg.maybeInternalNote).toMatch(/state: Please select a state from the list/)
     expect(createArg.maybeInternalNote).toMatch(/email: Did you mean "\.com"/)
+    expect(createArg.maybeInternalNote).toMatch(/notePurpose: .*legal matters/i)
+    expect(mockDeleteTemp).toHaveBeenCalledTimes(1)
   })
 
-  it('stores the normalized phone and lowercased email', async () => {
+  it('stores normalized contact fields and only keeps step-owned conditional fields', async () => {
     mockWebhookConstructEvent.mockReturnValue(buildEvent())
     mockFindTempByPaymentIntent.mockResolvedValue({
       id: 'temp_phone',
       paymentIntentId: 'pi_test_123',
-      formData: { ...validFormData, phone: '+1 555 123 4567', email: 'John@Example.com' },
+      formData: {
+        ...validFormData,
+        phone: '+1 555 123 4567',
+        email: 'John@Example.com',
+        notePurpose: 'travel',
+        travelInsuranceClaim: 'no',
+        appointmentType: 'Eye exam',
+        injuryBodyPart: 'Left ankle',
+        caregiverMedicalIssue: 'Flu',
+      },
     })
     mockInsertSubmission.mockResolvedValue({
       submission: {
@@ -657,147 +573,11 @@ describe('POST /api/webhooks/stripe-prod3 - server-side re-validation', () => {
     expect(createArg.smsPhoneE164).toBe('+15551234567')
     expect(createArg.email).toBe('john@example.com')
     expect(createArg.patientDateOfBirth).toEqual(new Date('1990-01-01T00:00:00.000Z'))
+    expect(createArg.travelInsuranceClaim).toBe('no')
+    expect(createArg.appointmentType).toBeNull()
+    expect(createArg.injuryBodyPart).toBeNull()
+    expect(createArg.caregiverMedicalIssue).toBeNull()
   })
-
-  it.each([
-    ["Doctor's appointment", ' Eye exam ', 'Eye exam'],
-    ['Feeling sick', 'Eye exam', null],
-  ])(
-    'stores the kind of appointment only for a doctor’s appointment (%s)',
-    async (absenceReason, appointmentType, stored) => {
-      mockWebhookConstructEvent.mockReturnValue(buildEvent())
-      mockFindTempByPaymentIntent.mockResolvedValue({
-        id: 'temp_appointment',
-        paymentIntentId: 'pi_test_123',
-        formData: {
-          ...validFormData,
-          absenceReason,
-          appointmentType,
-          symptoms: absenceReason === 'Feeling sick' ? validFormData.symptoms : [],
-        },
-      })
-      mockInsertSubmission.mockResolvedValue({
-        submission: {
-          id: 'sub_appointment',
-          email: validFormData.email,
-          patientFirstName: validFormData.patientFirstName,
-        },
-        inserted: true,
-      })
-
-      const response = await POST(buildRequest())
-
-      expect(response.status).toBe(200)
-      const createArg = mockInsertSubmission.mock.calls[0][0]
-      expect(createArg.status).toBe('PENDING_REVIEW')
-      expect(createArg.absenceReason).toBe(absenceReason)
-      expect(createArg.appointmentType).toBe(stored)
-    }
-  )
-
-  it.each([
-    ['Accident or injury', ' Left ankle ', 'Left ankle'],
-    ['Feeling sick', 'Left ankle', null],
-  ])(
-    'stores the injured body part only for an accident or injury (%s)',
-    async (absenceReason, injuryBodyPart, stored) => {
-      mockWebhookConstructEvent.mockReturnValue(buildEvent())
-      mockFindTempByPaymentIntent.mockResolvedValue({
-        id: 'temp_injury',
-        paymentIntentId: 'pi_test_123',
-        formData: {
-          ...validFormData,
-          absenceReason,
-          injuryBodyPart,
-          symptoms: absenceReason === 'Accident or injury' ? ['Fall'] : validFormData.symptoms,
-        },
-      })
-      mockInsertSubmission.mockResolvedValue({
-        submission: {
-          id: 'sub_injury',
-          email: validFormData.email,
-          patientFirstName: validFormData.patientFirstName,
-        },
-        inserted: true,
-      })
-
-      const response = await POST(buildRequest())
-
-      expect(response.status).toBe(200)
-      const createArg = mockInsertSubmission.mock.calls[0][0]
-      expect(createArg.status).toBe('PENDING_REVIEW')
-      expect(createArg.absenceReason).toBe(absenceReason)
-      expect(createArg.injuryBodyPart).toBe(stored)
-    }
-  )
-
-  it.each([
-    ['Taking care of someone', ' Flu ', 'Flu'],
-    ['Feeling sick', 'Flu', null],
-  ])(
-    'stores the medical issue only when taking care of someone (%s)',
-    async (absenceReason, caregiverMedicalIssue, stored) => {
-      mockWebhookConstructEvent.mockReturnValue(buildEvent())
-      mockFindTempByPaymentIntent.mockResolvedValue({
-        id: 'temp_caregiver',
-        paymentIntentId: 'pi_test_123',
-        formData: {
-          ...validFormData,
-          absenceReason,
-          caregiverMedicalIssue,
-          symptoms:
-            absenceReason === 'Taking care of someone' ? ['Parent'] : validFormData.symptoms,
-        },
-      })
-      mockInsertSubmission.mockResolvedValue({
-        submission: {
-          id: 'sub_caregiver',
-          email: validFormData.email,
-          patientFirstName: validFormData.patientFirstName,
-        },
-        inserted: true,
-      })
-
-      const response = await POST(buildRequest())
-
-      expect(response.status).toBe(200)
-      const createArg = mockInsertSubmission.mock.calls[0][0]
-      expect(createArg.status).toBe('PENDING_REVIEW')
-      expect(createArg.absenceReason).toBe(absenceReason)
-      expect(createArg.caregiverMedicalIssue).toBe(stored)
-    }
-  )
-
-  it.each([
-    ['travel', 'no', 'no'],
-    ['work', 'no', null],
-  ])(
-    'stores the insurance-claim answer only for a travel note (%s)',
-    async (notePurpose, travelInsuranceClaim, stored) => {
-      mockWebhookConstructEvent.mockReturnValue(buildEvent())
-      mockFindTempByPaymentIntent.mockResolvedValue({
-        id: 'temp_travel',
-        paymentIntentId: 'pi_test_123',
-        formData: { ...validFormData, notePurpose, travelInsuranceClaim },
-      })
-      mockInsertSubmission.mockResolvedValue({
-        submission: {
-          id: 'sub_travel',
-          email: validFormData.email,
-          patientFirstName: validFormData.patientFirstName,
-        },
-        inserted: true,
-      })
-
-      const response = await POST(buildRequest())
-
-      expect(response.status).toBe(200)
-      const createArg = mockInsertSubmission.mock.calls[0][0]
-      expect(createArg.status).toBe('PENDING_REVIEW')
-      expect(createArg.notePurpose).toBe(notePurpose)
-      expect(createArg.travelInsuranceClaim).toBe(stored)
-    }
-  )
 
   it('keeps malformed paid submissions retryable when required persisted fields are missing', async () => {
     mockWebhookConstructEvent.mockReturnValue(buildEvent())

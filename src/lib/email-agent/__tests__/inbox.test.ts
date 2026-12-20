@@ -138,34 +138,37 @@ describe('bucketActive', () => {
 })
 
 describe('handOffLabel', () => {
-  it.each([
-    ['emergency', 'Emergency'],
-    ['knowledge gap', 'Not in knowledge base'],
-    ['knowledge base cannot answer', 'Not in knowledge base'],
-    [
-      'generated reply refused: forbidden phrase \\bapproved\\b',
-      'Reply blocked: mentioned a status not on record',
-    ],
-    [
-      'generated reply refused: number 30 is not in the sources',
-      'Reply blocked: used a number not on record',
-    ],
-    ['generated reply refused: banned promise', "Reply blocked: promised something we can't"],
-    ['note_status at 0.41 is below its threshold 0.6', 'Unsure what the patient wants'],
-    ['still unclear after a clarifying question: no workflow', 'Still unclear after asking'],
-    ['submission not found', 'Order not found on record'],
-    ['agent reply held for review', 'Agent held its reply for you'],
-    [
-      'patient already answered ask_which_submission and is still not matched',
-      'Patient answered, but no order matched',
-    ],
-    [
-      'note email failed: resend the note from the order page',
-      "The new note's email failed: resend it",
-    ],
-    ['something new', 'Needs a look'],
-  ])('reads %s as %s', (reason, label) => {
-    expect(handOffLabel(reason)).toBe(label)
+  it('maps hand-off reasons to human-readable labels', () => {
+    const cases = [
+      ['emergency', 'Emergency'],
+      ['knowledge gap', 'Not in knowledge base'],
+      ['knowledge base cannot answer', 'Not in knowledge base'],
+      [
+        'generated reply refused: forbidden phrase \\bapproved\\b',
+        'Reply blocked: mentioned a status not on record',
+      ],
+      [
+        'generated reply refused: number 30 is not in the sources',
+        'Reply blocked: used a number not on record',
+      ],
+      ['generated reply refused: banned promise', "Reply blocked: promised something we can't"],
+      ['note_status at 0.41 is below its threshold 0.6', 'Unsure what the patient wants'],
+      ['still unclear after a clarifying question: no workflow', 'Still unclear after asking'],
+      ['submission not found', 'Order not found on record'],
+      ['agent reply held for review', 'Agent held its reply for you'],
+      [
+        'patient already answered ask_which_submission and is still not matched',
+        'Patient answered, but no order matched',
+      ],
+      [
+        'note email failed: resend the note from the order page',
+        "The new note's email failed: resend it",
+      ],
+      ['something new', 'Needs a look'],
+    ] as const
+    for (const [reason, label] of cases) {
+      expect(handOffLabel(reason)).toBe(label)
+    }
   })
 
   it('leads a flagged row with the reason of its open hand-off, not the last reply', () => {

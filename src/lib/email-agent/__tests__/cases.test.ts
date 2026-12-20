@@ -426,54 +426,47 @@ describe('handleCaseMessage: live', () => {
       return db.recordCaseTurn.mock.calls.at(-1)?.[1].draft
     }
 
-    it('sends a confident reply at once', async () => {
+    it('sends confident replies and emergencies at once, and runs actions when drafts are off or resumed', async () => {
       expect(await draftFor()).toBe(false)
-    })
-
-    it('never drafts, and runs every action, when the caller turns drafts off', async () => {
       expect(await draftFor({ drafts: false })).toBe(false)
-      const deps = resending()
-      await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'live', gate: GATE, drafts: false })
-      expect(deps.resendNote).toHaveBeenCalled()
-    })
 
-    it('holds even a caller that turns drafts off while the agent is paused', async () => {
-      db.agentPause.mockResolvedValue({ paused: true, setBy: 'doc', setAt: at(NOW) })
-      const deps = resending()
-      await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'live', gate: GATE, drafts: false })
-      expect(db.recordCaseTurn.mock.calls.at(-1)?.[1].draft).toBe(true)
-      expect(deps.resendNote).not.toHaveBeenCalled()
-    })
-
-    it('drafts every reply, and acts on nothing, while the agent is paused', async () => {
-      db.agentPause.mockResolvedValue({ paused: true, setBy: 'doc', setAt: at(NOW) })
-      const deps = resending()
-      await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'live', gate: GATE })
-      const turn = db.recordCaseTurn.mock.calls.at(-1)?.[1]
-      expect(turn.draft).toBe(true)
-      expect(deps.resendNote).not.toHaveBeenCalled()
-      expect(turn.outcome.actions).toMatchObject([{ name: 'resendNote', executed: false }])
-    })
-
-    it('drafts the emergency reply too while the agent is paused', async () => {
-      db.agentPause.mockResolvedValue({ paused: true, setBy: 'doc', setAt: at(NOW) })
-      const deps = {
-        ...fakeDeps(),
-        checkSafety: vi.fn(async () => ({ emergency: 0.99, model: 'm' })),
-      }
-      await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'live', gate: GATE })
-      expect(db.recordCaseTurn.mock.calls.at(-1)?.[1].draft).toBe(true)
-    })
-
-    it('runs as usual once the agent is resumed', async () => {
       db.agentPause.mockResolvedValue({ paused: false, setBy: 'doc', setAt: at(NOW) })
       const deps = resending()
       await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'live', gate: GATE })
       expect(db.recordCaseTurn.mock.calls.at(-1)?.[1].draft).toBe(false)
       expect(deps.resendNote).toHaveBeenCalled()
+
+      const emergencyDeps = {
+        ...fakeDeps(),
+        checkSafety: vi.fn(async () => ({ emergency: 0.99, model: 'm' })),
+      }
+      await handleCaseMessage(CASE.id, MESSAGE, emergencyDeps, { mode: 'live', gate: GATE })
+      expect(db.recordCaseTurn.mock.calls.at(-1)?.[1]).toMatchObject({
+        draft: false,
+        outcome: expect.objectContaining({ toJason: { reason: 'emergency' } }),
+      })
     })
 
-    it('drafts, and acts on nothing, once someone on the team has written to the patient', async () => {
+    it('drafts every reply including emergencies and acts on nothing while paused, even with drafts off', async () => {
+      db.agentPause.mockResolvedValue({ paused: true, setBy: 'doc', setAt: at(NOW) })
+      const deps = resending()
+      await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'live', gate: GATE, drafts: false })
+      const turn = db.recordCaseTurn.mock.calls.at(-1)?.[1]
+      expect(turn.draft).toBe(true)
+      expect(deps.resendNote).not.toHaveBeenCalled()
+      expect(turn.outcome.actions).toMatchObject([{ name: 'resendNote', executed: false }])
+
+      const emergencyDeps = {
+        ...fakeDeps(),
+        checkSafety: vi.fn(async () => ({ emergency: 0.99, model: 'm' })),
+      }
+      await handleCaseMessage(CASE.id, MESSAGE, emergencyDeps, { mode: 'live', gate: GATE })
+      expect(db.recordCaseTurn.mock.calls.at(-1)?.[1].draft).toBe(true)
+    })
+
+    it('drafts replies once the team has written or taken over the case', async () => {
+      expect(await draftFor({}, { ...CASE, status: 'NEEDS_HUMAN' })).toBe(true)
+
       db.listCaseMessages.mockResolvedValue([
         stored({
           id: 'm0',
@@ -503,22 +496,6 @@ describe('handleCaseMessage: live', () => {
       db.agentPause.mockResolvedValue({ paused: true, setBy: 'doc', setAt: at(NOW) })
       expect(await draftFor()).toBe(true)
       expect(db.recordCaseTurn.mock.calls.at(-1)?.[1].request).toBeNull()
-    })
-
-    it('drafts every reply on a case Jason took over', async () => {
-      expect(await draftFor({}, { ...CASE, status: 'NEEDS_HUMAN' })).toBe(true)
-    })
-
-    it('sends the emergency reply at once', async () => {
-      const deps = {
-        ...fakeDeps(),
-        checkSafety: vi.fn(async () => ({ emergency: 0.99, model: 'm' })),
-      }
-      await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'live', gate: GATE })
-      expect(db.recordCaseTurn.mock.calls.at(-1)?.[1]).toMatchObject({
-        draft: false,
-        outcome: expect.objectContaining({ toJason: { reason: 'emergency' } }),
-      })
     })
   })
 
@@ -595,37 +572,40 @@ describe('handleCaseMessage: live', () => {
 })
 
 describe('handleCaseMessage: refusals before the agent runs', () => {
-  it.each([
-    ['missing', null, { reason: 'missing', caseId: CASE.id }],
-    [
-      'sender',
-      { ...CASE, patientEmail: 'someone.else@example.com' },
-      { reason: 'sender', caseId: CASE.id, sender: SENDER },
-    ],
-  ])('refuses a %s case without running the agent', async (_name, found, refusal) => {
-    db.findSupportCase.mockResolvedValue(found)
-    const deps = fakeDeps()
-
-    for (const mode of ['live', 'dry-run'] as const) {
-      expect(await handleCaseMessage(CASE.id, MESSAGE, deps, { mode, gate: GATE })).toEqual({
-        ok: false,
-        refusal,
-      })
+  it('refuses a missing or mismatched-sender case without running the agent', async () => {
+    const cases = [
+      [null, { reason: 'missing', caseId: CASE.id }],
+      [
+        { ...CASE, patientEmail: 'someone.else@example.com' },
+        { reason: 'sender', caseId: CASE.id, sender: SENDER },
+      ],
+    ] as const
+    for (const [found, refusal] of cases) {
+      db.findSupportCase.mockResolvedValue(found)
+      const deps = fakeDeps()
+      for (const mode of ['live', 'dry-run'] as const) {
+        expect(await handleCaseMessage(CASE.id, MESSAGE, deps, { mode, gate: GATE })).toEqual({
+          ok: false,
+          refusal,
+        })
+      }
+      expect(deps.checkSafety).not.toHaveBeenCalled()
+      expect(deps.resendNote).not.toHaveBeenCalled()
+      expect(db.recordCaseTurn).not.toHaveBeenCalled()
     }
-    expect(deps.checkSafety).not.toHaveBeenCalled()
-    expect(deps.resendNote).not.toHaveBeenCalled()
-    expect(db.recordCaseTurn).not.toHaveBeenCalled()
   })
 })
 
 describe('toHistory', () => {
-  it.each([
-    [AGENT_SENDER, 'us'],
-    [RECORDED_SENDER, 'us'],
-    ['Jason (OnlineDoctorNote)', 'team'],
-  ])('reads an outbound message from %s as %s', (from, who) => {
-    const [message] = toHistory([stored({ direction: 'OUTBOUND', from })])
-    expect(message.from).toBe(who)
+  it('maps outbound sender labels to us or team', () => {
+    for (const [from, who] of [
+      [AGENT_SENDER, 'us'],
+      [RECORDED_SENDER, 'us'],
+      ['Jason (OnlineDoctorNote)', 'team'],
+    ] as const) {
+      const [message] = toHistory([stored({ direction: 'OUTBOUND', from })])
+      expect(message.from).toBe(who)
+    }
   })
 })
 

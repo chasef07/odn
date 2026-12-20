@@ -128,27 +128,26 @@ const live = { mode: 'live' as const, gate: GATE }
 const dryRun = { mode: 'dry-run' as const, gate: GATE }
 
 describe('reissue workflows', () => {
-  it.each([
-    [
-      'change_dob' as const,
-      { newDateOfBirth: day('1991-05-15') },
-      { kind: 'DOB', value: { dateOfBirth: '1991-05-15', guardian: null } },
-    ],
-    [
-      'change_purpose' as const,
-      { newPurpose: 'school' as const },
-      { kind: 'PURPOSE', value: { notePurpose: 'school' } },
-    ],
-    [
-      'name_correction' as const,
-      { correctedFirstName: 'John', correctedLastName: 'Example' },
-      { kind: 'NAME_SPELLING', value: { firstName: 'John', lastName: 'Example' } },
-    ],
-  ])(
-    '%s reissues, then replies that the old note can no longer be verified',
-    async (tag, correction, input) => {
+  it('reissues DOB, purpose, and spelling fixes and replies that the old note is voided', async () => {
+    const cases = [
+      [
+        'change_dob' as const,
+        { newDateOfBirth: day('1991-05-15') },
+        { kind: 'DOB', value: { dateOfBirth: '1991-05-15', guardian: null } },
+      ],
+      [
+        'change_purpose' as const,
+        { newPurpose: 'school' as const },
+        { kind: 'PURPOSE', value: { notePurpose: 'school' } },
+      ],
+      [
+        'name_correction' as const,
+        { correctedFirstName: 'John', correctedLastName: 'Example' },
+        { kind: 'NAME_SPELLING', value: { firstName: 'John', lastName: 'Example' } },
+      ],
+    ] as const
+    for (const [tag, correction, input] of cases) {
       const deps = fakeDeps(tag, { correction })
-
       const outcome = await processEmail(email('Please fix my note.'), deps, live)
 
       expect(deps.reissueNote).toHaveBeenCalledWith(
@@ -169,7 +168,7 @@ describe('reissue workflows', () => {
       expect(outcome.queue).toBeNull()
       expect(outcome.patientCase).toEqual({ status: 'OPEN' })
     }
-  )
+  })
 
   it('records the reissue without running it in dry-run', async () => {
     const deps = fakeDeps('change_purpose', { correction: { newPurpose: 'travel' } })
@@ -188,19 +187,19 @@ describe('reissue workflows', () => {
     expect(deps.sendPatientEmail).not.toHaveBeenCalled()
   })
 
-  it.each([
-    ['change_dob' as const, 'ask_new_dob'],
-    ['change_purpose' as const, 'ask_new_purpose'],
-    ['name_correction' as const, 'ask_corrected_name'],
-  ])('%s asks for a missing value and waits on the patient', async (tag, templateId) => {
-    const deps = fakeDeps(tag)
-
-    const outcome = await processEmail(email('My note is wrong.'), deps, live)
-
-    expect(outcome.reply?.templateId).toBe(templateId)
-    expect(outcome.patientCase).toEqual({ status: 'WAITING_PATIENT' })
-    expect(outcome.toJason).toBeNull()
-    expect(deps.reissueNote).not.toHaveBeenCalled()
+  it('asks for missing values across reissue workflows and waits on the patient', async () => {
+    for (const [tag, templateId] of [
+      ['change_dob', 'ask_new_dob'],
+      ['change_purpose', 'ask_new_purpose'],
+      ['name_correction', 'ask_corrected_name'],
+    ] as const) {
+      const deps = fakeDeps(tag)
+      const outcome = await processEmail(email('My note is wrong.'), deps, live)
+      expect(outcome.reply?.templateId).toBe(templateId)
+      expect(outcome.patientCase).toEqual({ status: 'WAITING_PATIENT' })
+      expect(outcome.toJason).toBeNull()
+      expect(deps.reissueNote).not.toHaveBeenCalled()
+    }
   })
 
   it('uses a value given on the next turn, with the earlier turns as history', async () => {

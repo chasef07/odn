@@ -32,13 +32,14 @@ const summary: AfterVisitSummary = {
 const signatureUrl = join(process.cwd(), 'public', 'images', 'doctor-signature.png')
 
 describe('AfterVisitSummaryTemplate', () => {
-  it('renders an approved summary to a PDF with the stored signature image', async () => {
+  it('renders an approved summary with signature image and empty prior-charts line', async () => {
     const buffer = await renderToBuffer(
       <AfterVisitSummaryTemplate summary={summary} signatureUrl={signatureUrl} />
     )
 
     expect(buffer.subarray(0, 5).toString()).toBe('%PDF-')
     expect(buffer.toString('latin1')).toMatch(/\/Subtype \/Image\s+\/Height 284\s+\/Width 600/)
+    expect(pdfText(buffer)).toContain('No prior charts on file')
   })
 
   it('renders a denied summary with no plan note or additional information', async () => {
@@ -56,14 +57,6 @@ describe('AfterVisitSummaryTemplate', () => {
     )
 
     expect(buffer.subarray(0, 5).toString()).toBe('%PDF-')
-  })
-
-  it('says so when there are no prior charts', async () => {
-    const pdf = await renderToBuffer(
-      <AfterVisitSummaryTemplate summary={summary} signatureUrl={signatureUrl} />
-    )
-
-    expect(pdfText(pdf)).toContain('No prior charts on file')
   })
 
   it('shrinks a summary that runs past one page so it fits on one, listing every chart', async () => {

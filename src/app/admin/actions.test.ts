@@ -879,47 +879,52 @@ describe('denySubmission - Denial Automation', () => {
   })
 
   describe('Denial reason parsing', () => {
-    it.each([
-      ['no reason', undefined, 'Denial reason is required'],
-      ['an empty reason', { reason: '' }, 'Denial reason is required'],
-      ['a reason outside the choices', { reason: 'Legal matter' }, 'Invalid denial reason'],
-      ['the retired Refund reason', { reason: 'Refund' }, 'Invalid denial reason'],
-      ['a bare string', 'Legal', 'Denial reason is required'],
-      [
-        'a note on a reason other than Other',
-        { reason: 'Legal', note: 'court' },
-        'Only an Other denial takes a note',
-      ],
-      ['a note that is not text', { reason: 'Other', note: 7 }, 'Invalid denial note'],
-    ])('refuses %s before reading the submission', async (_, input, error) => {
-      const result = await denySubmission(mockSubmissionId, input as never)
-
-      expect(result).toEqual({ success: false, error })
+    it('refuses invalid denial inputs before reading the submission', async () => {
+      const invalidCases = [
+        [undefined, 'Denial reason is required'],
+        [{ reason: '' }, 'Denial reason is required'],
+        [{ reason: 'Legal matter' }, 'Invalid denial reason'],
+        [{ reason: 'Refund' }, 'Invalid denial reason'],
+        ['Legal', 'Denial reason is required'],
+        [{ reason: 'Legal', note: 'court' }, 'Only an Other denial takes a note'],
+        [{ reason: 'Other', note: 7 }, 'Invalid denial note'],
+      ] as const
+      for (const [input, error] of invalidCases) {
+        const result = await denySubmission(mockSubmissionId, input as never)
+        expect(result).toEqual({ success: false, error })
+      }
       expect(mockPermit).not.toHaveBeenCalled()
       expect(mockTransition).not.toHaveBeenCalled()
     })
 
-    it.each([
-      [
-        { reason: 'Other', note: '  no answer  ' },
-        { reason: 'Other', note: 'no answer' },
-      ],
-      [
-        { reason: 'Other', note: '   ' },
-        { reason: 'Other', note: null },
-      ],
-      [{ reason: 'Other' }, { reason: 'Other', note: null }],
-      [
-        { reason: 'Under 18', note: null },
-        { reason: 'Under 18', note: null },
-      ],
-    ])('denies %o as %o', async (input, choice) => {
-      permits('deny', mockSubmission)
-      mockRefundsCreate.mockResolvedValue({ id: mockRefundId, amount: 2495 })
-      mockSendDenialEmail.mockResolvedValue({ success: true })
+    it('normalizes valid denial reasons and optional Other notes', async () => {
+      const validCases = [
+        [
+          { reason: 'Other', note: '  no answer  ' },
+          { reason: 'Other', note: 'no answer' },
+        ],
+        [
+          { reason: 'Other', note: '   ' },
+          { reason: 'Other', note: null },
+        ],
+        [{ reason: 'Other' }, { reason: 'Other', note: null }],
+        [
+          { reason: 'Under 18', note: null },
+          { reason: 'Under 18', note: null },
+        ],
+      ] as const
+      for (const [input, choice] of validCases) {
+        vi.clearAllMocks()
+        mockGetSession.mockResolvedValue({
+          user: { id: mockDoctorId, email: 'doctor@example.test', emailVerified: true },
+        })
+        permits('deny', mockSubmission)
+        mockRefundsCreate.mockResolvedValue({ id: mockRefundId, amount: 2495 })
+        mockSendDenialEmail.mockResolvedValue({ success: true })
 
-      expect(await denySubmission(mockSubmissionId, input as never)).toEqual({ success: true })
-      expectTransition('deny', { adminId: mockDoctorId, at: expect.any(Date), ...choice })
+        expect(await denySubmission(mockSubmissionId, input as never)).toEqual({ success: true })
+        expectTransition('deny', { adminId: mockDoctorId, at: expect.any(Date), ...choice })
+      }
     })
 
     it('refuses an override denial with a reason outside the choices', async () => {
@@ -1355,78 +1360,83 @@ describe('revalidation', () => {
     mockSendTransactionalSmsForSubmission.mockResolvedValue(undefined)
   })
 
-  it.each([
-    [
-      'queue deny with refund',
-      'deny',
-      row,
-      () => denySubmission('sub_123', { reason: 'Legal', note: null }),
-      [...QUEUES, '/admin/denied'],
-    ],
-    [
-      'queue deny of a MANUAL row',
-      'denyManual',
-      { ...row, status: SubmissionStatus.MANUAL },
-      () => denySubmission('sub_123', { reason: 'Legal', note: null }),
-      [...QUEUES, '/admin/denied'],
-    ],
-    [
-      'detail-page deny',
-      'overrideDeny',
-      { ...row, status: SubmissionStatus.APPROVED },
-      () =>
-        changeSubmissionStatus('sub_123', SubmissionStatus.DENIED, { reason: 'Legal', note: null }),
-      [...DETAIL, '/admin/denied'],
-    ],
-    [
-      'detail-page maybe',
-      'overrideMaybe',
-      { ...row, status: SubmissionStatus.APPROVED },
-      () =>
-        changeSubmissionStatus('sub_123', SubmissionStatus.MAYBE, undefined, {
-          reason: 'OTHER_REVIEW',
-        }),
-      [...DETAIL, '/admin/maybe'],
-    ],
-    [
-      'detail-page manual',
-      'overrideManual',
-      row,
-      () => changeSubmissionStatus('sub_123', SubmissionStatus.MANUAL),
-      [...DETAIL, '/admin/maybe'],
-    ],
-    [
-      'reopen',
-      'reopen',
-      { ...row, status: SubmissionStatus.MAYBE },
-      () => changeSubmissionStatus('sub_123', SubmissionStatus.PENDING_REVIEW),
-      [...DETAIL, '/admin/review'],
-    ],
-    [
-      'queue maybe',
-      'maybe',
-      row,
-      () => maybeSubmission('sub_123', { reason: 'OTHER_REVIEW' }),
-      QUEUES,
-    ],
-    [
-      'queue manual',
-      'markManual',
-      { ...row, status: SubmissionStatus.MAYBE },
-      () => markAsManual('sub_123'),
-      QUEUES,
-    ],
-  ] as const)(
-    '%s refreshes its pages on success and nothing when refused',
-    async (_name, transition, read, act, expected) => {
+  it('refreshes its pages on success and nothing when refused for every transition', async () => {
+    const cases = [
+      [
+        'queue deny with refund',
+        'deny',
+        row,
+        () => denySubmission('sub_123', { reason: 'Legal', note: null }),
+        [...QUEUES, '/admin/denied'],
+      ],
+      [
+        'queue deny of a MANUAL row',
+        'denyManual',
+        { ...row, status: SubmissionStatus.MANUAL },
+        () => denySubmission('sub_123', { reason: 'Legal', note: null }),
+        [...QUEUES, '/admin/denied'],
+      ],
+      [
+        'detail-page deny',
+        'overrideDeny',
+        { ...row, status: SubmissionStatus.APPROVED },
+        () =>
+          changeSubmissionStatus('sub_123', SubmissionStatus.DENIED, {
+            reason: 'Legal',
+            note: null,
+          }),
+        [...DETAIL, '/admin/denied'],
+      ],
+      [
+        'detail-page maybe',
+        'overrideMaybe',
+        { ...row, status: SubmissionStatus.APPROVED },
+        () =>
+          changeSubmissionStatus('sub_123', SubmissionStatus.MAYBE, undefined, {
+            reason: 'OTHER_REVIEW',
+          }),
+        [...DETAIL, '/admin/maybe'],
+      ],
+      [
+        'detail-page manual',
+        'overrideManual',
+        row,
+        () => changeSubmissionStatus('sub_123', SubmissionStatus.MANUAL),
+        [...DETAIL, '/admin/maybe'],
+      ],
+      [
+        'reopen',
+        'reopen',
+        { ...row, status: SubmissionStatus.MAYBE },
+        () => changeSubmissionStatus('sub_123', SubmissionStatus.PENDING_REVIEW),
+        [...DETAIL, '/admin/review'],
+      ],
+      [
+        'queue maybe',
+        'maybe',
+        row,
+        () => maybeSubmission('sub_123', { reason: 'OTHER_REVIEW' }),
+        QUEUES,
+      ],
+      [
+        'queue manual',
+        'markManual',
+        { ...row, status: SubmissionStatus.MAYBE },
+        () => markAsManual('sub_123'),
+        QUEUES,
+      ],
+    ] as const
+
+    for (const [name, transition, read, act, expected] of cases) {
+      mockRevalidatePath.mockClear()
       permits(transition, read)
-      expect(await act()).toMatchObject({ success: true })
-      expect(paths()).toEqual(expected)
+      expect(await act(), name).toMatchObject({ success: true })
+      expect(paths(), name).toEqual(expected)
 
       mockRevalidatePath.mockClear()
       refuses({ reason: 'missing' })
-      expect(await act()).toMatchObject({ success: false })
-      expect(paths()).toEqual([])
+      expect(await act(), name).toMatchObject({ success: false })
+      expect(paths(), name).toEqual([])
     }
-  )
+  })
 })

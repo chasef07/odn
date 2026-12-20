@@ -135,75 +135,62 @@ const live = { mode: 'live' as const, gate: GATE }
 describe('reply-only intents: follow-ups', () => {
   const askingFollowUps = REPLY_ONLY_TAGS.filter((tag) => tag !== 'date_over_7_days')
 
-  it.each(askingFollowUps)('%s hands a refund asked in the same email to review', async (tag) => {
-    const deps = fakeDeps(tag, {
-      details: { followUp: 'refund' },
-      request: { aboutIssueDate: true },
-    })
-    const outcome = await processEmail(EMAIL, deps, live)
-    expect(outcome.reply).toBeNull()
-    expect(outcome.toJason).toEqual({ reason: 'also asks for a refund' })
-    expect(outcome.queue).toMatchObject({ kind: 'REVIEW', reason: 'also asks for a refund' })
-    expect(outcome.patientCase.status).toBe('WAITING_DOCTOR')
-    expect(deps.findSubmissions).not.toHaveBeenCalled()
-    expect(deps.judgeKnowledge).not.toHaveBeenCalled()
-  })
+  it('hands a refund or change asked in the same email to review across reply-only tags', async () => {
+    for (const tag of askingFollowUps) {
+      const deps = fakeDeps(tag, {
+        details: { followUp: 'refund' },
+        request: { aboutIssueDate: true },
+      })
+      const outcome = await processEmail(EMAIL, deps, live)
+      expect(outcome.reply, tag).toBeNull()
+      expect(outcome.toJason, tag).toEqual({ reason: 'also asks for a refund' })
+      expect(outcome.queue, tag).toMatchObject({ kind: 'REVIEW', reason: 'also asks for a refund' })
+      expect(outcome.patientCase.status, tag).toBe('WAITING_DOCTOR')
+      expect(deps.findSubmissions).not.toHaveBeenCalled()
+      expect(deps.judgeKnowledge).not.toHaveBeenCalled()
+    }
 
-  it('hands a change asked in the same email to review', async () => {
-    const outcome = await processEmail(
+    const changeOutcome = await processEmail(
       EMAIL,
       fakeDeps('accommodations', { details: { followUp: 'change' } }),
       dryRun
     )
-    expect(outcome.toJason).toEqual({ reason: 'also asks for a change' })
-    expect(outcome.queue?.kind).toBe('REVIEW')
+    expect(changeOutcome.toJason).toEqual({ reason: 'also asks for a change' })
+    expect(changeOutcome.queue?.kind).toBe('REVIEW')
   })
 })
 
 describe('issue_or_eval_date', () => {
-  it('asks for the right days when the patient means the excused days, not the issue date', async () => {
-    const deps = fakeDeps('issue_or_eval_date', {
-      request: { aboutIssueDate: false },
-      rows: { reference: [submission()] },
-    })
-    const outcome = await processEmail(EMAIL, deps, dryRun)
-    expect(outcome.workflow).toEqual({ tag: 'dates_wrong', by: 'dates' })
-    expect(outcome.reply?.templateId).toBe('ask_correct_dates')
-  })
+  it('routes issue-date questions to cannot_modify and excused-day questions to ask_correct_dates', async () => {
+    const excused = await processEmail(
+      EMAIL,
+      fakeDeps('issue_or_eval_date', {
+        request: { aboutIssueDate: false },
+        rows: { reference: [submission()] },
+      }),
+      dryRun
+    )
+    expect(excused.workflow).toEqual({ tag: 'dates_wrong', by: 'dates' })
+    expect(excused.reply?.templateId).toBe('ask_correct_dates')
 
-  it('explains the issue date when another date tag asks about it', async () => {
-    const deps = fakeDeps('dates_wrong', { request: { aboutIssueDate: true } })
-    const outcome = await processEmail(EMAIL, deps, dryRun)
-    expect(outcome.workflow).toEqual({ tag: 'issue_or_eval_date', by: 'dates' })
-    expect(outcome.reply?.templateId).toBe('cannot_modify')
-  })
+    const issueDeps = fakeDeps('dates_wrong', { request: { aboutIssueDate: true } })
+    const issue = await processEmail(EMAIL, issueDeps, dryRun)
+    expect(issue.workflow).toEqual({ tag: 'issue_or_eval_date', by: 'dates' })
+    expect(issue.reply?.templateId).toBe('cannot_modify')
+    expect(issue.patientCase.status).toBe('OPEN')
+    expect(issueDeps.findSubmissions).not.toHaveBeenCalled()
 
-  it.each([
-    [
-      'explains the date when the email names the evaluation date',
-      'What is the evaluation date on my note?',
-      'cannot_modify',
-    ],
-    [
-      'asks for the days when the email only says the dates are wrong',
-      'The dates on my note are wrong.',
-      'ask_correct_dates',
-    ],
-  ])('%s and the extractor is silent', async (_, bodyText, templateId) => {
-    const deps = fakeDeps('issue_or_eval_date', { rows: { reference: [submission()] } })
-    const outcome = await processEmail({ ...EMAIL, bodyText }, deps, dryRun)
-    expect(outcome.reply?.templateId).toBe(templateId)
-  })
-
-  it('sends the cannot modify template without looking up the submission', async () => {
-    const deps = fakeDeps('issue_or_eval_date', { request: { aboutIssueDate: true } })
-    const outcome = await processEmail(EMAIL, deps, dryRun)
-    expect(outcome.reply?.templateId).toBe('cannot_modify')
-    expect(outcome.actions).toEqual([])
-    expect(outcome.toJason).toBeNull()
-    expect(outcome.queue).toBeNull()
-    expect(outcome.patientCase.status).toBe('OPEN')
-    expect(deps.findSubmissions).not.toHaveBeenCalled()
+    for (const [bodyText, templateId] of [
+      ['What is the evaluation date on my note?', 'cannot_modify'],
+      ['The dates on my note are wrong.', 'ask_correct_dates'],
+    ] as const) {
+      const outcome = await processEmail(
+        { ...EMAIL, bodyText },
+        fakeDeps('issue_or_eval_date', { rows: { reference: [submission()] } }),
+        dryRun
+      )
+      expect(outcome.reply?.templateId).toBe(templateId)
+    }
   })
 })
 
@@ -367,49 +354,43 @@ describe('denied_followup', () => {
     return { reference: [submission({ status: 'DENIED', denialReason: '7+ days', ...overrides })] }
   }
 
-  it('restates the decision with the denial reason on file', async () => {
-    const outcome = await processEmail(EMAIL, fakeDeps('denied_followup', { rows: denied() }), live)
-    expect(outcome.reply?.templateId).toBe('denied_restate')
-    expect(outcome.reply?.slots).toEqual({
-      reason: 'Our doctors can only provide notes for absences of up to 7 days.',
-    })
-    expect(outcome.actions).toEqual([])
-    expect(outcome.patientCase.status).toBe('OPEN')
+  it('explains every standard denial reason and never describes 7+ days as a 7-day lookback', async () => {
+    const explained = [
+      [
+        'Legal',
+        "Our doctors aren't able to provide notes for jury duty, court or other legal matters.",
+      ],
+      ['7+ days', 'Our doctors can only provide notes for absences of up to 7 days.'],
+      ['Duplicate', 'It was a duplicate of another request you had already submitted.'],
+      [
+        'Accommodations',
+        "Our doctors aren't able to include accommodations, restrictions or limits on duties on a note.",
+      ],
+      ['Other', 'This request falls outside what our doctors can provide through our service.'],
+    ] as const
+    for (const [denialReason, explanation] of explained) {
+      const outcome = await processEmail(
+        EMAIL,
+        fakeDeps('denied_followup', { rows: denied({ denialReason }) }),
+        live
+      )
+      expect(outcome.reply?.templateId).toBe('denied_restate')
+      expect(outcome.reply?.slots).toEqual({ reason: explanation })
+      if (denialReason === '7+ days') {
+        expect(outcome.reply?.text).not.toMatch(/before a request|past 7 days|within the 7 days/i)
+      }
+      expect(outcome.actions).toEqual([])
+      expect(outcome.patientCase.status).toBe('OPEN')
+    }
   })
 
-  it.each([
-    [
-      'Legal',
-      "Our doctors aren't able to provide notes for jury duty, court or other legal matters.",
-    ],
-    ['7+ days', 'Our doctors can only provide notes for absences of up to 7 days.'],
-    ['Duplicate', 'It was a duplicate of another request you had already submitted.'],
-    [
-      'Accommodations',
-      "Our doctors aren't able to include accommodations, restrictions or limits on duties on a note.",
-    ],
-    ['Other', 'This request falls outside what our doctors can provide through our service.'],
-  ] as const)('explains the reason %s', async (denialReason, explanation) => {
-    const outcome = await processEmail(
-      EMAIL,
-      fakeDeps('denied_followup', { rows: denied({ denialReason }) }),
-      dryRun
-    )
-    expect(outcome.reply?.slots).toEqual({ reason: explanation })
-  })
-
-  it('never describes a 7+ days denial as the 7-day lookback', async () => {
-    const outcome = await processEmail(
-      EMAIL,
-      fakeDeps('denied_followup', { rows: denied() }),
-      dryRun
-    )
-    expect(outcome.reply?.text).not.toMatch(/before a request|past 7 days|within the 7 days/i)
-  })
-
-  it.each(['Refund (Customer)', 'Refund (Denial)', 'Refund', 'Under 18'] as const)(
-    'goes to Jason for the reason %s',
-    async (denialReason) => {
+  it('hands off refund and under-18 denial reasons to Jason', async () => {
+    for (const denialReason of [
+      'Refund (Customer)',
+      'Refund (Denial)',
+      'Refund',
+      'Under 18',
+    ] as const) {
       const outcome = await processEmail(
         EMAIL,
         fakeDeps('denied_followup', { rows: denied({ denialReason }) }),
@@ -417,7 +398,7 @@ describe('denied_followup', () => {
       )
       expect(outcome.toJason).toEqual({ reason: `denial reason ${denialReason}` })
     }
-  )
+  })
 
   it('goes to Jason when the submission is not denied', async () => {
     const outcome = await processEmail(
@@ -566,16 +547,15 @@ describe('general_question', () => {
     })
   })
 
-  it.each([
-    ['no entry', []],
-    ['an entry that does not exist', ['made_up']],
-  ])('hands off and records a gap when the reply cites %s', async (_, entryIds) => {
-    const answer = { answerable: true, entryIds, language: 'en' as const, reply: 'Something.' }
-    const deps = fakeDeps('general_question', { answer })
-    const outcome = await processEmail(EMAIL, deps, dryRun)
-    expect(outcome.reply).toBeNull()
-    expect(outcome.knowledgeGap).toEqual({ question: EMAIL.bodyText })
-    expect(deps.judgeKnowledge).not.toHaveBeenCalled()
+  it('hands off and records a gap when the reply cites no entry or an unknown entry', async () => {
+    for (const entryIds of [[], ['made_up']]) {
+      const answer = { answerable: true, entryIds, language: 'en' as const, reply: 'Something.' }
+      const deps = fakeDeps('general_question', { answer })
+      const outcome = await processEmail(EMAIL, deps, dryRun)
+      expect(outcome.reply).toBeNull()
+      expect(outcome.knowledgeGap).toEqual({ question: EMAIL.bodyText })
+      expect(deps.judgeKnowledge).not.toHaveBeenCalled()
+    }
   })
 
   it('hands off and records a knowledge gap when the judge says the entries do not answer', async () => {
@@ -587,37 +567,22 @@ describe('general_question', () => {
     expect(outcome.queue).toMatchObject({ kind: 'REVIEW', reason: 'knowledge gap' })
   })
 
-  it('refuses a reply whose number is only in an entry it did not use', async () => {
-    const answer = {
-      answerable: true,
-      entryIds: ['about_odn'],
-      language: 'en' as const,
-      reply: 'We can cover up to 7 days.',
-    }
-    const outcome = await processEmail(EMAIL, fakeDeps('general_question', { answer }), dryRun)
-    expect(outcome.toJason?.reason).toBe('generated reply refused: number 7 is not in the sources')
-  })
-
-  it('signs a Spanish answer in Spanish', async () => {
+  it('signs a Spanish answer in Spanish and answers at the exact judge threshold', async () => {
     const answer = {
       answerable: true,
       entryIds: ['about_odn'],
       language: 'es' as const,
       reply: 'Todo se hace en línea.',
     }
-    const outcome = await processEmail(EMAIL, fakeDeps('general_question', { answer }), dryRun)
-    expect(outcome.reply?.text).toBe(
-      'Hola,\n\nTodo se hace en línea.\n\nGracias,\nEl equipo de OnlineDoctorNote'
-    )
-  })
-
-  it('answers at exactly the judge threshold', async () => {
     const outcome = await processEmail(
       EMAIL,
-      fakeDeps('general_question', { answered: 0.5 }),
+      fakeDeps('general_question', { answer, answered: 0.5 }),
       dryRun
     )
     expect(outcome.reply?.templateId).toBe('kb_answer')
+    expect(outcome.reply?.text).toBe(
+      'Hola,\n\nTodo se hace en línea.\n\nGracias,\nEl equipo de OnlineDoctorNote'
+    )
   })
 
   it('hands off and records a gap when the writer says it cannot answer', async () => {
@@ -628,15 +593,23 @@ describe('general_question', () => {
     expect(outcome.knowledgeGap).toEqual({ question: EMAIL.bodyText.trim() })
   })
 
-  it.each([
-    ['a refund', 'We will refund you if it is not accepted.', 'banned promise'],
-    ['a timeline', 'Your note will arrive within 15 minutes.', 'number 15 is not in the sources'],
-    ['money back', 'You can ask for your money back.', 'forbidden phrase'],
-    ['an empty reply', '   ', 'empty reply'],
-  ])('refuses a generated reply that promises %s', async (_, reply, reason) => {
-    const answer = { answerable: true, entryIds: ['delivery_time'], language: 'en' as const, reply }
-    const outcome = await processEmail(EMAIL, fakeDeps('general_question', { answer }), dryRun)
-    expect(outcome.reply).toBeNull()
-    expect(outcome.toJason?.reason).toContain(`generated reply refused: ${reason}`)
+  it('refuses generated replies with banned promises, ungrounded numbers, forbidden phrases, or empty text', async () => {
+    const cases = [
+      ['about_odn', 'We can cover up to 7 days.', 'number 7 is not in the sources'],
+      ['delivery_time', 'We will refund you if it is not accepted.', 'banned promise'],
+      [
+        'delivery_time',
+        'Your note will arrive within 15 minutes.',
+        'number 15 is not in the sources',
+      ],
+      ['delivery_time', 'You can ask for your money back.', 'forbidden phrase'],
+      ['delivery_time', '   ', 'empty reply'],
+    ] as const
+    for (const [entryId, reply, reason] of cases) {
+      const answer = { answerable: true, entryIds: [entryId], language: 'en' as const, reply }
+      const outcome = await processEmail(EMAIL, fakeDeps('general_question', { answer }), dryRun)
+      expect(outcome.reply).toBeNull()
+      expect(outcome.toJason?.reason).toContain(`generated reply refused: ${reason}`)
+    }
   })
 })

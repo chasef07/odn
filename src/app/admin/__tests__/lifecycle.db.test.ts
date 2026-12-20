@@ -172,39 +172,26 @@ async function seedRefundedDenied(): Promise<Submission> {
 }
 
 describe('a refunded customer must never be approved', () => {
-  it('refuses the override to MAYBE and the approval of a refunded denied submission', async () => {
+  it('refuses overrides to MAYBE or MANUAL and approval of a refunded denied submission', async () => {
     const refunded = await seedRefundedDenied()
 
-    const moved = await changeSubmissionStatus(refunded.id, SubmissionStatus.MAYBE, undefined, {
-      reason: 'OTHER_REVIEW',
-    })
-    expect(moved).toEqual({
-      success: false,
-      error: 'Refund already processed for this submission',
-    })
-    expect(await reload(refunded.id)).toEqual(refunded)
+    for (const [target, input] of [
+      [SubmissionStatus.MAYBE, { reason: 'OTHER_REVIEW' }],
+      [SubmissionStatus.MANUAL, undefined],
+    ] as const) {
+      const moved = await changeSubmissionStatus(refunded.id, target, undefined, input)
+      expect(moved).toEqual({
+        success: false,
+        error: 'Refund already processed for this submission',
+      })
+      expect(await reload(refunded.id)).toEqual(refunded)
+    }
 
     const approved = await approveSubmission(refunded.id)
     expect(approved).toEqual({
       success: false,
       error: 'Cannot approve submission with status: DENIED',
     })
-    expect(mockSendApprovalEmail).not.toHaveBeenCalled()
-    expect(await reload(refunded.id)).toEqual(refunded)
-  })
-
-  it('refuses the override to MANUAL and the manual approval of a refunded denied submission', async () => {
-    const refunded = await seedRefundedDenied()
-
-    const moved = await changeSubmissionStatus(refunded.id, SubmissionStatus.MANUAL)
-    expect(moved).toEqual({
-      success: false,
-      error: 'Refund already processed for this submission',
-    })
-    expect(await reload(refunded.id)).toEqual(refunded)
-
-    const approved = await approveSubmission(refunded.id)
-    expect(approved.success).toBe(false)
     expect(mockSendApprovalEmail).not.toHaveBeenCalled()
     expect(await reload(refunded.id)).toEqual(refunded)
   })
@@ -314,9 +301,11 @@ describe('a refund made in the Stripe dashboard', () => {
     expect(mockSendDenialEmail).not.toHaveBeenCalled()
   })
 
-  it.each(SETTLED)(
-    'records a %s dashboard refund even when asked to release, revokes the note and sends the denial email',
-    async (status) => {
+  it('records settled dashboard refunds even when asked to release, revokes the note and sends the denial email', async () => {
+    for (const status of SETTLED) {
+      mockSendDenialEmail.mockClear()
+      mockSendApprovalEmail.mockClear()
+      stripeRefunds.length = 0
       const approved = await approvedThenRefundedInStripe(status)
       await changeSubmissionStatus(approved.id, SubmissionStatus.DENIED, {
         reason: 'Legal',
@@ -342,7 +331,7 @@ describe('a refund made in the Stripe dashboard', () => {
         `submission ${approved.id} holds no refund reservation (re_dashboard)`
       )
     }
-  )
+  })
 
   it('records nothing and releases nothing while another customer holds the only refund', async () => {
     const pending = await seedPending()
@@ -576,9 +565,8 @@ describe('a refund made in the Stripe dashboard', () => {
     expect(mockSendDenialEmail).not.toHaveBeenCalled()
   })
 
-  it.each(RELEASE_TARGETS)(
-    'releases a reservation to %s only when Stripe holds no refund for the payment intent and a status is given',
-    async (target) => {
+  it('releases a reservation to each allowed target only when Stripe holds no refund, and refuses invalid targets', async () => {
+    for (const target of RELEASE_TARGETS) {
       const pending = await seedPending()
       mockRefundsCreate.mockRejectedValueOnce(new Error('socket hang up'))
       await denySubmission(pending.id, { reason: 'Other', note: 'no answer' })
@@ -610,23 +598,20 @@ describe('a refund made in the Stripe dashboard', () => {
       })
       expect(mockSendDenialEmail).not.toHaveBeenCalled()
     }
-  )
 
-  it.each([SubmissionStatus.DENIED, 'SHIPPED'])(
-    'refuses to release a reservation to %s, which no deny could have started from',
-    async (target) => {
-      const pending = await seedPending()
-      mockRefundsCreate.mockRejectedValueOnce(new Error('socket hang up'))
-      await denySubmission(pending.id, { reason: 'Legal', note: null })
-      const reserved = await reload(pending.id)
+    const blocked = await seedPending()
+    mockRefundsCreate.mockRejectedValueOnce(new Error('socket hang up'))
+    await denySubmission(blocked.id, { reason: 'Legal', note: null })
+    const reservedBlocked = await reload(blocked.id)
 
-      await expect(settleRefundReservation(pending.id, target)).rejects.toThrow(
+    for (const target of [SubmissionStatus.DENIED, 'SHIPPED']) {
+      await expect(settleRefundReservation(blocked.id, target)).rejects.toThrow(
         `${target} is not a status a refund reservation can be released to; use one of PENDING_REVIEW, MAYBE, MANUAL, APPROVED`
       )
-      expect(await reload(pending.id)).toEqual(reserved)
-      expect(await approveSubmission(pending.id)).toMatchObject({ success: false })
+      expect(await reload(blocked.id)).toEqual(reservedBlocked)
     }
-  )
+    expect(await approveSubmission(blocked.id)).toMatchObject({ success: false })
+  })
 })
 
 describe('the detail-page deny', () => {
@@ -825,17 +810,20 @@ describe('a row that moves between the read and the write', () => {
     },
   ]
 
-  it.each(races)('$name refuses as stale and keeps the other write', async (race) => {
-    const row = await seedSubmission(race.start, { paymentAmount: 2495 })
-    mockRefundsCreate.mockResolvedValue({ id: 're_race', amount: 2495 })
-    betweenReadAndWrite.run = async () => {
-      expect(await race.competitor(row.id)).toMatchObject({ success: true })
-    }
+  it('refuses stale writes across every concurrent transition race and keeps the winning write', async () => {
+    for (const race of races) {
+      mockRefundsCreate.mockClear()
+      mockRefundsCreate.mockResolvedValue({ id: 're_race', amount: 2495 })
+      const row = await seedSubmission(race.start, { paymentAmount: 2495 })
+      betweenReadAndWrite.run = async () => {
+        expect(await race.competitor(row.id)).toMatchObject({ success: true })
+      }
 
-    expect(await race.act(row.id)).toEqual({ success: false, error: STALE })
-    expect(betweenReadAndWrite.run).toBeNull()
-    expect(await reload(row.id)).toMatchObject({ status: race.after })
-    expect(mockRefundsCreate).toHaveBeenCalledTimes(race.refunds)
+      expect(await race.act(row.id), race.name).toEqual({ success: false, error: STALE })
+      expect(betweenReadAndWrite.run).toBeNull()
+      expect(await reload(row.id)).toMatchObject({ status: race.after })
+      expect(mockRefundsCreate).toHaveBeenCalledTimes(race.refunds)
+    }
   })
 })
 
@@ -879,19 +867,21 @@ describe('the queue deny', () => {
 })
 
 describe('the detail-page override', () => {
-  it.each([
-    [SubmissionStatus.MAYBE, { reason: 'OTHER_REVIEW' }],
-    [SubmissionStatus.MANUAL, undefined],
-    [SubmissionStatus.PENDING_REVIEW, undefined],
-  ])('moving an approved row to %s revokes its note', async (target, input) => {
-    const pending = await seedPending()
-    expect(await approveSubmission(pending.id)).toEqual({ success: true })
+  it('revokes an approved row note when overridden to MAYBE, MANUAL, or PENDING_REVIEW', async () => {
+    for (const [target, input] of [
+      [SubmissionStatus.MAYBE, { reason: 'OTHER_REVIEW' }],
+      [SubmissionStatus.MANUAL, undefined],
+      [SubmissionStatus.PENDING_REVIEW, undefined],
+    ] as const) {
+      const pending = await seedPending()
+      expect(await approveSubmission(pending.id)).toEqual({ success: true })
 
-    expect(await changeSubmissionStatus(pending.id, target, undefined, input)).toEqual({
-      success: true,
-    })
-    expect(await reload(pending.id)).toMatchObject({ status: target })
-    expect(await activeNotes(pending.id)).toBe(0)
+      expect(await changeSubmissionStatus(pending.id, target, undefined, input)).toEqual({
+        success: true,
+      })
+      expect(await reload(pending.id)).toMatchObject({ status: target })
+      expect(await activeNotes(pending.id)).toBe(0)
+    }
   })
 
   it('keeps the note when the move to MAYBE is refused for its reason', async () => {

@@ -409,30 +409,25 @@ describe('resolveIssue', () => {
     })
   })
 
-  it.each([
-    [
-      'another request is still open',
-      { status: 'OPEN', draftedAt: null, draftTemplateId: null },
-      'NEEDS_INFO',
-    ],
-    [
-      'the case holds a decision reply',
-      { status: 'OPEN', draftedAt: new Date(), draftTemplateId: 'decision_refund_declined' },
-      'APPROVED',
-    ],
-    [
-      'the case is already closed',
-      { status: 'CLOSED', draftedAt: null, draftTemplateId: null },
-      'APPROVED',
-    ],
-  ])('keeps the case as it is when %s', async (_, found, other) => {
-    m.findRequest.mockResolvedValue(request({ kind: 'REVIEW' }))
-    m.findCase.mockResolvedValue({ id: 'case_1', ...found })
-    m.requests.mockResolvedValue([{ status: 'APPROVED' }, { status: other }])
+  it('keeps the case as it is when another request is open, a decision reply is held, or the case is closed', async () => {
+    const cases = [
+      [{ status: 'OPEN', draftedAt: null, draftTemplateId: null }, 'NEEDS_INFO'],
+      [
+        { status: 'OPEN', draftedAt: new Date(), draftTemplateId: 'decision_refund_declined' },
+        'APPROVED',
+      ],
+      [{ status: 'CLOSED', draftedAt: null, draftTemplateId: null }, 'APPROVED'],
+    ] as const
+    for (const [found, other] of cases) {
+      m.closeCase.mockClear()
+      m.findRequest.mockResolvedValue(request({ kind: 'REVIEW' }))
+      m.findCase.mockResolvedValue({ id: 'case_1', ...found })
+      m.requests.mockResolvedValue([{ status: 'APPROVED' }, { status: other }])
 
-    await resolveIssue('req_1', 'handled')
+      await resolveIssue('req_1', 'handled')
 
-    expect(m.closeCase).not.toHaveBeenCalled()
+      expect(m.closeCase).not.toHaveBeenCalled()
+    }
   })
 
   it('refuses an action that does not fit, an unknown one, or a decided request', async () => {
@@ -523,9 +518,8 @@ describe('resolveIssue', () => {
     expect(m.decide).not.toHaveBeenCalled()
   })
 
-  it.each(['re_1', 'pending_sub_1'])(
-    'refuses to deny a refund request once the order has refund %s',
-    async (stripeRefundId) => {
+  it('refuses to deny a refund request once the order has a refund or pending reservation', async () => {
+    for (const stripeRefundId of ['re_1', 'pending_sub_1']) {
       m.findSubmission.mockResolvedValue(order({ stripeRefundId }))
 
       expect(await resolveIssue('req_1', 'deny')).toEqual({
@@ -535,7 +529,7 @@ describe('resolveIssue', () => {
       expect(m.decide).not.toHaveBeenCalled()
       expect(m.mail).not.toHaveBeenCalled()
     }
-  )
+  })
 
   it('records dates that are already on the note without issuing another note', async () => {
     m.findRequest.mockResolvedValue(

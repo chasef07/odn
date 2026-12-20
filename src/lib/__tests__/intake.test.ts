@@ -180,74 +180,57 @@ describe('parseIntake', () => {
     expect(result.data.additionalInformation).toBe('note')
   })
 
-  it('accepts a skip reason without symptoms', () => {
-    expect(
-      parseIntake({
-        ...myself,
-        absenceReason: "Doctor's appointment",
-        appointmentType: 'Dentist',
-        symptoms: [],
-      }).kind
-    ).toBe('valid')
-    expect(
-      parseIntake({ ...myself, absenceReason: 'Other', otherAbsenceReason: 'Moving', symptoms: [] })
-        .kind
-    ).toBe('valid')
-  })
-
-  it('stores the trimmed kind of appointment', () => {
-    const result = parseIntake({
+  it('stores trimmed conditional fields for appointments, injuries, caregivers, and travel', () => {
+    const appt = parseIntake({
       ...myself,
       absenceReason: "Doctor's appointment",
       appointmentType: '  Eye exam  ',
       symptoms: [],
     })
-    expect(result.kind).toBe('valid')
-    if (result.kind !== 'valid') return
-    expect(result.data.appointmentType).toBe('Eye exam')
-  })
+    expect(appt.kind).toBe('valid')
+    if (appt.kind === 'valid') expect(appt.data.appointmentType).toBe('Eye exam')
 
-  it('stores the trimmed injured body part', () => {
-    const result = parseIntake({
+    const other = parseIntake({
+      ...myself,
+      absenceReason: 'Other',
+      otherAbsenceReason: 'Moving',
+      symptoms: [],
+    })
+    expect(other.kind).toBe('valid')
+
+    const injury = parseIntake({
       ...myself,
       absenceReason: 'Accident or injury',
       injuryBodyPart: '  Left ankle  ',
       symptoms: ['Fall'],
     })
-    expect(result.kind).toBe('valid')
-    if (result.kind !== 'valid') return
-    expect(result.data.injuryBodyPart).toBe('Left ankle')
-  })
+    expect(injury.kind).toBe('valid')
+    if (injury.kind === 'valid') expect(injury.data.injuryBodyPart).toBe('Left ankle')
 
-  it('stores the trimmed medical issue of the person being cared for', () => {
-    const result = parseIntake({
+    const caregiver = parseIntake({
       ...myself,
       absenceReason: 'Taking care of someone',
       caregiverMedicalIssue: '  Flu  ',
       symptoms: ['Parent'],
     })
-    expect(result.kind).toBe('valid')
-    if (result.kind !== 'valid') return
-    expect(result.data.caregiverMedicalIssue).toBe('Flu')
-  })
+    expect(caregiver.kind).toBe('valid')
+    if (caregiver.kind === 'valid') expect(caregiver.data.caregiverMedicalIssue).toBe('Flu')
 
-  it('blocks a travel note for an insurance claim at checkout once validation is enforced', () => {
-    const result = parseIntake({ ...myself, notePurpose: 'travel', travelInsuranceClaim: 'yes' })
-    expect(result.kind).toBe('rule_failure')
-    if (result.kind !== 'rule_failure') return
-    expect(checkoutBlockers(result.issues, true)).toEqual([
-      expect.objectContaining({
-        rule: 'purpose_insurance_claim',
-        field: 'travelInsuranceClaim',
-        route: '/note-purpose',
-      }),
-    ])
-  })
-
-  it('accepts a travel note that is not for an insurance claim', () => {
     expect(parseIntake({ ...myself, notePurpose: 'travel', travelInsuranceClaim: 'no' }).kind).toBe(
       'valid'
     )
+
+    const insurance = parseIntake({ ...myself, notePurpose: 'travel', travelInsuranceClaim: 'yes' })
+    expect(insurance.kind).toBe('rule_failure')
+    if (insurance.kind === 'rule_failure') {
+      expect(checkoutBlockers(insurance.issues, true)).toEqual([
+        expect.objectContaining({
+          rule: 'purpose_insurance_claim',
+          field: 'travelInsuranceClaim',
+          route: '/note-purpose',
+        }),
+      ])
+    }
   })
 
   it('reports rule failures with the data still persistable', () => {

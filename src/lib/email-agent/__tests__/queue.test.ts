@@ -436,12 +436,8 @@ describe('refund', () => {
     )
   })
 
-  it.each([
-    ['refunded', 're_123'],
-    ['started', 'pending_sub'],
-  ])(
-    'answers with the refund status and queues nothing when the order is already %s',
-    async (_, id) => {
+  it('answers with the refund status and queues nothing when the order is already refunded or started', async () => {
+    for (const id of ['re_123', 'pending_sub']) {
       const [outcome] = await converse(
         'refund',
         [{ body: 'Where is my refund?', details: { refundReason: 'no_longer_needed' } }],
@@ -451,37 +447,41 @@ describe('refund', () => {
       expect(outcome.queue).toBeNull()
       expect(outcome.toJason).toBeNull()
     }
-  )
+  })
 
-  it('asks the reason when the judge says the patient gave none, whatever the extractor guessed', async () => {
-    const [outcome] = await converse(
+  it('uses the refund-reason judge unless the request is denied or answering our question', async () => {
+    const [below] = await converse(
       'refund',
       [{ body: 'I want a refund.', details: { refundReason: 'no_longer_needed' } }],
       { statesRefundReason: 0.49 }
     )
-    asks(outcome, 'ask_refund_reason')
-  })
+    asks(below, 'ask_refund_reason')
 
-  it('keeps a denial reason on a denied request without asking the judge', async () => {
-    const [outcome] = await converse(
+    const [atThreshold] = await converse(
+      'refund',
+      [{ body: 'I was charged twice.', details: { refundReason: 'duplicate_charge' } }],
+      { statesRefundReason: 0.5 }
+    )
+    expect(queued(atThreshold, 'queued_refund_duplicate')?.kind).toBe('REVIEW')
+
+    const [denied] = await converse(
       'refund',
       [{ body: 'Denied, money back.', details: { refundReason: 'denied_wants_money_back' } }],
       { rows: { email: [submission({ status: 'DENIED' })] }, statesRefundReason: 0.1 }
     )
-    expect(queued(outcome, 'queued_refund')?.kind).toBe('REFUND')
-  })
+    expect(queued(denied, 'queued_refund')?.proposed).toEqual({
+      reason: 'denied_wants_money_back',
+      details: null,
+    })
 
-  it('asks the judge about a denial reason on a request that is not denied', async () => {
-    const [outcome] = await converse(
+    const [notDenied] = await converse(
       'refund',
       [{ body: 'Money back.', details: { refundReason: 'denied_wants_money_back' } }],
       { statesRefundReason: 0.1 }
     )
-    asks(outcome, 'ask_refund_reason')
-  })
+    asks(notDenied, 'ask_refund_reason')
 
-  it('keeps the reason given after we asked for it without asking the judge', async () => {
-    const outcomes = await converse(
+    const afterAsk = await converse(
       'refund',
       [
         { body: 'I want a refund.' },
@@ -489,34 +489,8 @@ describe('refund', () => {
       ],
       { statesRefundReason: 0.1 }
     )
-    asks(outcomes[0], 'ask_refund_reason')
-    expect(queued(outcomes[1], 'queued_refund')?.kind).toBe('REFUND')
-  })
-
-  it('keeps the extracted reason at the judge threshold', async () => {
-    const [outcome] = await converse(
-      'refund',
-      [{ body: 'I was charged twice.', details: { refundReason: 'duplicate_charge' } }],
-      { statesRefundReason: 0.5 }
-    )
-    expect(queued(outcome, 'queued_refund_duplicate')?.kind).toBe('REVIEW')
-  })
-
-  it('queues a refund on a denied request too', async () => {
-    const [outcome] = await converse(
-      'refund',
-      [
-        {
-          body: 'Denied, I want my money back.',
-          details: { refundReason: 'denied_wants_money_back' },
-        },
-      ],
-      { rows: { email: [submission({ status: 'DENIED' })] } }
-    )
-    expect(queued(outcome, 'queued_refund')?.proposed).toEqual({
-      reason: 'denied_wants_money_back',
-      details: null,
-    })
+    asks(afterAsk[0], 'ask_refund_reason')
+    expect(queued(afterAsk[1], 'queued_refund')?.kind).toBe('REFUND')
   })
 })
 
@@ -858,14 +832,13 @@ describe('diagnosis consent', () => {
 describe('requests already on the case', () => {
   const refundGiven = { refundReason: 'no_longer_needed' as const, refundDetails: 'back at work' }
 
-  it.each([
-    ['APPROVED', 'request_approved'],
-    ['PENDING', 'request_pending'],
-    ['NEEDS_INFO', 'info_received'],
-    ['DECLINED', 'request_declined'],
-  ] as const)(
-    'a %s request with the same values gets its status, not a new one',
-    async (status, templateId) => {
+  it('returns the status of an existing request with matching values instead of creating a duplicate', async () => {
+    for (const [status, templateId] of [
+      ['APPROVED', 'request_approved'],
+      ['PENDING', 'request_pending'],
+      ['NEEDS_INFO', 'info_received'],
+      ['DECLINED', 'request_declined'],
+    ] as const) {
       const [outcome] = await converse(
         'refund',
         [
@@ -888,7 +861,7 @@ describe('requests already on the case', () => {
       expect(outcome.toJason).toBeNull()
       expect(outcome.reply?.templateId).toBe(templateId)
     }
-  )
+  })
 
   it('answers a follow-up that gives no details with the status of the latest request of its kind', async () => {
     const [outcome] = await converse('extension', [{ body: 'Any update on extending my note?' }], {
@@ -1039,23 +1012,27 @@ describe("the note's current dates", () => {
 })
 
 describe('every queue tag', () => {
-  it.each(QUEUE_TAGS)('%s hands an unverified sender to Jason without a reply', async (tag) => {
+  it('hands an unverified sender to Jason without a reply for every queue tag', async () => {
     const elsewhere = submission({ email: 'someone.else@example.com' })
-    const [outcome] = await converse(
-      tag,
-      [{ body: 'Reference #C0FFEE00', identity: { reference: 'C0FFEE00' } }],
-      { rows: { reference: [elsewhere] } }
-    )
-    expect(outcome.toJason).toEqual({ reason: 'unverified sender' })
-    expect(outcome.reply).toBeNull()
-    expect(outcome.queue).toMatchObject({ kind: 'REVIEW', submissionId: null })
+    for (const tag of QUEUE_TAGS) {
+      const [outcome] = await converse(
+        tag,
+        [{ body: 'Reference #C0FFEE00', identity: { reference: 'C0FFEE00' } }],
+        { rows: { reference: [elsewhere] } }
+      )
+      expect(outcome.toJason, tag).toEqual({ reason: 'unverified sender' })
+      expect(outcome.reply, tag).toBeNull()
+      expect(outcome.queue, tag).toMatchObject({ kind: 'REVIEW', submissionId: null })
+    }
   })
 
-  it.each(QUEUE_TAGS)('%s reports both extractions in the outcome', async (tag) => {
-    const [outcome] = await converse(tag, [
-      { body: 'Hello', identity: { firstName: 'Sam' }, details: { details: 'note' } },
-    ])
-    expect(outcome.extracted).toMatchObject({ firstName: 'Sam', details: 'note' })
+  it('reports both extractions in the outcome for every queue tag', async () => {
+    for (const tag of QUEUE_TAGS) {
+      const [outcome] = await converse(tag, [
+        { body: 'Hello', identity: { firstName: 'Sam' }, details: { details: 'note' } },
+      ])
+      expect(outcome.extracted, tag).toMatchObject({ firstName: 'Sam', details: 'note' })
+    }
   })
 })
 

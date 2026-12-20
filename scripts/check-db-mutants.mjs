@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -98,7 +98,7 @@ const EQUIVALENT = [
   },
 ]
 
-const MUTANTS_PER_JOB = 150
+const MUTANTS_PER_JOB = 50
 
 const ORDERED_KINDS = new Set(['int', 'timestamp', 'date'])
 const COLUMN = /\b(?:col|nullable)\('(\w+)', '(\w+)'\)|\b(uuid|jsonCol|nullableJson)\('(\w+)'/g
@@ -530,12 +530,18 @@ function mutantsOf(source, ordered) {
   return mutants
 }
 
+const VITEST_BIN = existsSync('node_modules/.bin/vitest') ? 'node_modules/.bin/vitest' : 'npx'
+
 let running = null
 let stopping = null
 
 function outcome(test) {
   return new Promise((resolve, reject) => {
-    const child = spawn('npx', ['vitest', 'run', '--project', 'db', test])
+    const args =
+      VITEST_BIN === 'npx'
+        ? ['vitest', 'run', '--project', 'db', '--bail=1', test]
+        : ['run', '--project', 'db', '--bail=1', test]
+    const child = spawn(VITEST_BIN, args)
     running = child
     let output = ''
     child.stdout.on('data', (chunk) => (output += chunk))
@@ -561,6 +567,69 @@ function testedModules(only) {
   return only.length > 0 ? only : all
 }
 
+function affectedModules(all, baseRef) {
+  let output
+  try {
+    output = execFileSync(
+      'git',
+      ['diff', '--name-only', baseRef, 'HEAD', '--', 'src/db', 'scripts/check-db-mutants.mjs'],
+      { encoding: 'utf8' }
+    )
+  } catch {
+    return all
+  }
+  const files = output
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(Boolean)
+  if (files.length === 0) return []
+
+  const allSet = new Set(all)
+  const changed = new Set()
+  for (const file of files) {
+    if (
+      file === 'scripts/check-db-mutants.mjs' ||
+      file.startsWith('src/db/migrations/') ||
+      file === 'src/db/__tests__/db-setup.ts' ||
+      file === 'src/db/__tests__/seed.ts'
+    ) {
+      return all
+    }
+    const moduleMatch = /^src\/db\/([^/]+)\.ts$/.exec(file)
+    if (moduleMatch) {
+      if (KERNEL.has(moduleMatch[1])) return all
+      if (allSet.has(moduleMatch[1])) changed.add(moduleMatch[1])
+      continue
+    }
+    const testMatch = /^src\/db\/__tests__\/([^/]+)\.db\.test\.ts$/.exec(file)
+    if (testMatch) {
+      if (allSet.has(testMatch[1])) changed.add(testMatch[1])
+      continue
+    }
+    return all
+  }
+
+  const dependents = new Map(all.map((name) => [name, []]))
+  for (const name of all) {
+    const source = readFileSync(`src/db/${name}.ts`, 'utf8')
+    for (const [, imported] of source.matchAll(/^import [^;]*? from '\.\/([^']+)'/gms)) {
+      const target = imported.replace(/\.ts$/, '')
+      if (dependents.has(target)) dependents.get(target).push(name)
+    }
+  }
+  const queue = [...changed]
+  while (queue.length > 0) {
+    const current = queue.pop()
+    for (const dependent of dependents.get(current) ?? []) {
+      if (!changed.has(dependent)) {
+        changed.add(dependent)
+        queue.push(dependent)
+      }
+    }
+  }
+  return all.filter((name) => changed.has(name))
+}
+
 const { values } = parseArgs({
   options: {
     module: { type: 'string', multiple: true, default: [] },
@@ -568,6 +637,7 @@ const { values } = parseArgs({
     list: { type: 'boolean', default: false },
     modules: { type: 'boolean', default: false },
     shard: { type: 'string', default: '1/1' },
+    'changed-from': { type: 'string' },
   },
 })
 
@@ -575,7 +645,11 @@ const ordered = orderedColumns()
 const mutantsIn = (name) => mutantsOf(readFileSync(`src/db/${name}.ts`, 'utf8'), ordered)
 
 if (values.modules) {
-  const jobs = testedModules(values.module).flatMap((module) => {
+  const candidates = testedModules(values.module)
+  const selected = values['changed-from']
+    ? affectedModules(candidates, values['changed-from'])
+    : candidates
+  const jobs = selected.flatMap((module) => {
     const shards = Math.max(1, Math.ceil(mutantsIn(module).length / MUTANTS_PER_JOB))
     return Array.from({ length: shards }, (_, index) => ({
       module,

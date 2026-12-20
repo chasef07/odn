@@ -1,9 +1,45 @@
-import { defineConfig } from 'vitest/config'
+import { readdirSync, readFileSync } from 'node:fs'
+import path from 'node:path'
 import react from '@vitejs/plugin-react'
-import path from 'path'
+import { defineConfig } from 'vitest/config'
 import { resetTestEnv } from './vitest.test-env'
 
 const DB_TESTS = 'src/**/*.db.test.ts'
+const DOM_TS_TESTS = ['src/lib/__tests__/conversion-tracking.test.ts']
+const NODE_TSX_TESTS = ['src/emails/__tests__/**/*.test.tsx', 'src/lib/pdf/__tests__/**/*.test.tsx']
+const SHARED_EXCLUDES = ['node_modules', '.next', 'out', '.claude/**', 'docs-legacy/**']
+const ISOLATION_PATTERN =
+  /\b(?:vi\.(?:mock|doMock|resetModules|stubGlobal)|useProcessTimeZone)\b|process\.env\.TZ/
+
+function listIsolatedUnitTests(): string[] {
+  const excluded = new Set(DOM_TS_TESTS)
+  const isolated: string[] = []
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      const full = path.posix.join(dir, entry.name)
+      if (entry.isDirectory()) {
+        walk(full)
+        continue
+      }
+      if (
+        (!full.endsWith('.test.ts') && !full.endsWith('.spec.ts')) ||
+        full.endsWith('.db.test.ts') ||
+        excluded.has(full)
+      ) {
+        continue
+      }
+      if (ISOLATION_PATTERN.test(readFileSync(full, 'utf8'))) {
+        isolated.push(full)
+      }
+    }
+  }
+  for (const root of ['src', 'scripts', 'eslint-rules']) {
+    walk(root)
+  }
+  return isolated
+}
+
+const ISOLATED_UNIT_TESTS = listIsolatedUnitTests()
 
 resetTestEnv()
 
@@ -16,10 +52,34 @@ export default defineConfig({
         extends: true,
         test: {
           name: 'unit',
+          environment: 'node',
+          isolate: false,
+          clearMocks: true,
+          setupFiles: ['./vitest.env-setup.ts'],
+          include: ['**/*.{test,spec}.ts', ...NODE_TSX_TESTS],
+          exclude: [...SHARED_EXCLUDES, DB_TESTS, ...DOM_TS_TESTS, ...ISOLATED_UNIT_TESTS],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'unit-isolated',
+          environment: 'node',
+          isolate: true,
+          clearMocks: true,
+          setupFiles: ['./vitest.env-setup.ts'],
+          include: ISOLATED_UNIT_TESTS,
+          exclude: [...SHARED_EXCLUDES, DB_TESTS],
+        },
+      },
+      {
+        extends: true,
+        test: {
+          name: 'unit-dom',
           environment: 'jsdom',
           setupFiles: ['./vitest.env-setup.ts', './vitest.setup.ts'],
-          include: ['**/*.{test,spec}.{ts,tsx}'],
-          exclude: ['node_modules', '.next', 'out', '.claude/**', 'docs-legacy/**', DB_TESTS],
+          include: ['**/*.{test,spec}.tsx', ...DOM_TS_TESTS],
+          exclude: [...SHARED_EXCLUDES, DB_TESTS, ...NODE_TSX_TESTS],
         },
       },
       {

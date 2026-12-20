@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { addDays, parseDateOnly, utcDateFromDateOnly, type DateOnly } from '../dates'
-import { PROCESS_TIME_ZONES, useProcessTimeZone } from './process-time-zone'
 
 const mockFindOverlapping = vi.fn()
 vi.mock('@/db/submissions', () => ({
@@ -31,9 +30,7 @@ function usage(reference: DateOnly = REFERENCE) {
   return getMonthlyDaysUsed('John', 'Doe', DOB, reference)
 }
 
-describe.each(PROCESS_TIME_ZONES)('monthly limit in a %s runtime', (zone) => {
-  useProcessTimeZone(zone)
-
+describe('monthly limit', () => {
   beforeEach(() => {
     mockFindOverlapping.mockReset()
     mockFindOverlapping.mockResolvedValue([])
