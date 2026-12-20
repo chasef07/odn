@@ -1,28 +1,21 @@
 'use server'
 
-import { permit, transition, type Approval, type Permit } from '@/db/submission-lifecycle'
-import { recordApprovalEmailSent } from '@/db/submissions'
+import { permit, transition } from '@/db/submission-lifecycle'
 import { logger } from '@/lib/logger'
-import { sendApprovalEmail } from '@/lib/email'
-import { approvalSentSms } from '@/lib/sms-templates'
-import { sendTransactionalSmsForSubmission } from '@/lib/telnyx'
-import { generateDoctorNotePDF, generatePDFFilename } from '@/lib/pdf/generate-pdf'
-import { generateQrCodeDataUrl } from '@/lib/qr-code'
-import {
-  createNoteVerification,
-  getVerificationUrl,
-  parseIssueDateInput,
-} from '@/lib/note-verification'
-import {
-  revokeNoteVerificationById,
-  revokeOtherNoteVerificationsForSubmission,
-} from '@/db/note-verifications'
 import { adminAction } from '@/lib/admin-session'
-import { QUEUE_PATHS, errorMessage, refused, revalidate, type ActionResult } from './shared'
+import {
+  QUEUE_PATHS,
+  errorMessage,
+  issueSubmissionApproval,
+  refused,
+  revalidate,
+  settleOrderSupportCases,
+  type ActionResult,
+} from './shared'
 
 export const approveSubmission = adminAction(
   async (
-    { doctorId },
+    { doctorId, email },
     submissionId: string,
     evaluationDate?: string,
     diagnosis?: string,
@@ -37,17 +30,23 @@ export const approveSubmission = adminAction(
         const approved = await transition(allowed.value, review)
         if (!approved.ok) return refused('approve', approved.refusal)
 
+        await settleOrderSupportCases(submissionId, 'approved', email, review.at)
         revalidate(QUEUE_PATHS)
 
         return { success: true }
       }
 
-      const result = await issueApproval(
+      const result = await issueSubmissionApproval(
         allowed.value,
         { ...review, diagnosis: diagnosis || null, withRestrictions },
         evaluationDate
       )
-      if (result.success) revalidate(QUEUE_PATHS)
+      if (result.success) {
+        if (!result.warning) {
+          await settleOrderSupportCases(submissionId, 'approved', email, review.at)
+        }
+        revalidate(QUEUE_PATHS)
+      }
       return result
     } catch (error) {
       logger.error('Error approving submission:', error)
@@ -61,7 +60,7 @@ export const approveSubmission = adminAction(
 
 export const reApproveSubmission = adminAction(
   async (
-    { doctorId },
+    { doctorId, email },
     submissionId: string,
     evaluationDate?: string,
     diagnosis?: string,
@@ -70,13 +69,17 @@ export const reApproveSubmission = adminAction(
     try {
       const allowed = await permit(submissionId, 'reapprove')
       if (!allowed.ok) return refused('re-approve', allowed.refusal)
+      const at = new Date()
 
-      const result = await issueApproval(
+      const result = await issueSubmissionApproval(
         allowed.value,
-        { adminId: doctorId, at: new Date(), diagnosis: diagnosis || null, withRestrictions },
+        { adminId: doctorId, at, diagnosis: diagnosis || null, withRestrictions },
         evaluationDate
       )
       if (result.success) {
+        if (!result.warning) {
+          await settleOrderSupportCases(submissionId, 'approved', email, at)
+        }
         revalidate(['/admin', '/admin/search', `/admin/search/${submissionId}`, '/admin/approved'])
       }
       return result
@@ -89,77 +92,3 @@ export const reApproveSubmission = adminAction(
     }
   }
 )
-
-async function issueApproval(
-  allowed: Permit<'approve' | 'reapprove'>,
-  approval: Approval,
-  evaluationDate: string | undefined
-): Promise<ActionResult> {
-  const submission = allowed.row
-  const reapproving = allowed.transition === 'reapprove'
-  const issueDate = parseIssueDateInput(evaluationDate)
-  const noteVerification = await createNoteVerification(submission, issueDate)
-  const verificationUrl = getVerificationUrl(noteVerification.verificationSlug)
-
-  let pdfBuffer: Buffer
-  let pdfFilename: string
-  try {
-    const qrCodeDataUrl = await generateQrCodeDataUrl(verificationUrl)
-    pdfBuffer = await generateDoctorNotePDF(
-      submission,
-      issueDate,
-      approval.diagnosis ?? undefined,
-      approval.withRestrictions,
-      {
-        medicalRecordNumber: noteVerification.medicalRecordNumber,
-        verificationUrl,
-        qrCodeDataUrl,
-      }
-    )
-    pdfFilename = generatePDFFilename(submission.id)
-  } catch (pdfError) {
-    await revokeNoteVerificationById(noteVerification.id)
-    logger.error('PDF generation failed:', pdfError)
-    return {
-      success: false,
-      error: `Failed to generate PDF: ${errorMessage(pdfError)}`,
-    }
-  }
-
-  const approved = await transition(allowed, approval)
-  if (!approved.ok) {
-    await revokeNoteVerificationById(noteVerification.id, approval.at)
-    return refused(reapproving ? 're-approve' : 'approve', approved.refusal)
-  }
-  await revokeOtherNoteVerificationsForSubmission(submission.id, noteVerification.id, approval.at)
-
-  const current = approved.value
-  try {
-    await sendApprovalEmail({
-      to: current.email,
-      patientName: `${current.patientFirstName} ${current.patientLastName}`,
-      notePurpose: current.notePurpose,
-      absenceReason: current.absenceReason,
-      medicalRecordNumber: noteVerification.medicalRecordNumber,
-      verificationUrl,
-      pdfBuffer,
-      pdfFilename,
-    })
-
-    await recordApprovalEmailSent(submission.id, new Date())
-
-    await sendTransactionalSmsForSubmission({
-      submission: current,
-      type: 'APPROVAL_SENT',
-      body: approvalSentSms(),
-    })
-
-    return { success: true }
-  } catch (emailError) {
-    logger.error('Failed to send approval email:', emailError)
-    return {
-      success: true,
-      warning: `${reapproving ? 'Re-approval processed' : 'Submission approved'}, but email notification failed to send`,
-    }
-  }
-}

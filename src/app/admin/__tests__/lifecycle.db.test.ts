@@ -81,6 +81,8 @@ import {
   updateSubmissionDetails,
 } from '@/db/submissions'
 import { SubmissionStatus, type Submission } from '@/db/types'
+import { findChangeRequest, findSupportCase } from '@/db/support-cases'
+import { recordCaseTurn } from '@/db/support-case-lifecycle'
 import { createNoteVerification } from '@/lib/note-verification'
 
 const STALE = 'Submission was already updated. Please refresh and try again.'
@@ -976,5 +978,127 @@ describe('the approval', () => {
     const current = (await findSubmissionForAdminDetail(pending.id))?.noteVerifications[0]
     expect(current?.id).not.toBe(first.id)
     expect(mockSendApprovalEmail).toHaveBeenCalledTimes(2)
+  })
+
+  it('auto-closes linked support cases when approving, re-approving, or denying a submission from the order page', async () => {
+    const pending = await seedPending()
+    const openedAt = new Date('2026-12-01T15:00:00.000Z')
+    const turnOne = await recordCaseTurn(
+      {
+        open: {
+          channel: 'PLAYGROUND',
+          patientEmail: pending.email,
+          submissionId: pending.id,
+        },
+      },
+      {
+        at: openedAt,
+        inbound: {
+          from: pending.email,
+          subject: 'Update dates',
+          body: 'Please update my dates',
+          sentAt: openedAt,
+        },
+        outcome: {},
+        reply: null,
+        request: {
+          submissionId: pending.id,
+          kind: 'DATES',
+          proposed: { lastDay: '2026-12-05' },
+          summary: 'Update dates',
+          reason: 'patient asked',
+        },
+        step: 'awaitDoctor',
+        draft: false,
+        reopen: false,
+      }
+    )
+    if (!turnOne.request) throw new Error('expected request one')
+
+    expect(await approveSubmission(pending.id)).toEqual({ success: true })
+    expect(await findChangeRequest(turnOne.request.id)).toMatchObject({ status: 'APPROVED' })
+    expect(await findSupportCase(turnOne.supportCase.id)).toMatchObject({ status: 'CLOSED' })
+
+    const turnTwo = await recordCaseTurn(
+      {
+        open: {
+          channel: 'PLAYGROUND',
+          patientEmail: pending.email,
+          submissionId: pending.id,
+        },
+      },
+      {
+        at: openedAt,
+        inbound: {
+          from: pending.email,
+          subject: 'Add diagnosis',
+          body: 'Please add Flu',
+          sentAt: openedAt,
+        },
+        outcome: {},
+        reply: null,
+        request: {
+          submissionId: pending.id,
+          kind: 'DIAGNOSIS',
+          proposed: { diagnosis: 'Flu' },
+          summary: 'Add diagnosis',
+          reason: 'patient asked',
+        },
+        step: 'awaitDoctor',
+        draft: false,
+        reopen: false,
+      }
+    )
+    if (!turnTwo.request) throw new Error('expected request two')
+
+    expect(await reApproveSubmission(pending.id, undefined, 'Flu')).toEqual({ success: true })
+    expect(await findChangeRequest(turnTwo.request.id)).toMatchObject({ status: 'APPROVED' })
+    expect(await findSupportCase(turnTwo.supportCase.id)).toMatchObject({ status: 'CLOSED' })
+
+    const pendingToDeny = await seedPending()
+    const turnThree = await recordCaseTurn(
+      {
+        open: {
+          channel: 'PLAYGROUND',
+          patientEmail: pendingToDeny.email,
+          submissionId: pendingToDeny.id,
+        },
+      },
+      {
+        at: openedAt,
+        inbound: {
+          from: pendingToDeny.email,
+          subject: 'Refund please',
+          body: 'Please refund me',
+          sentAt: openedAt,
+        },
+        outcome: {},
+        reply: null,
+        request: {
+          submissionId: pendingToDeny.id,
+          kind: 'REFUND',
+          proposed: {},
+          summary: 'Refund please',
+          reason: 'patient asked',
+        },
+        step: 'awaitDoctor',
+        draft: false,
+        reopen: false,
+      }
+    )
+    if (!turnThree.request) throw new Error('expected request three')
+
+    mockRefundsCreate.mockResolvedValueOnce({
+      id: 're_auto_close',
+      amount: 2495,
+      status: 'succeeded',
+      payment_intent: pendingToDeny.stripePaymentIntentId,
+      metadata: {},
+    })
+    expect(await denySubmission(pendingToDeny.id, { reason: 'Legal', note: null })).toEqual({
+      success: true,
+    })
+    expect(await findChangeRequest(turnThree.request.id)).toMatchObject({ status: 'APPROVED' })
+    expect(await findSupportCase(turnThree.supportCase.id)).toMatchObject({ status: 'CLOSED' })
   })
 })

@@ -11,10 +11,13 @@ import {
   listCaseMessages,
   listChangeRequests,
   listDecidedChangeRequests,
+  listOpenCasesForSubmission,
+  listOpenChangeRequestsForSubmission,
   listReplacedDrafts,
 } from '../support-cases'
-import { openSupportCase } from '../support-case-lifecycle'
-import type { ChangeRequest, ChangeRequestStatus } from '../types'
+import { closeCase, openSupportCase } from '../support-case-lifecycle'
+import { seedSubmission } from './seed'
+import { SubmissionStatus, type ChangeRequest, type ChangeRequestStatus } from '../types'
 
 const at = new Date('2026-12-01T15:00:00.000Z')
 
@@ -221,5 +224,66 @@ describe('listReplacedDrafts', () => {
     await draft(other.id, 'elsewhere', 0)
 
     expect(await listReplacedDrafts(opened.id)).toEqual([first, second, tieEarly, tieLate])
+  })
+})
+
+describe('listOpenChangeRequestsForSubmission and listOpenCasesForSubmission', () => {
+  it('lists only undecided change requests and open cases linked to a submission', async () => {
+    const subA = await seedSubmission(
+      { status: SubmissionStatus.APPROVED, refund: 'none' },
+      { email: 'a@example.com' }
+    )
+    const subB = await seedSubmission(
+      { status: SubmissionStatus.APPROVED, refund: 'none' },
+      { email: 'b@example.com' }
+    )
+    const openA = await openSupportCase({
+      channel: 'PLAYGROUND',
+      patientEmail: 'a@example.com',
+      submissionId: subA.id,
+      at,
+    })
+    const closedA = await openSupportCase({
+      channel: 'PLAYGROUND',
+      patientEmail: 'a@example.com',
+      submissionId: subA.id,
+      at,
+    })
+    await closeCase(closedA.id, { at, by: 'doc@example.test' })
+    await openSupportCase({
+      channel: 'PLAYGROUND',
+      patientEmail: 'b@example.com',
+      submissionId: subB.id,
+      at,
+    })
+
+    const insertForSub = async (
+      caseId: string,
+      submissionId: string,
+      status: ChangeRequestStatus
+    ) => {
+      const row = await db.one(
+        sql`${insert(changeRequests, {
+          caseId,
+          submissionId,
+          kind: 'DATES',
+          proposed: {},
+          summary: `${status}`,
+          reason: 'r',
+          status,
+          createdAt: at,
+        })} RETURNING ${selectAll(changeRequests)}`
+      )
+      if (!row) throw new Error('no change request')
+      return row
+    }
+
+    const pending = await insertForSub(openA.id, subA.id, 'PENDING')
+    const needsInfo = await insertForSub(openA.id, subA.id, 'NEEDS_INFO')
+    await insertForSub(openA.id, subA.id, 'APPROVED')
+    await insertForSub(openA.id, subB.id, 'PENDING')
+
+    expect(await listOpenChangeRequestsForSubmission(subA.id)).toEqual([pending, needsInfo])
+    expect(await listOpenCasesForSubmission(subA.id)).toEqual([openA])
   })
 })

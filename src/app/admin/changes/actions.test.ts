@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { SubmissionStatus } from '@/db/types'
 import { AGENT_SENDER } from '@/lib/email-agent/senders'
-import { NoteEmailFailedError } from '@/lib/note-reissue'
 import { markDecisionReplySent, resolveIssue, retryDecisionReply } from './actions'
 
 const m = vi.hoisted(() => ({
@@ -12,11 +12,16 @@ const m = vi.hoisted(() => ({
   findCase: vi.fn(),
   requests: vi.fn(),
   closeCase: vi.fn(),
+  transitionCase: vi.fn(),
   sendDraft: vi.fn(),
   refund: vi.fn(),
+  approveOrReapprove: vi.fn(),
+  denyPending: vi.fn(),
+  moveToMaybe: vi.fn(),
   findSubmission: vi.fn(),
-  reissue: vi.fn(),
+  updateDetails: vi.fn(),
   mail: vi.fn(),
+  markThreadRead: vi.fn(),
 }))
 
 vi.mock('@/lib/auth', () => ({ auth: { api: { getSession: m.getSession } } }))
@@ -31,6 +36,7 @@ vi.mock('@/db/support-case-lifecycle', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/db/support-case-lifecycle')>()),
   decideChangeRequest: m.decide,
   closeCase: m.closeCase,
+  transitionCase: m.transitionCase,
   sendDraft: m.sendDraft,
 }))
 vi.mock('@/db/support-cases', () => ({
@@ -39,14 +45,20 @@ vi.mock('@/db/support-cases', () => ({
   findSupportCase: m.findCase,
   listCaseChangeRequests: m.requests,
 }))
-vi.mock('@/app/admin/_actions/shared', () => ({ refundForCustomer: m.refund }))
-vi.mock('@/db/submissions', () => ({ findSubmissionById: m.findSubmission }))
-vi.mock('@/lib/email-agent/actions/reissue-note', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('@/lib/email-agent/actions/reissue-note')>()),
-  reissueNote: m.reissue,
+vi.mock('@/app/admin/_actions/shared', () => ({
+  refundForCustomer: m.refund,
+  approveOrReapproveOrder: m.approveOrReapprove,
+  denyPendingOrder: m.denyPending,
+  moveSubmissionToMaybe: m.moveToMaybe,
 }))
-vi.mock('@/lib/email-agent/gmail/send', () => ({ mailCaseDraft: m.mail }))
-vi.mock('@/lib/email', () => ({ deliverApprovalEmail: vi.fn() }))
+vi.mock('@/db/submissions', () => ({
+  findSubmissionById: m.findSubmission,
+  updateSubmissionDetails: m.updateDetails,
+}))
+vi.mock('@/lib/email-agent/gmail/send', () => ({
+  mailCaseDraft: m.mail,
+  markCaseThreadRead: m.markThreadRead,
+}))
 
 const request = (change: Record<string, unknown> = {}) => ({
   id: 'req_1',
@@ -58,6 +70,27 @@ const request = (change: Record<string, unknown> = {}) => ({
   ...change,
 })
 
+const order = (change: Record<string, unknown> = {}) => ({
+  id: 'sub_1',
+  status: SubmissionStatus.APPROVED,
+  paymentAmount: 2495,
+  stripeRefundId: null,
+  firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
+  lastDayOff: new Date('2026-12-02T00:00:00.000Z'),
+  approvalDiagnosis: null,
+  approvalWithRestrictions: false,
+  symptoms: ['Fever'],
+  otherSymptomText: null,
+  additionalInformation: null,
+  patientFirstName: 'Pat',
+  patientLastName: 'Example',
+  notePurpose: 'work',
+  otherNotePurpose: null,
+  absenceReason: 'Feeling sick',
+  otherAbsenceReason: null,
+  ...change,
+})
+
 beforeEach(() => {
   vi.clearAllMocks()
   m.getSession.mockResolvedValue({
@@ -66,16 +99,23 @@ beforeEach(() => {
   m.findRequest.mockResolvedValue(request())
   m.messages.mockResolvedValue([{ subject: 'Refund please' }])
   m.decide.mockResolvedValue({ ok: true, value: {} })
-  m.refund.mockResolvedValue({ success: true })
-  m.mail.mockResolvedValue({ ok: true })
-  m.findSubmission.mockResolvedValue({
-    id: 'sub_1',
-    paymentAmount: 2495,
-    stripeRefundId: null,
-    firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
-    lastDayOff: new Date('2026-12-02T00:00:00.000Z'),
+  m.closeCase.mockResolvedValue({ ok: true, value: {} })
+  m.transitionCase.mockResolvedValue({ ok: true, value: {} })
+  m.findCase.mockResolvedValue({
+    id: 'case_1',
+    status: 'WAITING_DOCTOR',
+    draftedAt: null,
+    draftTemplateId: null,
   })
-  m.reissue.mockResolvedValue({ submissionId: 'sub_1', verificationId: 'v2' })
+  m.requests.mockResolvedValue([{ status: 'APPROVED' }])
+  m.refund.mockResolvedValue({ success: true })
+  m.approveOrReapprove.mockResolvedValue({ success: true })
+  m.denyPending.mockResolvedValue({ success: true })
+  m.moveToMaybe.mockResolvedValue({ success: true })
+  m.mail.mockResolvedValue({ ok: true })
+  m.markThreadRead.mockResolvedValue(undefined)
+  m.findSubmission.mockResolvedValue(order())
+  m.updateDetails.mockResolvedValue(order())
 })
 
 describe('resolveIssue', () => {
@@ -118,7 +158,7 @@ describe('resolveIssue', () => {
   })
 
   it('refuses a refund with no payment on the order', async () => {
-    m.findSubmission.mockResolvedValue({ id: 'sub_1', paymentAmount: null })
+    m.findSubmission.mockResolvedValue(order({ paymentAmount: null }))
 
     expect(await resolveIssue('req_1', 'approve')).toEqual({
       ok: false,
@@ -127,22 +167,76 @@ describe('resolveIssue', () => {
     expect(m.refund).not.toHaveBeenCalled()
   })
 
-  it('reissues the note with the requested dates, keeping the day that does not change', async () => {
+  it('saves date changes and reissues the note via the normal note email with no extra reply, then closes the case and marks Gmail read', async () => {
     m.findRequest.mockResolvedValue(
       request({ kind: 'EXTENSION', proposed: { lastDay: '2026-12-04' } })
     )
 
     expect(await resolveIssue('req_1', 'approve')).toEqual({ ok: true, warning: null })
-    expect(m.reissue).toHaveBeenCalledWith(
+    expect(m.updateDetails).toHaveBeenCalledWith(
+      'sub_1',
       {
-        submissionId: 'sub_1',
-        kind: 'DATES',
-        value: { firstDayOff: '2026-12-01', lastDayOff: '2026-12-04' },
+        firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
+        lastDayOff: new Date('2026-12-04T00:00:00.000Z'),
       },
-      { sendPatientEmail: expect.any(Function) }
+      expect.any(Date)
     )
-    expect(m.decide.mock.calls[0][3]).toMatchObject({ templateId: 'decision_note_updated' })
+    expect(m.approveOrReapprove).toHaveBeenCalledWith({
+      submissionId: 'sub_1',
+      doctorId: 'doctor_123',
+      evaluationDate: undefined,
+      diagnosis: undefined,
+      withRestrictions: false,
+      at: expect.any(Date),
+    })
+    expect(m.decide.mock.calls[0][3]).toBeNull()
     expect(m.decide.mock.calls[0][4]).toBeNull()
+    expect(m.mail).not.toHaveBeenCalled()
+    expect(m.closeCase).toHaveBeenCalledWith('case_1', {
+      at: expect.any(Date),
+      by: 'doctor@example.test',
+    })
+    expect(m.markThreadRead).toHaveBeenCalledWith('case_1')
+  })
+
+  it('saves inline diagnosis, symptoms, and dates on Approve and sends the updated note without an extra support email', async () => {
+    m.findRequest.mockResolvedValue(
+      request({ kind: 'DIAGNOSIS', proposed: { diagnosis: 'Influenza' } })
+    )
+
+    expect(
+      await resolveIssue('req_1', 'approve', '', {
+        noteEdits: {
+          firstDayOff: '2026-12-01',
+          lastDayOff: '2026-12-03',
+          evaluationDate: '2026-12-02',
+          diagnosis: 'Acute bronchitis',
+          withRestrictions: true,
+          symptoms: ['Fever', 'Cough'],
+        },
+      })
+    ).toEqual({ ok: true, warning: null })
+
+    expect(m.updateDetails).toHaveBeenCalledWith(
+      'sub_1',
+      {
+        firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
+        lastDayOff: new Date('2026-12-03T00:00:00.000Z'),
+        symptoms: ['Fever', 'Cough'],
+      },
+      expect.any(Date)
+    )
+    expect(m.approveOrReapprove).toHaveBeenCalledWith({
+      submissionId: 'sub_1',
+      doctorId: 'doctor_123',
+      evaluationDate: '2026-12-02',
+      diagnosis: 'Acute bronchitis',
+      withRestrictions: true,
+      at: expect.any(Date),
+    })
+    expect(m.mail).not.toHaveBeenCalled()
+    expect(m.closeCase).toHaveBeenCalledOnce()
+    expect(m.markThreadRead).toHaveBeenCalledWith('case_1')
   })
 
   it('refuses dates that run backwards, without touching the note', async () => {
@@ -152,20 +246,78 @@ describe('resolveIssue', () => {
       ok: false,
       error: 'The last day is before the first day',
     })
-    expect(m.reissue).not.toHaveBeenCalled()
+    expect(m.updateDetails).not.toHaveBeenCalled()
+    expect(m.approveOrReapprove).not.toHaveBeenCalled()
     expect(m.decide).not.toHaveBeenCalled()
   })
 
-  it('denies a refund with the refund wording and a date change with the date wording', async () => {
+  it('denies a refund and an already-approved date change with editable decline emails and no refund', async () => {
     expect(await resolveIssue('req_1', 'deny')).toEqual({ ok: true, warning: null })
     expect(m.decide.mock.calls[0][0]).toBe('decline')
     expect(m.decide.mock.calls[0][3]).toMatchObject({ templateId: 'decision_refund_declined' })
     expect(m.refund).not.toHaveBeenCalled()
+    expect(m.denyPending).not.toHaveBeenCalled()
 
     m.findRequest.mockResolvedValue(request({ kind: 'DATES' }))
-    await resolveIssue('req_1', 'deny')
-    expect(m.decide.mock.calls[1][3]).toMatchObject({ templateId: 'decision_dates_declined' })
+    await resolveIssue('req_1', 'deny', 'Sorry, you have already reached the limit.')
+    expect(m.decide.mock.calls[1][3]).toMatchObject({
+      templateId: 'decision_dates_declined',
+      body: expect.stringContaining('Sorry, you have already reached the limit.'),
+    })
+    expect(m.denyPending).not.toHaveBeenCalled()
     expect(m.mail.mock.calls[1][1].step).toBeNull()
+  })
+
+  it('runs the standard denial & refund workflow when denying a pending review or maybe order', async () => {
+    m.findRequest.mockResolvedValue(request({ kind: 'MAYBE_REPLY' }))
+    m.findSubmission.mockResolvedValue(order({ status: SubmissionStatus.MAYBE }))
+
+    const denial = { reason: 'Legal' as const, note: null }
+    expect(await resolveIssue('req_1', 'deny', '', { denial })).toEqual({
+      ok: true,
+      warning: null,
+    })
+
+    expect(m.denyPending).toHaveBeenCalledWith({
+      submissionId: 'sub_1',
+      input: denial,
+      doctorId: 'doctor_123',
+      at: expect.any(Date),
+    })
+    expect(m.decide.mock.calls[0][0]).toBe('decline')
+    expect(m.decide.mock.calls[0][3]).toBeNull()
+    expect(m.mail).not.toHaveBeenCalled()
+    expect(m.closeCase).toHaveBeenCalledOnce()
+    expect(m.markThreadRead).toHaveBeenCalledWith('case_1')
+  })
+
+  it('runs the standard Maybe workflow on a pending review order without sending an extra support email', async () => {
+    m.findRequest.mockResolvedValue(request({ kind: 'DATES' }))
+    m.findSubmission.mockResolvedValue(order({ status: SubmissionStatus.PENDING_REVIEW }))
+
+    const maybe = {
+      reason: 'Date Question' as const,
+      internalNote: 'Clarify return date',
+    }
+    expect(await resolveIssue('req_1', 'askInfo', '', { maybe })).toEqual({
+      ok: true,
+      warning: null,
+    })
+
+    expect(m.moveToMaybe).toHaveBeenCalledWith({
+      transition: 'maybe',
+      submissionId: 'sub_1',
+      doctorId: 'doctor_123',
+      input: maybe,
+      revalidatePaths: ['/admin', '/admin/review', '/admin/maybe', '/admin/search/sub_1'],
+    })
+    expect(m.decide.mock.calls[0][0]).toBe('needInfo')
+    expect(m.decide.mock.calls[0][3]).toBeNull()
+    expect(m.transitionCase).toHaveBeenCalledWith('awaitPatient', 'case_1', {
+      at: expect.any(Date),
+    })
+    expect(m.mail).not.toHaveBeenCalled()
+    expect(m.markThreadRead).toHaveBeenCalledWith('case_1')
   })
 
   it('emails Jason’s question and waits on the patient', async () => {
@@ -200,7 +352,12 @@ describe('resolveIssue', () => {
 
   it('marks a hand-off handled without emailing anyone, and closes a case with nothing left', async () => {
     m.findRequest.mockResolvedValue(request({ kind: 'REVIEW' }))
-    m.findCase.mockResolvedValue({ id: 'case_1', status: 'OPEN', draftedAt: null })
+    m.findCase.mockResolvedValue({
+      id: 'case_1',
+      status: 'OPEN',
+      draftedAt: null,
+      draftTemplateId: null,
+    })
     m.requests.mockResolvedValue([{ status: 'APPROVED' }, { status: 'DECLINED' }])
 
     expect(await resolveIssue('req_1', 'handled')).toEqual({ ok: true, warning: null })
@@ -210,12 +367,25 @@ describe('resolveIssue', () => {
       at: expect.any(Date),
       by: 'doctor@example.test',
     })
+    expect(m.markThreadRead).toHaveBeenCalledWith('case_1')
   })
 
   it.each([
-    ['another request is still open', { status: 'OPEN', draftedAt: null }, 'NEEDS_INFO'],
-    ['the case holds a reply', { status: 'OPEN', draftedAt: new Date() }, 'APPROVED'],
-    ['the case is already closed', { status: 'CLOSED', draftedAt: null }, 'APPROVED'],
+    [
+      'another request is still open',
+      { status: 'OPEN', draftedAt: null, draftTemplateId: null },
+      'NEEDS_INFO',
+    ],
+    [
+      'the case holds a decision reply',
+      { status: 'OPEN', draftedAt: new Date(), draftTemplateId: 'decision_refund_declined' },
+      'APPROVED',
+    ],
+    [
+      'the case is already closed',
+      { status: 'CLOSED', draftedAt: null, draftTemplateId: null },
+      'APPROVED',
+    ],
   ])('keeps the case as it is when %s', async (_, found, other) => {
     m.findRequest.mockResolvedValue(request({ kind: 'REVIEW' }))
     m.findCase.mockResolvedValue({ id: 'case_1', ...found })
@@ -271,30 +441,31 @@ describe('resolveIssue', () => {
     m.findRequest.mockResolvedValue(
       request({ kind: 'DATES', proposed: { firstDay: '2026-12-18', lastDay: '2026-12-19' } })
     )
-    m.reissue.mockRejectedValue(
-      new NoteEmailFailedError('Updated note was generated but approval email failed: key')
-    )
+    m.approveOrReapprove.mockResolvedValue({
+      success: true,
+      warning: 'Note updated, but approval email failed: key',
+    })
 
     expect(await resolveIssue('req_1', 'approve')).toEqual({
       ok: true,
-      warning:
-        'The dates changed and the new note was issued, but its email failed (Updated note was generated but approval email failed: key). Resend the note from the order page.',
+      warning: 'Note updated, but approval email failed: key. Resend the note from the order page.',
     })
     expect(m.decide.mock.calls[0][0]).toBe('approve')
     expect(m.decide.mock.calls[0][4]).toEqual({
       summary: 'Resend the new note: its email failed',
       reason: 'note email failed: resend the note from the order page',
     })
-    expect(m.mail).toHaveBeenCalledOnce()
+    expect(m.mail).not.toHaveBeenCalled()
+    expect(m.closeCase).not.toHaveBeenCalled()
 
     m.findRequest.mockResolvedValue(request({ kind: 'DATES', status: 'APPROVED' }))
     expect(await resolveIssue('req_1', 'approve')).toMatchObject({ ok: false })
-    expect(m.reissue).toHaveBeenCalledOnce()
+    expect(m.approveOrReapprove).toHaveBeenCalledOnce()
     expect(m.decide).toHaveBeenCalledOnce()
   })
 
   it('records a refund that already went through without refunding again', async () => {
-    m.findSubmission.mockResolvedValue({ id: 'sub_1', paymentAmount: 2495, stripeRefundId: 're_1' })
+    m.findSubmission.mockResolvedValue(order({ stripeRefundId: 're_1' }))
 
     expect(await resolveIssue('req_1', 'approve')).toEqual({ ok: true, warning: null })
     expect(m.refund).not.toHaveBeenCalled()
@@ -306,11 +477,7 @@ describe('resolveIssue', () => {
   })
 
   it('decides nothing on a refund whose outcome is unknown', async () => {
-    m.findSubmission.mockResolvedValue({
-      id: 'sub_1',
-      paymentAmount: 2495,
-      stripeRefundId: 'pending_sub_1',
-    })
+    m.findSubmission.mockResolvedValue(order({ stripeRefundId: 'pending_sub_1' }))
 
     expect(await resolveIssue('req_1', 'approve')).toMatchObject({ ok: false })
     expect(m.refund).not.toHaveBeenCalled()
@@ -320,7 +487,7 @@ describe('resolveIssue', () => {
   it.each(['re_1', 'pending_sub_1'])(
     'refuses to deny a refund request once the order has refund %s',
     async (stripeRefundId) => {
-      m.findSubmission.mockResolvedValue({ id: 'sub_1', paymentAmount: 2495, stripeRefundId })
+      m.findSubmission.mockResolvedValue(order({ stripeRefundId }))
 
       expect(await resolveIssue('req_1', 'deny')).toEqual({
         ok: false,
@@ -337,17 +504,17 @@ describe('resolveIssue', () => {
     )
 
     expect(await resolveIssue('req_1', 'approve')).toEqual({ ok: true, warning: null })
-    expect(m.reissue).not.toHaveBeenCalled()
+    expect(m.approveOrReapprove).not.toHaveBeenCalled()
     expect(m.decide.mock.calls[0][0]).toBe('approve')
   })
 
-  it('records nothing when the dates could not change', async () => {
+  it('records nothing when the note cannot be approved', async () => {
     m.findRequest.mockResolvedValue(request({ kind: 'DATES', proposed: { lastDay: '2026-12-04' } }))
-    m.reissue.mockRejectedValue(new Error('Submission is DENIED, not APPROVED'))
+    m.findSubmission.mockResolvedValue(order({ status: SubmissionStatus.DENIED }))
 
     expect(await resolveIssue('req_1', 'approve')).toEqual({
       ok: false,
-      error: 'Dates not changed: Submission is DENIED, not APPROVED',
+      error: 'Cannot approve submission with status: DENIED',
     })
     expect(m.decide).not.toHaveBeenCalled()
   })
@@ -420,7 +587,7 @@ describe('retryDecisionReply', () => {
       step: null,
     })
     expect(m.decide).not.toHaveBeenCalled()
-    expect(m.reissue).not.toHaveBeenCalled()
+    expect(m.approveOrReapprove).not.toHaveBeenCalled()
 
     m.mail.mockResolvedValue({ ok: false, error: 'Not sent: Gmail refused it (400)' })
     expect(await retryDecisionReply('case_1')).toEqual({

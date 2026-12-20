@@ -98,11 +98,10 @@ describe('reviewing customer support issues one at a time', () => {
     expect(page.textContent).toContain('Please fix my dates.')
     expect(page.textContent).not.toContain('We passed it to the doctor.')
     expect([...page.querySelectorAll('li button')].map((b) => b.textContent)).toEqual([
-      'Change dates and send new note',
-      'Deny and email patient',
-      'Ask patient for more info',
+      'Approve',
+      'Deny',
+      'Maybe',
     ])
-    expect(page.textContent).toContain('Issues a new note with the requested dates')
     expect(page.textContent).toContain('Their answer comes back to this queue.')
     expect(page.querySelector('a[href="/admin/changes/review?id=refund"]')?.textContent).toBe(
       'Skip to next'
@@ -118,9 +117,9 @@ describe('reviewing customer support issues one at a time', () => {
     expect(page.textContent).not.toContain('{')
     expect(page.textContent).toContain('Pat Example · #ABCD1234 · APPROVED')
     expect([...page.querySelectorAll('li button')].map((b) => b.textContent)).toEqual([
-      'Refund $24.95 and email patient',
-      'Deny and email patient',
-      'Ask patient for more info',
+      'Approve & refund $24.95',
+      'Deny',
+      'Maybe',
     ])
   })
 

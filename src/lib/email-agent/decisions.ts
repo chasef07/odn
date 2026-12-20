@@ -1,11 +1,11 @@
 import type { ChangeRequestKind } from '@/db/types'
-import { renderTemplate, type Reply } from './templates'
+import { renderTemplate, wrapEmailBody, type Reply, type TemplateId } from './templates'
 
 export const ISSUE_ACTIONS = ['approve', 'deny', 'askInfo', 'handled'] as const
 
 export type IssueAction = (typeof ISSUE_ACTIONS)[number]
 
-export type IssueKind = 'refund' | 'dates' | 'question' | 'handOff'
+export type IssueKind = 'refund' | 'dates' | 'note' | 'question' | 'handOff'
 
 export type DoctorIssueKind = Exclude<IssueKind, 'handOff'>
 
@@ -16,13 +16,19 @@ export function issueKind(kind: ChangeRequestKind): IssueKind {
     case 'DATES':
     case 'EXTENSION':
       return 'dates'
-    case 'REVIEW':
-      return 'handOff'
     case 'DIAGNOSIS':
     case 'MAYBE_REPLY':
+      return 'note'
+    case 'REVIEW':
+      return 'handOff'
     case 'FORM':
       return 'question'
   }
+}
+
+export function isNoteIssue(kind: ChangeRequestKind): boolean {
+  const issue = issueKind(kind)
+  return issue === 'dates' || issue === 'note'
 }
 
 export function isDoctorDecision(kind: ChangeRequestKind): boolean {
@@ -33,8 +39,11 @@ export function allowsAction(kind: ChangeRequestKind, action: IssueAction): bool
   return isDoctorDecision(kind) ? action !== 'handled' : action === 'handled'
 }
 
-export function takesText(kind: ChangeRequestKind, action: IssueAction): boolean {
-  return action === 'askInfo' || (action === 'approve' && issueKind(kind) === 'question')
+export function takesText(kind: ChangeRequestKind, action: IssueAction, hasOrder = true): boolean {
+  if (action === 'askInfo') return true
+  if (action !== 'approve') return false
+  const issue = issueKind(kind)
+  return issue === 'question' || (issue === 'note' && !hasOrder)
 }
 
 const ASK_ANYTHING_ELSE = 'Is there anything else the doctor should know about your request?'
@@ -55,9 +64,24 @@ export function askForInfo(kind: ChangeRequestKind, proposed: unknown): string {
       return given('reason')
         ? ASK_ANYTHING_ELSE
         : 'Could you tell us a little more about why the dates on your note need to change?'
+    case 'note':
     case 'question':
     case 'handOff':
       return 'Could you tell us a little more, so the doctor can help with your request?'
+  }
+}
+
+export function defaultDeclineText(kind: ChangeRequestKind): string {
+  switch (issueKind(kind)) {
+    case 'refund':
+      return 'The doctor reviewed your request and is not able to issue a refund for it. Your note stays valid. We apologize for any inconvenience.'
+    case 'dates':
+      return 'Sorry, you have already reached the limit for note changes, so we are not able to change the dates on your note at this time. Your current note stays valid.'
+    case 'note':
+      return 'Sorry, you have already reached the limit for note changes, so we are not able to make this change to your note at this time. Your current note stays valid.'
+    case 'question':
+    case 'handOff':
+      return 'The doctor reviewed your request and is not able to help with it. We apologize for any inconvenience.'
   }
 }
 
@@ -77,11 +101,18 @@ export function issueTransition(action: IssueAction): IssueTransition {
 
 export const NOTE_EMAIL_FAILED_REASON = 'note email failed: resend the note from the order page'
 
+function declineTemplateId(issue: IssueKind): TemplateId {
+  if (issue === 'refund') return 'decision_refund_declined'
+  if (issue === 'dates') return 'decision_dates_declined'
+  return 'decision_question_declined'
+}
+
 export function issueReply(
   kind: ChangeRequestKind,
   action: IssueAction,
   text: string,
-  refundAmount: string | null = null
+  refundAmount: string | null = null,
+  hasOrder = true
 ): Reply | null {
   const issue = issueKind(kind)
   switch (action) {
@@ -90,12 +121,16 @@ export function issueReply(
         if (refundAmount === null) throw new Error('A refund reply needs the amount')
         return renderTemplate('decision_refund_issued', { amount: refundAmount })
       }
-      if (issue === 'dates') return renderTemplate('decision_note_updated')
+      if (issue === 'dates' || (issue === 'note' && hasOrder)) return null
       return renderTemplate('decision_doctor_answer', { answer: text })
-    case 'deny':
-      if (issue === 'refund') return renderTemplate('decision_refund_declined')
-      if (issue === 'dates') return renderTemplate('decision_dates_declined')
-      return renderTemplate('decision_question_declined')
+    case 'deny': {
+      const templateId = declineTemplateId(issue)
+      const trimmed = text.trim()
+      if (trimmed.length > 0) {
+        return { templateId, slots: {}, text: wrapEmailBody(trimmed) }
+      }
+      return renderTemplate(templateId)
+    }
     case 'askInfo':
       return renderTemplate('decision_needs_info', { question: text })
     case 'handled':
