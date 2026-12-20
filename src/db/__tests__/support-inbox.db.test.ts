@@ -66,7 +66,8 @@ async function request(
   caseId: string,
   status: ChangeRequestStatus,
   createdAt: Date,
-  kind: 'DATES' | 'REVIEW' = 'DATES'
+  kind: 'DATES' | 'REVIEW' = 'DATES',
+  reason = 'r'
 ) {
   await db.affected(
     sql`${insert(changeRequests, {
@@ -75,7 +76,7 @@ async function request(
       kind,
       proposed: {},
       summary: 's',
-      reason: 'r',
+      reason,
       status,
       createdAt,
     })}`
@@ -113,6 +114,7 @@ describe('listActiveCases', () => {
       decisions: 0,
       oldestDecisionAt: null,
       handOffs: 0,
+      reviewReason: null,
     })
   })
 
@@ -145,6 +147,20 @@ describe('listActiveCases', () => {
     const [row] = (await listActiveCases()).filter((listed) => listed.id === found.id)
 
     expect(row).toMatchObject({ decisions: 2, oldestDecisionAt: minutes(4), handOffs: 3 })
+  })
+
+  it("carries the reason of the case's newest pending hand-off", async () => {
+    const found = await caseOf('a@example.com')
+    const other = await caseOf('b@example.com')
+    await request(found.id, 'PENDING', minutes(1), 'REVIEW', 'older hand-off')
+    await request(found.id, 'PENDING', minutes(3), 'REVIEW', 'newest hand-off')
+    await request(found.id, 'APPROVED', minutes(5), 'REVIEW', 'handled hand-off')
+    await request(found.id, 'PENDING', minutes(6), 'DATES', 'a decision')
+    await request(other.id, 'PENDING', minutes(9), 'REVIEW', 'other case')
+
+    const [row] = (await listActiveCases()).filter((listed) => listed.id === found.id)
+
+    expect(row.reviewReason).toBe('newest hand-off')
   })
 
   it('finds a case by part of the email in any case, by case id or by order reference', async () => {

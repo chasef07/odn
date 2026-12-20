@@ -25,8 +25,9 @@ import { requireAdminSession } from '@/lib/admin-session'
 import { formatInstantET, instantOf } from '@/lib/dates'
 import { AGENT_SENDER, RECORDED_SENDER, replySubject } from '@/lib/email-agent/cases'
 import { plannedActions, storedOutcome } from '@/lib/email-agent/inbox'
+import { isDoctorDecision } from '@/lib/email-agent/decisions'
 import {
-  CASE_STATUS_LABELS,
+  caseStatusLabel,
   REQUEST_KIND_LABELS,
   SMS_STATUS_LABELS,
   templateLabel,
@@ -51,7 +52,7 @@ export default async function SupportCasePage({ params }: { params: Promise<{ id
     listCaseMessages(id),
     listCaseChangeRequests(id),
     listKnowledgeGaps(),
-    loadPatientPanel(supportCase.patientEmail),
+    loadPatientPanel(supportCase.patientEmail, supportCase.submissionId),
     listReplacedDrafts(id),
     agentPause(),
   ])
@@ -94,7 +95,12 @@ export default async function SupportCasePage({ params }: { params: Promise<{ id
           </h1>
           <p className="text-muted-foreground text-sm">
             <span className="font-medium text-gray-900">
-              {CASE_STATUS_LABELS[supportCase.status]}
+              {caseStatusLabel(
+                supportCase.status,
+                undecided.filter(
+                  (request) => request.status === 'PENDING' && isDoctorDecision(request.kind)
+                ).length
+              )}
             </span>
             {' · '}opened {formatInstantET(instantOf(supportCase.createdAt))}
             {supportCase.submissionId && (
@@ -259,7 +265,7 @@ function otherTickets(panel: Panel, caseId: string): OtherTicket[] {
       .map((found) => ({
         id: found.id,
         kind: 'email' as const,
-        label: `Email ticket (${CASE_STATUS_LABELS[found.status].toLowerCase()}), ${formatInstantET(instantOf(found.createdAt), { includeYear: false })}`,
+        label: `Email ticket (${caseStatusLabel(found.status, found.decisions).toLowerCase()}), ${formatInstantET(instantOf(found.createdAt), { includeYear: false })}`,
       })),
     ...panel.openSmsTickets.map((ticket) => ({
       id: ticket.id,

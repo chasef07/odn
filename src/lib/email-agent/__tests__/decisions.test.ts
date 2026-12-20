@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   allowsAction,
+  askForInfo,
   formatDollars,
   isDoctorDecision,
   issueKind,
@@ -80,5 +81,25 @@ describe('support issue decisions', () => {
 
   it('formats cents as dollars', () => {
     expect(formatDollars(2495)).toBe('$24.95')
+  })
+})
+
+describe('askForInfo', () => {
+  it('asks for the dates only when the request has none', () => {
+    expect(askForInfo('DATES', {})).toMatch(/exact first and last day/)
+    const dated = askForInfo('DATES', { firstDay: '2026-12-08', lastDay: '2026-12-10' })
+    expect(dated).not.toMatch(/first and last day/)
+    expect(dated).toMatch(/why the dates on your note need to change/)
+    const extension = askForInfo('EXTENSION', { reason: 'still sick', lastDay: '2026-12-12' })
+    expect(extension).not.toMatch(/first and last day|why/)
+  })
+
+  it('asks why a refund is wanted only when the reason is missing', () => {
+    expect(askForInfo('REFUND', { reason: null })).toMatch(/why you would like a refund/)
+    expect(askForInfo('REFUND', { reason: 'duplicate_charge' })).not.toMatch(/why/)
+  })
+
+  it('asks a question for the doctor to say more', () => {
+    expect(askForInfo('DIAGNOSIS', { diagnosis: 'flu' })).toMatch(/tell us a little more/)
   })
 })

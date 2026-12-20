@@ -38,11 +38,28 @@ export function takesText(kind: ChangeRequestKind, action: IssueAction): boolean
   return action === 'askInfo' || (action === 'approve' && issueKind(kind) === 'question')
 }
 
-export const ASK_FOR_INFO: Record<DoctorIssueKind, string> = {
-  refund: 'Could you tell us a little more about why you would like a refund?',
-  dates:
-    'Could you confirm the exact first and last day you need on the note, and why the dates changed?',
-  question: 'Could you tell us a little more, so the doctor can help with your request?',
+const ASK_ANYTHING_ELSE = 'Is there anything else the doctor should know about your request?'
+
+export function askForInfo(kind: ChangeRequestKind, proposed: unknown): string {
+  const values =
+    typeof proposed === 'object' && proposed !== null ? (proposed as Record<string, unknown>) : {}
+  const given = (key: string) => values[key] !== undefined && values[key] !== null
+  switch (issueKind(kind)) {
+    case 'refund':
+      return given('reason')
+        ? ASK_ANYTHING_ELSE
+        : 'Could you tell us a little more about why you would like a refund?'
+    case 'dates':
+      if (!given('firstDay') && !given('lastDay')) {
+        return 'Could you confirm the exact first and last day you need on the note, and why the dates changed?'
+      }
+      return given('reason')
+        ? ASK_ANYTHING_ELSE
+        : 'Could you tell us a little more about why the dates on your note need to change?'
+    case 'question':
+    case 'handOff':
+      return 'Could you tell us a little more, so the doctor can help with your request?'
+  }
 }
 
 export type IssueTransition = 'approve' | 'decline' | 'needInfo'

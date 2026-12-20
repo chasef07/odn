@@ -89,8 +89,8 @@ wants" or "Nothing sent. Agent suggests: asked a clarifying question". Click a r
 case.
 
 The links at the top of the Inbox are **Customer support issues**, **Knowledge base** and the
-pause button. The strip above the tabs shows how many cases the agent closed without help, how
-many are open, how many are waiting on Jason, and how many emails came in by topic.
+pause button. The strip above the tabs shows how many of the cases closed in the window the
+agent closed alone (no decision and no team reply), how many are open, how many are waiting on Jason, and how many emails came in by topic.
 
 ## A case page
 
@@ -101,8 +101,11 @@ A case page shows, from top to bottom:
 2. **Nothing was sent. The agent suggests…**, if the agent held a reply. Only the team sees it. It
    is copied into the reply box, so you can edit and send it, or write your own.
 3. **Conversation**: every email in and out, oldest first.
-4. On the right, the **Patient** panel: the patient's other email addresses and phone numbers,
-   their other open tickets (email and text), and their orders with status and dates.
+4. On the right, the **Patient** panel: this email's phone numbers, its orders (status, order
+   date and days off, plus the order the case is linked to), and its other open tickets (email and
+   text). Below that, collapsed, **Possible match: same name and date of birth** lists up to 3
+   orders under other emails with the same patient name and birth date. It is not confirmed, and
+   it is skipped when the name is empty or a placeholder such as "Unknown Patient".
 
 Under each email the agent handled is a collapsed **What the agent did** line, in plain words.
 

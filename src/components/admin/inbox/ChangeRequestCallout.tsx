@@ -3,7 +3,7 @@ import type { ReactNode } from 'react'
 import { SupportIssueButtons } from '@/components/admin/SupportIssueButtons'
 import type { ChangeRequest, Submission } from '@/db/types'
 import { dateOnlyFromUtcDate, formatDateOnlyRange, formatInstantET, instantOf } from '@/lib/dates'
-import { formatDollars, issueKind, type IssueKind } from '@/lib/email-agent/decisions'
+import { askForInfo, formatDollars, issueKind, type IssueKind } from '@/lib/email-agent/decisions'
 import { handOffLabel, requestChanges } from '@/lib/email-agent/inbox'
 import { refundReasonLabel } from '@/lib/email-agent/labels'
 
@@ -151,6 +151,7 @@ export function ChangeRequestCallout({
           kind={kind}
           refundLabel={refund}
           canAskForInfo={request.status === 'PENDING'}
+          askText={askForInfo(request.kind, request.proposed)}
           nextHref={nextHref}
         />
       )}

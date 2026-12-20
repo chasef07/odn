@@ -123,7 +123,11 @@ describe('closeSupportCase', () => {
   }
 
   beforeEach(() => {
-    mocks.findSupportCase.mockResolvedValue({ id: 'case_1', patientEmail: 'pat@example.com' })
+    mocks.findSupportCase.mockResolvedValue({
+      id: 'case_1',
+      patientEmail: 'pat@example.com',
+      submissionId: 'sub_1',
+    })
     mocks.loadPatientPanel.mockResolvedValue(panel)
     mocks.closeCase.mockResolvedValue({ ok: true, value: {} })
     mocks.takeOverSms.mockResolvedValue({ ok: true, value: {} })
@@ -133,7 +137,7 @@ describe('closeSupportCase', () => {
     expect(await closeSupportCase('case_1', { cases: ['case_2'], smsTickets: ['sms_1'] })).toEqual({
       ok: true,
     })
-    expect(mocks.loadPatientPanel).toHaveBeenCalledWith('pat@example.com')
+    expect(mocks.loadPatientPanel).toHaveBeenCalledWith('pat@example.com', 'sub_1')
     expect(mocks.closeCase.mock.calls).toEqual([
       ['case_1', { at: expect.any(Date), by: ADMIN }],
       ['case_2', { at: expect.any(Date), by: ADMIN }],

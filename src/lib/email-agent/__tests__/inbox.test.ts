@@ -12,6 +12,7 @@ import {
   waitingOnJason,
   waitingSince,
 } from '../inbox'
+import { caseStatusLabel } from '../labels'
 
 const base = new Date('2026-12-01T15:00:00.000Z')
 const t = (minute: number) => new Date(base.getTime() + minute * 60000)
@@ -38,6 +39,7 @@ function found(id: string, change: Partial<InboxCase> = {}): InboxCase {
     decisions: 0,
     oldestDecisionAt: null,
     handOffs: 0,
+    reviewReason: null,
     ...change,
   }
 }
@@ -121,6 +123,41 @@ describe('handOffLabel', () => {
     ['something new', 'Needs a look'],
   ])('reads %s as %s', (reason, label) => {
     expect(handOffLabel(reason)).toBe(label)
+  })
+
+  it('leads a flagged row with the reason of its open hand-off, not the last reply', () => {
+    const sent = { actions: [], reply: { templateId: 'request_pending' } }
+    expect(
+      caseLine(
+        found('a', {
+          status: 'WAITING_DOCTOR',
+          lastOutcome: sent,
+          handOffs: 1,
+          reviewReason: 'patient wrote while the case is WAITING_DOCTOR',
+        })
+      )
+    ).toBe('Needs a look: Patient wrote while waiting on Jason')
+    expect(
+      caseLine(
+        found('a', {
+          status: 'WAITING_PATIENT',
+          lastOutcome: { actions: [], ...handedOff('no workflow') },
+          handOffs: 1,
+          reviewReason: 'knowledge gap',
+        })
+      )
+    ).toBe('Needs a look: Not in knowledge base')
+    expect(
+      caseLine(
+        found('a', {
+          lastOutcome: { actions: [], ...handedOff('emergency') },
+          reviewReason: 'knowledge gap',
+        })
+      )
+    ).toBe('Needs a look: Emergency')
+    expect(caseLine(found('a', { status: 'NEEDS_HUMAN', lastOutcome: sent }))).toBe(
+      'Needs a look: Taken over by the team'
+    )
   })
 
   it('never shows the raw reason in the case line', () => {
@@ -227,5 +264,13 @@ describe('parseTab', () => {
     expect(parseTab('gaps')).toBe('gaps')
     expect(parseTab('drafts')).toBe('flagged')
     expect(parseTab(undefined)).toBe('flagged')
+  })
+})
+
+describe('caseStatusLabel', () => {
+  it('says waiting on the doctor only while a decision is open for Jason', () => {
+    expect(caseStatusLabel('WAITING_DOCTOR', 1)).toBe('Waiting on the doctor')
+    expect(caseStatusLabel('WAITING_DOCTOR', 0)).toBe('Waiting on the team')
+    expect(caseStatusLabel('OPEN', 0)).toBe('Open')
   })
 })

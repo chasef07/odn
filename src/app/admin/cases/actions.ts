@@ -65,7 +65,7 @@ export const closeSupportCase = adminAction(
     if (!picked.success) return { ok: false, error: 'Unknown tickets' }
     const supportCase = await findSupportCase(caseId)
     if (!supportCase) return { ok: false, error: 'Not updated: the row was not found' }
-    const panel = await loadPatientPanel(supportCase.patientEmail)
+    const panel = await loadPatientPanel(supportCase.patientEmail, supportCase.submissionId)
     const caseIds = new Set(panel.openCases.map((found) => found.id))
     const ticketIds = new Set(panel.openSmsTickets.map((ticket) => ticket.id))
     if (

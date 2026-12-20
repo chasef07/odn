@@ -68,7 +68,10 @@ function kindLabel(kind: unknown): string | null {
 }
 
 export function caseLine(
-  found: Pick<InboxCase, 'lastOutcome' | 'draftedAt' | 'draftTemplateId' | 'decisions' | 'status'>
+  found: Pick<
+    InboxCase,
+    'lastOutcome' | 'draftedAt' | 'draftTemplateId' | 'decisions' | 'status' | 'reviewReason'
+  >
 ): string {
   const outcome = record(found.lastOutcome)
   if (found.decisions > 0) {
@@ -77,12 +80,14 @@ export function caseLine(
       ? `Waiting on your decision: ${kind}`
       : 'Waiting on your decision'
   }
-  const reason = handOffReason(found)
-  if (reason && found.status !== 'WAITING_PATIENT') return `Needs a look: ${handOffLabel(reason)}`
+  const reason =
+    (found.status === 'WAITING_PATIENT' ? null : handOffReason(found)) ?? found.reviewReason
+  if (reason) return `Needs a look: ${handOffLabel(reason)}`
   if (found.draftedAt) {
     const label = templateLabel(found.draftTemplateId)
     return label ? `Nothing sent. Agent suggests: ${label}` : 'Nothing sent'
   }
+  if (found.status === 'NEEDS_HUMAN') return 'Needs a look: Taken over by the team'
   if (!outcome) return 'No reply from the agent yet'
   const done = (Array.isArray(outcome.actions) ? outcome.actions : []).flatMap((action) => {
     const ran = record(action)

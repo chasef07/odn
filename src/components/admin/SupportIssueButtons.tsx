@@ -6,12 +6,7 @@ import { Check, HelpCircle, X } from 'lucide-react'
 import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { resolveIssue } from '@/app/admin/changes/actions'
-import {
-  ASK_FOR_INFO,
-  type DoctorIssueKind,
-  type IssueAction,
-  type IssueKind,
-} from '@/lib/email-agent/decisions'
+import { type DoctorIssueKind, type IssueAction, type IssueKind } from '@/lib/email-agent/decisions'
 
 type Choice = { label: string; explains: string }
 
@@ -67,12 +62,14 @@ export function SupportIssueButtons({
   kind,
   refundLabel,
   canAskForInfo,
+  askText,
   nextHref = null,
 }: {
   requestId: string
   kind: IssueKind
   refundLabel: string | null
   canAskForInfo: boolean
+  askText: string
   nextHref?: string | null
 }) {
   const router = useRouter()
@@ -197,7 +194,7 @@ export function SupportIssueButtons({
             className="bg-amber-500 text-white hover:bg-amber-600"
             disabled={pending}
             onClick={() => {
-              setText(ASK_FOR_INFO[kind])
+              setText(askText)
               setOpen('askInfo')
             }}
           />

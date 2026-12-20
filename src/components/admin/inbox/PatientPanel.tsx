@@ -1,26 +1,31 @@
 import Link from 'next/link'
 import { StatusBadge } from '@/components/admin/StatusBadge'
-import type { PatientPanel as Panel } from '@/db/patient-panel'
+import type { PanelOrder, PatientPanel as Panel } from '@/db/patient-panel'
 import { dateOnlyFromUtcDate, formatDateOnlyRange, formatInstantET, instantOf } from '@/lib/dates'
-import { CASE_STATUS_LABELS, SMS_STATUS_LABELS } from '@/lib/email-agent/labels'
+import { caseStatusLabel, SMS_STATUS_LABELS } from '@/lib/email-agent/labels'
 
 export function PatientPanel({ panel, caseId }: { panel: Panel; caseId: string }) {
   const otherCases = panel.openCases.filter((found) => found.id !== caseId)
+  const match = panel.possibleMatch
   return (
     <section aria-label="Patient" className="flex flex-col gap-4 rounded-xl border bg-white p-4">
       <div>
         <h2 className="mb-1 text-sm font-semibold">Patient</h2>
         <p className="text-sm break-all">{panel.email}</p>
-        {panel.otherEmails.map((email) => (
-          <p key={email} className="text-muted-foreground text-xs break-all">
-            Also: {email}
-          </p>
-        ))}
         {panel.phones.map((phone) => (
           <p key={phone} className="text-muted-foreground text-xs">
             Phone: {phone}
           </p>
         ))}
+      </div>
+
+      <div>
+        <h3 className="mb-1 text-sm font-semibold">Orders</h3>
+        {panel.orders.length === 0 ? (
+          <p className="text-muted-foreground text-xs">No orders under this email.</p>
+        ) : (
+          <OrderList orders={panel.orders} email={panel.email} />
+        )}
       </div>
 
       <div>
@@ -32,7 +37,7 @@ export function PatientPanel({ panel, caseId }: { panel: Panel; caseId: string }
             {otherCases.map((found) => (
               <li key={found.id}>
                 <Link href={`/admin/cases/${found.id}`} className="underline">
-                  Email · {CASE_STATUS_LABELS[found.status]}
+                  Email · {caseStatusLabel(found.status, found.decisions)}
                 </Link>{' '}
                 <span className="text-muted-foreground">
                   opened {formatInstantET(instantOf(found.createdAt), { includeYear: false })}
@@ -53,29 +58,51 @@ export function PatientPanel({ panel, caseId }: { panel: Panel; caseId: string }
         )}
       </div>
 
-      <div>
-        <h3 className="mb-1 text-sm font-semibold">Orders</h3>
-        {panel.orders.length === 0 ? (
-          <p className="text-muted-foreground text-xs">No orders under this patient.</p>
-        ) : (
-          <ul className="flex flex-col gap-2 text-xs">
-            {panel.orders.map((order) => (
-              <li key={order.id} className="flex flex-wrap items-center gap-2">
-                <Link href={`/admin/search/${order.id}`} className="font-mono underline">
-                  #{order.id.slice(0, 8).toUpperCase()}
-                </Link>
-                <StatusBadge status={order.status} size="sm" />
-                <span className="text-muted-foreground">
-                  {formatDateOnlyRange(
-                    dateOnlyFromUtcDate(order.firstDayOff),
-                    dateOnlyFromUtcDate(order.lastDayOff)
-                  )}
-                </span>
+      {match.orders.length > 0 && (
+        <details aria-label="Possible match" className="rounded-md border border-dashed p-2">
+          <summary className="text-muted-foreground cursor-pointer text-xs font-semibold">
+            Possible match: same name and date of birth ({match.orders.length})
+          </summary>
+          <p className="text-muted-foreground mt-2 text-xs">
+            Not confirmed. Orders under other emails with the same patient name and date of birth.
+          </p>
+          <ul className="mt-1 flex flex-col gap-0.5 text-xs">
+            {match.emails.map((email) => (
+              <li key={email} className="break-all">
+                {email}
               </li>
             ))}
           </ul>
-        )}
-      </div>
+          <div className="mt-2">
+            <OrderList orders={match.orders} email={panel.email} />
+          </div>
+        </details>
+      )}
     </section>
+  )
+}
+
+function OrderList({ orders, email }: { orders: PanelOrder[]; email: string }) {
+  return (
+    <ul className="flex flex-col gap-2 text-xs">
+      {orders.map((order) => (
+        <li key={order.id} className="flex flex-wrap items-center gap-2">
+          <Link href={`/admin/search/${order.id}`} className="font-mono underline">
+            #{order.id.slice(0, 8).toUpperCase()}
+          </Link>
+          <StatusBadge status={order.status} size="sm" />
+          <span className="text-muted-foreground">
+            ordered {formatInstantET(instantOf(order.createdAt), { includeYear: false })} · off{' '}
+            {formatDateOnlyRange(
+              dateOnlyFromUtcDate(order.firstDayOff),
+              dateOnlyFromUtcDate(order.lastDayOff)
+            )}
+          </span>
+          {order.email.toLowerCase() !== email.toLowerCase() && (
+            <span className="text-muted-foreground break-all">{order.email}</span>
+          )}
+        </li>
+      ))}
+    </ul>
   )
 }

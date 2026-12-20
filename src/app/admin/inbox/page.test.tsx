@@ -52,6 +52,7 @@ function found(id: string, change: Partial<InboxCase> = {}): InboxCase {
     decisions: 0,
     oldestDecisionAt: null,
     handOffs: 0,
+    reviewReason: null,
     ...change,
   }
 }
@@ -144,8 +145,9 @@ describe('inbox page', () => {
     const page = await render({ window: '7d' })
     const strip = page.querySelector('section[aria-label="Inbox metrics"]')?.textContent
 
-    expect(strip).toContain('75%')
-    expect(strip).toContain('3 of 4 closed without Jason')
+    expect(strip).toContain('Closed by the agent alone3 of 4')
+    expect(strip).toContain('cases closed in the last 7 days with no decision or team reply')
+    expect(strip).not.toContain('%')
     expect(strip).toContain('Open cases5')
     expect(strip).toContain('Waiting on Jason1')
     expect(strip).toContain('1h 30m')

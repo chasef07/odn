@@ -139,6 +139,12 @@ export const CASE_STATUS_LABELS: Record<SupportCaseStatus, string> = {
   CLOSED: 'Closed',
 }
 
+export function caseStatusLabel(status: SupportCaseStatus, doctorDecisions: number): string {
+  return status === 'WAITING_DOCTOR' && doctorDecisions === 0
+    ? 'Waiting on the team'
+    : CASE_STATUS_LABELS[status]
+}
+
 export const SMS_STATUS_LABELS: Record<SmsSupportStatus, string> = {
   OPEN: 'Open',
   WAITING_CUSTOMER: 'Waiting on patient',
