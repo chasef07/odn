@@ -190,13 +190,25 @@ describe('withoutQuotedReply', () => {
 })
 
 describe('replyMime', () => {
-  function decoded(raw: string): { headers: string[]; body: string } {
-    const text = Buffer.from(raw, 'base64url').toString('utf8')
-    const [head, encoded] = text.split('\r\n\r\n')
+  type Part = { headers: string[]; body: string }
+
+  function decodePart(part: string): Part {
+    const [head, encoded] = part.split('\r\n\r\n')
     return {
       headers: head.split('\r\n'),
       body: Buffer.from(encoded.replace(/\r\n/g, ''), 'base64').toString('utf8'),
     }
+  }
+
+  function decoded(raw: string): { headers: string[]; plain: Part; html: Part; text: string } {
+    const text = Buffer.from(raw, 'base64url').toString('utf8')
+    const split = text.indexOf('\r\n\r\n')
+    const headers = text.slice(0, split).split('\r\n')
+    const parts = text
+      .slice(split + 4)
+      .split(/\r\n--odn_alternative(?:--)?\r\n|--odn_alternative\r\n/)
+      .filter((part) => part.trim() !== '')
+    return { headers, plain: decodePart(parts[0]), html: decodePart(parts[1]), text }
   }
 
   const reply = {
@@ -210,8 +222,8 @@ describe('replyMime', () => {
     sendKey: 'draft:case_1:2026-12-14T09:00:00.000Z',
   }
 
-  it('writes a threaded plain text reply with the send key header', () => {
-    const { headers, body } = decoded(replyMime(reply))
+  it('writes a threaded reply with a plain text part and a Tahoma HTML part', () => {
+    const { headers, plain, html, text } = decoded(replyMime(reply))
     expect(headers).toEqual([
       'From: OnlineDoctorNote Support <demo@example.test>',
       'To: jane@example.com',
@@ -220,10 +232,46 @@ describe('replyMime', () => {
       'References: <first@mail.example.com> <abc@mail.example.com>',
       'X-ODN-Send-Key: draft:case_1:2026-12-14T09:00:00.000Z',
       'MIME-Version: 1.0',
+      'Content-Type: multipart/alternative; boundary="odn_alternative"',
+    ])
+    expect(text.endsWith('\r\n--odn_alternative--\r\n')).toBe(true)
+    expect(plain.headers).toEqual([
       'Content-Type: text/plain; charset=UTF-8',
       'Content-Transfer-Encoding: base64',
     ])
-    expect(body).toBe('Hi Jane,\r\nYour note is attached ✓')
+    expect(plain.body).toBe('Hi Jane,\r\nYour note is attached ✓')
+    expect(html.headers).toEqual([
+      'Content-Type: text/html; charset=UTF-8',
+      'Content-Transfer-Encoding: base64',
+    ])
+    expect(html.body).toBe(
+      '<div dir="ltr" style="font-family: Tahoma, sans-serif">' +
+        '<div>Hi Jane,</div><div>Your note is attached ✓</div></div>'
+    )
+  })
+
+  it('keeps one blank line between paragraphs and none inside one, like a Gmail reply', () => {
+    const { html } = decoded(
+      replyMime({ ...reply, body: 'Hi there,\n\nLine one\r\nline two\n\nThank you,\nThe Team' })
+    )
+    expect(html.body).toBe(
+      '<div dir="ltr" style="font-family: Tahoma, sans-serif">' +
+        '<div>Hi there,</div><div><br></div><div>Line one</div><div>line two</div>' +
+        '<div><br></div><div>Thank you,</div><div>The Team</div></div>'
+    )
+  })
+
+  it('escapes the text in the HTML part and links web addresses', () => {
+    const { html } = decoded(
+      replyMime({
+        ...reply,
+        body: 'Use <b>&</b> "this" \'one\'. Dial 988 or visit https://988lifeline.org.',
+      })
+    )
+    expect(html.body).toContain(
+      '<div>Use &lt;b&gt;&amp;&lt;/b&gt; &quot;this&quot; &#39;one&#39;. Dial 988 or visit ' +
+        '<a href="https://988lifeline.org">https://988lifeline.org</a>.</div>'
+    )
   })
 
   it('leaves out threading headers it does not have', () => {

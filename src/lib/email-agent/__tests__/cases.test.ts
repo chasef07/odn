@@ -10,11 +10,12 @@ import {
   draftsReply,
   handleCaseMessage,
   humanReplied,
+  replyToSend,
   toHistory,
   type CaseMessage,
 } from '../cases'
 import { NO_DETAILS } from '../extract-request'
-import type { TemplateId } from '../templates'
+import { renderTemplate, type TemplateId } from '../templates'
 import type { Outcome, WorkflowDeps } from '../types'
 
 const db = vi.hoisted(() => ({
@@ -568,6 +569,55 @@ describe('handleCaseMessage: live', () => {
     })
 
     expect(turn).toMatchObject({ ok: true, recorded: refused })
+  })
+})
+
+describe('after-hours notice', () => {
+  const NIGHT = '2026-12-07T08:00:00.000Z'
+  const ANSWERED =
+    'Thank you for your email. You have reached us outside of our regular business hours, but we did not want to keep you waiting.'
+  const QUEUED =
+    'Thank you for your email. You have reached us outside of our regular business hours. Your message has been received, and our team will follow up as soon as they are available. We appreciate your patience and understanding.'
+
+  function opened(text: string, notice: string): string {
+    return text.replace('Hi there,\n\n', `Hi there,\n\n${notice}\n\n`)
+  }
+
+  it('opens a reply the agent sends at 3am ET with the notice and still sends the full answer', async () => {
+    const deps = fakeDeps()
+    deps.now.mockReturnValue(at(NIGHT))
+    await handleCaseMessage(null, MESSAGE, deps, { mode: 'live', gate: GATE })
+
+    const write = db.recordCaseTurn.mock.calls.at(-1)?.[1]
+    expect(write).toMatchObject({ draft: false, step: 'awaitPatient' })
+    expect(write.reply.body).toBe(opened(renderTemplate('ask_reference').text, ANSWERED))
+    expect(write.outcome.reply.text).toBe(renderTemplate('ask_reference').text)
+  })
+
+  it('tells a patient whose request waits on Jason that the team follows up when back', () => {
+    const night = at(NIGHT)
+    const queued = renderTemplate('queued_refund')
+    expect(replyToSend(queued, { at: night, draft: false, queued: false }).text).toBe(
+      opened(queued.text, QUEUED)
+    )
+    const asked = renderTemplate('ask_reference')
+    expect(replyToSend(asked, { at: night, draft: false, queued: true }).text).toBe(
+      opened(asked.text, QUEUED)
+    )
+    const answered = renderTemplate('note_resent', { email: SENDER })
+    expect(replyToSend(answered, { at: night, draft: false, queued: false }).text).toBe(
+      opened(answered.text, ANSWERED)
+    )
+  })
+
+  it('leaves daytime replies, drafts a person sends later, and the emergency reply unchanged', () => {
+    const reply = renderTemplate('note_resent', { email: SENDER })
+    const emergency = renderTemplate('emergency')
+    expect(
+      replyToSend(reply, { at: at('2026-12-07T12:00:00.000Z'), draft: false, queued: false })
+    ).toBe(reply)
+    expect(replyToSend(reply, { at: at(NIGHT), draft: true, queued: false })).toBe(reply)
+    expect(replyToSend(emergency, { at: at(NIGHT), draft: false, queued: true })).toBe(emergency)
   })
 })
 

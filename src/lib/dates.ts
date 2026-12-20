@@ -155,6 +155,12 @@ export function hourET(at: Instant): number {
   return Number(formatInTimeZone(at, BUSINESS_TIME_ZONE, 'H'))
 }
 
+export const BUSINESS_OPEN_HOUR_ET = 7
+
+export function isAfterHoursET(at: Instant): boolean {
+  return hourET(at) < BUSINESS_OPEN_HOUR_ET
+}
+
 export function weekdayET(at: Instant): number {
   return Number(formatInTimeZone(at, BUSINESS_TIME_ZONE, 'i'))
 }

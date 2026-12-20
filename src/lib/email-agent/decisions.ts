@@ -1,5 +1,5 @@
 import type { ChangeRequestKind } from '@/db/types'
-import { renderTemplate, wrapEmailBody, type Reply, type TemplateId } from './templates'
+import { TEMPLATES, renderTemplate, wrapEmailBody, type Reply, type TemplateId } from './templates'
 
 export const ISSUE_ACTIONS = ['approve', 'deny', 'askInfo', 'handled'] as const
 
@@ -76,14 +76,14 @@ export function askForInfo(kind: ChangeRequestKind, proposed: unknown): string {
 export function defaultDeclineText(kind: ChangeRequestKind): string {
   switch (issueKind(kind)) {
     case 'refund':
-      return 'The doctor reviewed your request and is not able to issue a refund for it. Your note stays valid. We apologize for any inconvenience.'
+      return TEMPLATES.decision_refund_declined.body
     case 'dates':
       return 'Sorry, you have already reached the limit for note changes, so we are not able to change the dates on your note at this time. Your current note stays valid.'
     case 'note':
       return 'Sorry, you have already reached the limit for note changes, so we are not able to make this change to your note at this time. Your current note stays valid.'
     case 'question':
     case 'handOff':
-      return 'The doctor reviewed your request and is not able to help with it. We apologize for any inconvenience.'
+      return TEMPLATES.decision_question_declined.body
   }
 }
 

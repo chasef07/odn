@@ -1,6 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { BANNED_PROMISES } from '../banned-promises'
-import { DRAFT, TEMPLATES, renderTemplate, type TemplateId } from '../templates'
+import {
+  DRAFT,
+  TEMPLATES,
+  renderTemplate,
+  withAfterHoursNotice,
+  withoutAfterHoursNotice,
+  type TemplateId,
+} from '../templates'
 
 const MENTIONS_REFUND: TemplateId[] = [
   'decision_refund_issued',
@@ -62,5 +69,58 @@ describe('templates', () => {
     for (const id of REFUND_VOIDS_NOTE) {
       expect(render(id), id).toContain('if a refund is made, your note is voided')
     }
+  })
+
+  it('words every decision reply as customer service, never as the doctor reviewing it', () => {
+    const decisions = (Object.keys(TEMPLATES) as TemplateId[]).filter((id) =>
+      id.startsWith('decision_')
+    )
+    expect(decisions).toHaveLength(7)
+    for (const id of decisions) expect(TEMPLATES[id].body, id).not.toMatch(/doctor/i)
+    expect(renderTemplate('decision_doctor_answer', { answer: 'We resent your note.' }).text).toBe(
+      'Hi there,\n\nWe resent your note.\n\nThank you,\nThe OnlineDoctorNote Team'
+    )
+  })
+})
+
+describe('after-hours notice', () => {
+  const answered =
+    'Thank you for your email. You have reached us outside of our regular business hours, but we did not want to keep you waiting.'
+  const queued =
+    'Thank you for your email. You have reached us outside of our regular business hours. Your message has been received, and our team will follow up as soon as they are available. We appreciate your patience and understanding.'
+
+  it('opens the reply with the notice under the greeting and keeps the full answer', () => {
+    const reply = renderTemplate('note_resent', { email: 'pat@example.com' })
+    const noticed = withAfterHoursNotice(reply, 'answered')
+    expect(noticed.templateId).toBe('note_resent')
+    expect(noticed.text).toBe(reply.text.replace('Hi there,\n\n', `Hi there,\n\n${answered}\n\n`))
+    expect(withAfterHoursNotice(renderTemplate('queued_refund'), 'queued').text).toBe(
+      renderTemplate('queued_refund').text.replace('Hi there,\n\n', `Hi there,\n\n${queued}\n\n`)
+    )
+  })
+
+  it('writes the notice in Spanish under a Spanish greeting', () => {
+    const reply = renderTemplate('clarify', { question: '¿Qué fecha necesita?' }, 'es')
+    const text = withAfterHoursNotice(reply, 'queued').text
+    expect(text.startsWith('Hola,\n\nGracias por su correo. ')).toBe(true)
+    expect(text).toContain('fuera de nuestro horario de atención habitual')
+    expect(text).toContain('\n\n¿Qué fecha necesita?\n\nGracias,\nEl equipo de OnlineDoctorNote')
+  })
+
+  it('refuses a reply without a greeting instead of guessing where the notice goes', () => {
+    const bare = { ...renderTemplate('note_resent', { email: 'pat@example.com' }), text: 'Hello' }
+    expect(() => withAfterHoursNotice(bare, 'answered')).toThrow('no greeting')
+  })
+
+  it('strips the notice back off so an earlier reply still matches the template', () => {
+    const reply = renderTemplate('ask_reference')
+    for (const notice of ['answered', 'queued'] as const) {
+      expect(withoutAfterHoursNotice(withAfterHoursNotice(reply, notice).text)).toBe(reply.text)
+    }
+    const spanish = renderTemplate('clarify', { question: 'Q?' }, 'es')
+    expect(withoutAfterHoursNotice(withAfterHoursNotice(spanish, 'answered').text)).toBe(
+      spanish.text
+    )
+    expect(withoutAfterHoursNotice(reply.text)).toBe(reply.text)
   })
 })

@@ -348,6 +348,45 @@ function headerValue(value: string): string {
     : `=?UTF-8?B?${Buffer.from(flat, 'utf8').toString('base64')}?=`
 }
 
+const ALTERNATIVE_BOUNDARY = 'odn_alternative'
+
+const HTML_ESCAPES: Record<string, string> = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&#39;',
+}
+
+function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (char) => HTML_ESCAPES[char])
+}
+
+function htmlLine(line: string): string {
+  if (line === '') return '<div><br></div>'
+  const linked = escapeHtml(line).replace(
+    /https?:\/\/[^\s<>"]*[^\s<>".,;:!?)]/g,
+    (url) => `<a href="${url}">${url}</a>`
+  )
+  return `<div>${linked}</div>`
+}
+
+export function replyHtml(body: string): string {
+  const lines = body.split(/\r?\n/).map(htmlLine).join('')
+  return `<div dir="ltr" style="font-family: Tahoma, sans-serif">${lines}</div>`
+}
+
+function base64Part(contentType: string, text: string): string {
+  const encoded = Buffer.from(text, 'utf8').toString('base64').replace(/.{76}/g, '$&\r\n')
+  return [
+    `--${ALTERNATIVE_BOUNDARY}`,
+    `Content-Type: ${contentType}; charset=UTF-8`,
+    'Content-Transfer-Encoding: base64',
+    '',
+    encoded,
+  ].join('\r\n')
+}
+
 export function replyMime(reply: GmailReply): string {
   const headers = [
     `From: ${headerValue(reply.from)}`,
@@ -357,11 +396,15 @@ export function replyMime(reply: GmailReply): string {
     ...(reply.references ? [`References: ${headerValue(reply.references)}`] : []),
     `${SEND_KEY_HEADER}: ${headerValue(reply.sendKey)}`,
     'MIME-Version: 1.0',
-    'Content-Type: text/plain; charset=UTF-8',
-    'Content-Transfer-Encoding: base64',
+    `Content-Type: multipart/alternative; boundary="${ALTERNATIVE_BOUNDARY}"`,
   ]
-  const body = Buffer.from(reply.body.replace(/\r?\n/g, '\r\n'), 'utf8')
-    .toString('base64')
-    .replace(/.{76}/g, '$&\r\n')
-  return Buffer.from(`${headers.join('\r\n')}\r\n\r\n${body}`, 'utf8').toString('base64url')
+  const parts = [
+    base64Part('text/plain', reply.body.replace(/\r?\n/g, '\r\n')),
+    base64Part('text/html', replyHtml(reply.body)),
+    `--${ALTERNATIVE_BOUNDARY}--`,
+    '',
+  ]
+  return Buffer.from(`${headers.join('\r\n')}\r\n\r\n${parts.join('\r\n')}`, 'utf8').toString(
+    'base64url'
+  )
 }

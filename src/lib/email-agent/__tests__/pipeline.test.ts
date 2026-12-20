@@ -11,7 +11,7 @@ import {
 import type { NoteStatusExtraction } from '../extract'
 import { NO_DETAILS } from '../extract-request'
 import { AGENT_SENDER } from '../senders'
-import { renderTemplate } from '../templates'
+import { renderTemplate, withAfterHoursNotice } from '../templates'
 import {
   ACKNOWLEDGES_THRESHOLD,
   EMERGENCY_THRESHOLD,
@@ -789,14 +789,16 @@ describe('processEmail: finding the submission', () => {
       ],
     ] as const
     for (const [templateId, extracted, asked] of cases) {
-      const deps = fakeDeps({ extracted })
-      const history = [{ from: 'us' as const, text: asked.text, sentAt: IN_HOURS }]
-      const outcome = await processEmail({ ...EMAIL, history }, deps, dryRun)
-      expect(outcome.reply).toBeNull()
-      expect(outcome.toJason?.reason).toBe(
-        `patient already answered ${templateId} and is still not matched`
-      )
-      expect(outcome.queue?.kind).toBe('REVIEW')
+      for (const text of [asked.text, withAfterHoursNotice(asked, 'answered').text]) {
+        const deps = fakeDeps({ extracted })
+        const history = [{ from: 'us' as const, text, sentAt: IN_HOURS }]
+        const outcome = await processEmail({ ...EMAIL, history }, deps, dryRun)
+        expect(outcome.reply).toBeNull()
+        expect(outcome.toJason?.reason).toBe(
+          `patient already answered ${templateId} and is still not matched`
+        )
+        expect(outcome.queue?.kind).toBe('REVIEW')
+      }
     }
   })
 

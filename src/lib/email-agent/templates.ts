@@ -204,31 +204,31 @@ export const TEMPLATES = {
     status: DRAFT,
   },
   decision_needs_info: {
-    body: 'The doctor reviewed your request and needs additional information.\n\n{question}\n\nPlease let us know.',
+    body: 'We need a bit more information to help with your request.\n\n{question}\n\nPlease reply to this email with your answer.',
     status: DRAFT,
   },
   decision_note_updated: {
-    body: 'The doctor is sending an updated note now.',
+    body: "We're sending your updated note now.",
     status: DRAFT,
   },
   decision_dates_declined: {
-    body: 'Unfortunately the doctor is not able to change the dates on your note at this time. We apologize for any inconvenience.',
+    body: 'Unfortunately, we are not able to change the dates on your note at this time. We apologize for any inconvenience.',
     status: DRAFT,
   },
   decision_refund_issued: {
-    body: 'The doctor reviewed your request and we have issued a refund of {amount} to your original payment method. Your note is now voided and can no longer be verified.',
+    body: 'We have issued a refund of {amount} to your original payment method. Your note is now voided and can no longer be verified.',
     status: DRAFT,
   },
   decision_refund_declined: {
-    body: 'The doctor reviewed your request and is not able to issue a refund for it. Your note stays valid. We apologize for any inconvenience.',
+    body: 'Unfortunately, we are not able to issue a refund for this request. Your note stays valid. We apologize for any inconvenience.',
     status: DRAFT,
   },
   decision_question_declined: {
-    body: 'The doctor reviewed your request and is not able to help with it. We apologize for any inconvenience.',
+    body: 'Unfortunately, we are not able to help with this request. We apologize for any inconvenience.',
     status: DRAFT,
   },
   decision_doctor_answer: {
-    body: 'The doctor reviewed your message:\n\n{answer}',
+    body: '{answer}',
     status: DRAFT,
   },
   request_declined: {
@@ -240,6 +240,46 @@ export const TEMPLATES = {
 export type TemplateId = keyof typeof TEMPLATES
 
 export type Reply = { templateId: TemplateId; slots: Record<string, string>; text: string }
+
+export type AfterHoursNotice = 'answered' | 'queued'
+
+export const AFTER_HOURS_NOTICES: Record<Language, Record<AfterHoursNotice, string>> = {
+  en: {
+    answered:
+      'Thank you for your email. You have reached us outside of our regular business hours, but we did not want to keep you waiting.',
+    queued:
+      'Thank you for your email. You have reached us outside of our regular business hours. Your message has been received, and our team will follow up as soon as they are available. We appreciate your patience and understanding.',
+  },
+  es: {
+    answered:
+      'Gracias por su correo. Nos ha escrito fuera de nuestro horario de atención habitual, pero no queríamos hacerle esperar.',
+    queued:
+      'Gracias por su correo. Nos ha escrito fuera de nuestro horario de atención habitual. Hemos recibido su mensaje y nuestro equipo le responderá en cuanto esté disponible. Agradecemos su paciencia y comprensión.',
+  },
+}
+
+export function withAfterHoursNotice(reply: Reply, notice: AfterHoursNotice): Reply {
+  const language = LANGUAGES.find((candidate) =>
+    reply.text.startsWith(`${GREETINGS[candidate]}\n\n`)
+  )
+  if (!language)
+    throw new Error(`Reply ${reply.templateId} has no greeting to put the notice under`)
+  const greeting = `${GREETINGS[language]}\n\n`
+  const text = `${greeting}${AFTER_HOURS_NOTICES[language][notice]}\n\n${reply.text.slice(greeting.length)}`
+  return { ...reply, text }
+}
+
+export function withoutAfterHoursNotice(text: string): string {
+  for (const language of LANGUAGES) {
+    const greeting = `${GREETINGS[language]}\n\n`
+    for (const notice of Object.values(AFTER_HOURS_NOTICES[language])) {
+      if (text.startsWith(`${greeting}${notice}\n\n`)) {
+        return greeting + text.slice(greeting.length + notice.length + 2)
+      }
+    }
+  }
+  return text
+}
 
 export function wrapEmailBody(body: string, language: Language = 'en'): string {
   return `${GREETINGS[language]}\n\n${body}\n\n${SIGN_OFFS[language]}`
