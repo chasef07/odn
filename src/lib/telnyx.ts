@@ -14,6 +14,7 @@ import type { SmsMessageType } from '@/lib/sms-templates'
 const TELNYX_MESSAGES_URL = 'https://api.telnyx.com/v2/messages'
 const ED25519_SPKI_PREFIX = '302a300506032b6570032100'
 const WEBHOOK_TOLERANCE_SECONDS = 5 * 60
+const SEND_TIMEOUT_MS = 15_000
 
 type SmsEligibleSubmission = {
   smsOptIn: boolean
@@ -81,6 +82,17 @@ export async function shouldSendTransactionalSms(
   return !phoneState?.optedOutAt
 }
 
+function isTimeout(error: unknown): boolean {
+  return error instanceof Error && error.name === 'TimeoutError'
+}
+
+function logSendDuration(
+  outcome: 'accepted' | 'rejected' | 'timeout' | 'error',
+  startedAt: number
+): void {
+  console.info('Telnyx SMS send finished:', { outcome, durationMs: Date.now() - startedAt })
+}
+
 export async function sendTelnyxSms(input: SendTelnyxSmsInput): Promise<{
   success: boolean
   providerMessageId?: string
@@ -107,6 +119,8 @@ export async function sendTelnyxSms(input: SendTelnyxSmsInput): Promise<{
     body: input.body,
   })
 
+  const startedAt = Date.now()
+
   try {
     const response = await fetch(TELNYX_MESSAGES_URL, {
       method: 'POST',
@@ -119,12 +133,13 @@ export async function sendTelnyxSms(input: SendTelnyxSmsInput): Promise<{
         to,
         text: input.body,
       }),
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(SEND_TIMEOUT_MS),
     })
 
     const payload = await response.json().catch(() => ({}))
 
     if (!response.ok) {
+      logSendDuration('rejected', startedAt)
       const providerError = firstTelnyxError(payload)
       await recordSmsMessageProviderRejection(message.id, {
         errorCode: providerError.code || String(response.status),
@@ -137,6 +152,7 @@ export async function sendTelnyxSms(input: SendTelnyxSmsInput): Promise<{
       }
     }
 
+    logSendDuration('accepted', startedAt)
     const providerMessage = payload.data || {}
     const status = providerMessage.to?.[0]?.status || 'queued'
 
@@ -151,6 +167,7 @@ export async function sendTelnyxSms(input: SendTelnyxSmsInput): Promise<{
       providerMessageId: providerMessage.id,
     }
   } catch (error) {
+    logSendDuration(isTimeout(error) ? 'timeout' : 'error', startedAt)
     await recordSmsMessageSendError(message.id, error)
 
     return {
