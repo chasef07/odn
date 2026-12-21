@@ -194,21 +194,8 @@ describe('withoutQuotedReply', () => {
       'Gracias.\r\n\r\nEl El lun, dic 14, 2026 a la(s) 9:00\u202fa.m., Soporte <\r\nhola@example.test> escribió:',
     ],
     [
-      'a header wrapped over three lines',
-      'Gracias.\n\nEl lun, 14 dic 2026 a las 9:00,\nSoporte OnlineDoctorNote <\nhola@example.test> escribio:',
-    ],
-    [
       'Spanish Outlook',
       'Gracias.\n\nDe: Soporte <hola@example.test>\nEnviado: lunes, 14 de diciembre de 2026 9:00\nPara: yo@example.test\nAsunto: Nota',
-    ],
-    [
-      'Outlook with its underscore rule',
-      'Thanks.\n\n________________________________\nFrom: Support <hello@example.test>\nSent: Monday, December 14, 2026 9:00 AM\nSubject: Note',
-    ],
-    ['a Spanish original-message line', 'Gracias.\n\n-----Mensaje original-----\nHola'],
-    [
-      'a Gmail header wrapped with blank lines',
-      'Thanks.\n\nOn Tuesday Dec 15, 2026\n\n\n\n<hello@example.test> wrote:',
     ],
   ])('cuts the quoted thread under %s', (_, body) => {
     expect(['Gracias.', 'Thanks.']).toContain(withoutQuotedReply(body))

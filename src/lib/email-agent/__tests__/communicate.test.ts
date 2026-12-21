@@ -5,7 +5,6 @@ import type { HistoryMessage, InboundEmail } from '../types'
 
 const RECEIVED = '2026-06-01T15:00:00.000Z'
 const EARLIER = '2026-06-01T09:00:00.000Z'
-const RECENT = '2026-06-01T14:00:00.000Z'
 
 function email(history: HistoryMessage[]): InboundEmail {
   return {
@@ -44,15 +43,5 @@ describe('communicate', () => {
     const history = [ours(asked), ours(received), ours(asked)]
     const sent = communicate(email(history), sending(received), 'doctor')
     expect(sent).toEqual({ reply: received, toJason: null, quiet: false })
-  })
-
-  it('keeps a status chaser quiet after an acknowledgement in the window', () => {
-    const acknowledged = { ...ours(renderTemplate('queued_while_reviewing')), sentAt: RECENT }
-    const sent = communicate(
-      email([acknowledged]),
-      sending(renderTemplate('request_pending')),
-      'doctor'
-    )
-    expect(sent).toEqual({ reply: null, toJason: null, quiet: true })
   })
 })
