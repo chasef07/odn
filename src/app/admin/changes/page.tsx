@@ -151,7 +151,7 @@ function IssueTable({
         <tbody className="divide-y divide-gray-200">
           {issues.map((issue) => {
             const order = notes.get(issue.submissionId ?? '')
-            const writer = writers.get(issue.caseId)
+            const writer = writers.get(issue.id)
             return (
               <tr key={issue.id} className="hover:bg-blue-50">
                 <td className="max-w-md px-4 py-4 text-sm">
@@ -163,6 +163,12 @@ function IssueTable({
                   {writer?.preview && (
                     <p data-preview className="text-muted-foreground mt-1 text-xs">
                       {writer.preview}
+                    </p>
+                  )}
+                  {writer !== undefined && writer.followUps > 0 && (
+                    <p data-follow-ups className="mt-1 text-xs font-medium text-amber-700">
+                      Patient wrote {writer.followUps} more{' '}
+                      {writer.followUps === 1 ? 'time' : 'times'} since
                     </p>
                   )}
                 </td>

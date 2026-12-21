@@ -317,6 +317,7 @@ describe('syncClosedRequests', () => {
         step: 'awaitDoctor',
         draft: false,
         reopen: true,
+        answers: true,
       }
     )
     const ticket = await ticketFor(PHONE, order.id)

@@ -1,5 +1,6 @@
 import { findSubmissionById } from '@/db/submissions'
 import { findSupportCase, listCaseMessages, listChangeRequests } from '@/db/support-cases'
+import { PATIENT_WROTE_AGAIN_REASON } from '@/db/support-case-lifecycle'
 import type { ChangeRequest, Submission } from '@/db/types'
 
 export async function notesFor(requests: ChangeRequest[]): Promise<Map<string, Submission>> {
@@ -9,12 +10,18 @@ export async function notesFor(requests: ChangeRequest[]): Promise<Map<string, S
 }
 
 export async function listSupportIssues(): Promise<ChangeRequest[]> {
-  return listChangeRequests('PENDING')
+  const issues = await listChangeRequests('PENDING')
+  const isNew = (issue: ChangeRequest) => issue.reason === PATIENT_WROTE_AGAIN_REASON
+  return [...issues.filter(isNew), ...issues.filter((issue) => !isNew(issue))]
 }
 
 export const PREVIEW_LENGTH = 140
 
-export type IssueWriter = { patientEmail: string | null; preview: string | null }
+export type IssueWriter = {
+  patientEmail: string | null
+  preview: string | null
+  followUps: number
+}
 
 function previewOf(body: string | undefined): string | null {
   const text = (body ?? '').replace(/\s+/g, ' ').trim()
@@ -24,19 +31,24 @@ function previewOf(body: string | undefined): string | null {
 
 export async function writersFor(requests: ChangeRequest[]): Promise<Map<string, IssueWriter>> {
   const caseIds = [...new Set(requests.map((request) => request.caseId))]
-  const found = await Promise.all(
-    caseIds.map(async (caseId) => {
-      const [supportCase, messages] = await Promise.all([
-        findSupportCase(caseId),
-        listCaseMessages(caseId),
-      ])
-      const inbound = messages.findLast((message) => message.direction === 'INBOUND')
+  const cases = new Map(
+    await Promise.all(
+      caseIds.map(
+        async (caseId) =>
+          [caseId, await Promise.all([findSupportCase(caseId), listCaseMessages(caseId)])] as const
+      )
+    )
+  )
+  return new Map(
+    requests.map((request) => {
+      const [supportCase, messages] = cases.get(request.caseId) ?? [null, []]
+      const inbound = messages.filter((message) => message.direction === 'INBOUND')
       const writer = {
         patientEmail: supportCase?.patientEmail ?? null,
-        preview: previewOf(inbound?.body),
+        preview: previewOf(inbound.at(-1)?.body),
+        followUps: inbound.filter((message) => message.sentAt > request.createdAt).length,
       }
-      return [caseId, writer] as const
+      return [request.id, writer] as const
     })
   )
-  return new Map(found)
 }

@@ -201,7 +201,7 @@ export const TEMPLATES = {
     status: DRAFT,
   },
   request_pending: {
-    body: "We already have this request, and it's still with our team for review. We'll email you as soon as it has been reviewed.",
+    body: "We already have this request, and it's still with our team for review. We'll email you as soon as it has been reviewed. You don't need to send us anything else.",
     status: DRAFT,
   },
   request_approved: {

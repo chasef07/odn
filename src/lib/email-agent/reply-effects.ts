@@ -49,7 +49,7 @@ export const REPLY_EFFECT: Record<TemplateId, ReplyEffect> = {
   ask_new_purpose: 'asks',
   ask_corrected_name: 'asks',
   note_reissued: 'resolves',
-  request_pending: 'resolves',
+  request_pending: 'queues',
   request_approved: 'resolves',
   request_declined: 'resolves',
   info_received: 'queues',

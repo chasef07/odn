@@ -120,6 +120,11 @@ export const ACKNOWLEDGEMENT_QUESTION: NoulQuestion = {
   instructions: `${THREAD_CONTEXT} Read only the patient's newest message, the last item in state.messages; earlier messages are context. Is that newest message only a thank-you, an acknowledgement or a goodbye, such as "Ok, thank you.", "Thank you so much!", "Received, thanks" or "Thanks for your help"? Answer yes for those even when the thread before it was about a request. Answer no if the newest message has no words of its own besides a quoted earlier email or a signature, if it says they already sent or told us something, if it sounds unhappy or impatient, if it asks a question, asks us to do anything, says they are still waiting for something, reports a problem, or gives new information such as dates, a reference number, symptoms or a form.`,
 }
 
+export const ADDS_NOTHING_QUESTION: NoulQuestion = {
+  type: 'noul',
+  instructions: `${THREAD_CONTEXT} Read only the patient's newest message, the last item in state.messages; earlier messages are context. Does the newest message only ask where their existing request stands (for example "Any update on this?", "..?", "Hello?", "Still waiting"), with no other question, complaint, deadline, request or new information?`,
+}
+
 export const STATES_REFUND_REASON_QUESTION: NoulQuestion = {
   type: 'noul',
   instructions: `${THREAD_CONTEXT} The patient asks for a refund. Do the patient's own messages say why they want it, for example that they no longer need the note, that their request was denied, or that they were charged twice? Answer no when they only ask for a refund, such as "I want a refund", without giving a reason.`,

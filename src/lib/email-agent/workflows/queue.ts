@@ -497,7 +497,7 @@ function queue(
     (earlier) =>
       earlier.kind === item.kind && sameRequest(item.kind, earlier.proposed, item.proposed)
   )
-  if (existing) return reply(STATUS_REPLY[existing.status])
+  if (existing) return statusOf(existing)
   return {
     ...reply(templateId),
     queue: { ...item, submissionId: request.submission.id },
@@ -637,12 +637,19 @@ function statusFollowUp(request: Request, result: WorkflowResult): WorkflowResul
   if (isAsk(request.email.caseState?.lastReply ?? undefined)) return null
   const kind = REQUEST_KIND[request.tag]
   const earlier = (request.email.requests ?? []).filter((r) => r.kind === kind).at(-1)
-  return earlier ? reply(STATUS_REPLY[earlier.status]) : null
+  return earlier ? statusOf(earlier) : null
 }
 
-const STATUS_REPLY: Record<CaseRequest['status'], TemplateId> = {
+export const DOCTOR_WAITS_REASON = 'patient wrote while the doctor waits on their answer'
+
+function statusOf(request: CaseRequest): WorkflowResult {
+  return request.status === 'NEEDS_INFO'
+    ? toJason(DOCTOR_WAITS_REASON)
+    : reply(STATUS_REPLY[request.status])
+}
+
+const STATUS_REPLY: Record<Exclude<CaseRequest['status'], 'NEEDS_INFO'>, TemplateId> = {
   PENDING: 'request_pending',
-  NEEDS_INFO: 'request_pending',
   APPROVED: 'request_approved',
   DECLINED: 'request_declined',
 }

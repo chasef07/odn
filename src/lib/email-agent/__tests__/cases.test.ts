@@ -1,3 +1,4 @@
+import { PATIENT_WROTE_AGAIN_REASON } from '@/db/support-case-lifecycle'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { knowledgeFakes, reissueFakes } from './reissue-fakes'
 import type { SupportCase, SupportCaseMessage } from '@/db/types'
@@ -382,6 +383,24 @@ describe('handleCaseMessage: history', () => {
 })
 
 describe('handleCaseMessage: live', () => {
+  it.each([
+    ['answers', '2026-12-07T14:59:00.000Z', true],
+    ['does not answer', '2026-12-07T15:00:00.400Z', false],
+  ])('says the message %s our email sent at %s', async (_, sentAt, answers) => {
+    db.listCaseMessages.mockResolvedValue([
+      stored({ id: 'm1' }),
+      stored({ id: 'm2', direction: 'OUTBOUND', from: AGENT_SENDER, sentAt: at(sentAt) }),
+    ])
+    await handleCaseMessage(CASE.id, MESSAGE, fakeDeps('technical_issue'), {
+      mode: 'live',
+      gate: GATE,
+    })
+    expect(db.recordCaseTurn).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ answers })
+    )
+  })
+
   it('records a hand-off as a REVIEW request in one write after the models run', async () => {
     const turn = await handleCaseMessage(CASE.id, MESSAGE, fakeDeps('technical_issue'), {
       mode: 'live',
@@ -406,6 +425,7 @@ describe('handleCaseMessage: live', () => {
         step: 'awaitDoctor',
         draft: false,
         reopen: true,
+        answers: true,
       }
     )
     expect(turn).toMatchObject({ ok: true, caseId: CASE.id, recorded: RECORDED })
@@ -437,6 +457,7 @@ describe('handleCaseMessage: live', () => {
         step: 'awaitPatient',
         draft: false,
         reopen: true,
+        answers: true,
       }
     )
     expect(turn).toMatchObject({ ok: true, caseId: CASE.id })
@@ -791,6 +812,16 @@ describe('caseStep and draftsReply', () => {
     expect(
       draftsReply(sent('queued_review', { queue: { ...queue, kind: 'REVIEW' } }), null, true, run)
     ).toBe(true)
+    expect(
+      draftsReply(
+        sent('queued_while_reviewing', {
+          queue: { ...queue, kind: 'REVIEW', reason: PATIENT_WROTE_AGAIN_REASON },
+        }),
+        null,
+        true,
+        run
+      )
+    ).toBe(false)
     expect(
       draftsReply(sent('kb_answer', { toJason: { reason: 'knowledge gap' } }), null, true, run)
     ).toBe(true)
