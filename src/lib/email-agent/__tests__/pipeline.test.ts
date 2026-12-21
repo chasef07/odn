@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import { knowledgeFakes, reissueFakes } from './reissue-fakes'
 import type { EmailAgentSubmission } from '@/db/email-agent'
+import type { SnapshotOrder } from '@/db/patient-snapshot'
 import { instantOf, parseDateOnly, parseInstant, type DateOnly, type Instant } from '@/lib/dates'
 import {
   INTENT_TAGS,
@@ -1018,6 +1019,79 @@ describe('processEmail: picking one of several orders without asking', () => {
       expect(outcome.reply?.templateId).toBe('ask_which_submission')
     }
   )
+})
+
+describe('processEmail: a hand-off carries the best-guess order', () => {
+  const OFF = { ...dryRun, gate: { ...GATE, enabled: [] } }
+  const PLAIN: InboundEmail = { ...EMAIL, subject: 'Question', bodyText: 'Can someone call me?' }
+
+  function snapshotOrder(overrides: Partial<SnapshotOrder> = {}): SnapshotOrder {
+    return {
+      id: SUBMISSION_ID,
+      email: SENDER,
+      status: 'APPROVED',
+      createdAt: new Date('2026-11-01T15:00:00.000Z'),
+      notePurpose: 'work',
+      state: 'CA',
+      firstDayOff: new Date('2026-11-01T00:00:00.000Z'),
+      lastDayOff: new Date('2026-11-02T00:00:00.000Z'),
+      reviewedAt: null,
+      maybeReason: null,
+      maybeApprovedDays: null,
+      maybeEmailSentAt: null,
+      approvalEmailSentAt: null,
+      denialReason: null,
+      denialEmailSentAt: null,
+      refundedAt: null,
+      ...overrides,
+    }
+  }
+
+  async function handedOff(orders: SnapshotOrder[], email = PLAIN) {
+    const deps = fakeDeps()
+    deps.loadSnapshot.mockResolvedValue({ email: SENDER, orders, openCases: [] })
+    const outcome = await processEmail(email, deps, OFF)
+    expect(outcome.toJason).toEqual({ reason: 'note_status is switched off' })
+    return outcome.queue
+  }
+
+  it("attaches the sender's only order", async () => {
+    expect(await handedOff([snapshotOrder()])).toMatchObject({
+      kind: 'REVIEW',
+      submissionId: SUBMISSION_ID,
+      proposed: {},
+    })
+  })
+
+  it('attaches the order the ladder picks', async () => {
+    const reviewing = snapshotOrder({ id: OTHER_ID, status: 'PENDING_REVIEW' })
+    const newer = snapshotOrder({ createdAt: new Date('2026-11-20T15:00:00.000Z') })
+    expect(await handedOff([newer, reviewing])).toMatchObject({
+      submissionId: OTHER_ID,
+      proposed: {},
+    })
+  })
+
+  it('attaches the order whose reference the patient wrote', async () => {
+    const other = snapshotOrder({ id: OTHER_ID, createdAt: new Date('2026-11-20T15:00:00.000Z') })
+    const email = { ...PLAIN, subject: 'Re: #914645E0' }
+    expect(await handedOff([other, snapshotOrder()], email)).toMatchObject({
+      submissionId: SUBMISSION_ID,
+      proposed: {},
+    })
+  })
+
+  it('attaches the newest order and marks it a guess when nothing singles one out', async () => {
+    const newer = snapshotOrder({ id: OTHER_ID, createdAt: new Date('2026-11-20T15:00:00.000Z') })
+    expect(await handedOff([snapshotOrder(), newer])).toMatchObject({
+      submissionId: OTHER_ID,
+      proposed: { orderGuess: true },
+    })
+  })
+
+  it('attaches nothing when the sender has no order', async () => {
+    expect(await handedOff([])).toMatchObject({ submissionId: null, proposed: {} })
+  })
 })
 
 describe('processEmail: APPROVED', () => {

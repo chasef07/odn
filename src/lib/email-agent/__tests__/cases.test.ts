@@ -492,6 +492,40 @@ describe('handleCaseMessage: live', () => {
       })
     })
 
+    it('attaches the best-guess order to the hand-off for a held reply', async () => {
+      db.findSupportCase.mockResolvedValue({ ...CASE, status: 'NEEDS_HUMAN' })
+      const deps = fakeDeps()
+      deps.loadSnapshot.mockResolvedValue({
+        email: SENDER,
+        orders: [
+          {
+            id: '914645e0-0000-4000-8000-000000000001',
+            email: SENDER,
+            status: 'PENDING_REVIEW',
+            createdAt: at('2026-12-06T15:00:00.000Z'),
+            notePurpose: 'work',
+            state: 'CA',
+            firstDayOff: new Date('2026-12-06T00:00:00.000Z'),
+            lastDayOff: new Date('2026-12-07T00:00:00.000Z'),
+            reviewedAt: null,
+            maybeReason: null,
+            maybeApprovedDays: null,
+            maybeEmailSentAt: null,
+            approvalEmailSentAt: null,
+            denialReason: null,
+            denialEmailSentAt: null,
+            refundedAt: null,
+          },
+        ],
+        openCases: [],
+      })
+      await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'live', gate: GATE })
+      expect(db.recordCaseTurn.mock.calls.at(-1)?.[1].request).toMatchObject({
+        kind: 'REVIEW',
+        submissionId: '914645e0-0000-4000-8000-000000000001',
+        reason: 'agent reply held for review',
+      })
+    })
     it('queues nothing for Jason for a reply it sends, or holds while paused', async () => {
       await draftFor()
       expect(db.recordCaseTurn.mock.calls.at(-1)?.[1].request).toBeNull()

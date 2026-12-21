@@ -45,6 +45,7 @@ import type {
   WorkflowDeps,
 } from './types'
 import { runDates, type DateTag } from './workflows/dates'
+import { guessOrder } from './workflows/match-order'
 import { runNoteStatus, senderAddress } from './workflows/note-status'
 import { REPLY_EFFECT, repliesThat } from './reply-effects'
 import { isQueueTag, runQueueRequest } from './workflows/queue'
@@ -217,7 +218,9 @@ function withMaybeQuestion(email: InboundEmail): InboundEmail {
 }
 
 function handOff(email: InboundEmail, { staysClosed, ...decided }: Decided): Outcome {
-  const queue = decided.queue ?? (decided.toJason ? review(email, decided.toJason.reason) : null)
+  const tag = decided.workflow?.tag ?? decided.intent?.tag ?? null
+  const queue =
+    decided.queue ?? (decided.toJason ? review(email, decided.toJason.reason, tag) : null)
   return {
     ...decided,
     queue,
@@ -227,11 +230,19 @@ function handOff(email: InboundEmail, { staysClosed, ...decided }: Decided): Out
   }
 }
 
-function review(email: InboundEmail, reason: string): QueueRequest {
+export function bestGuessOrder(
+  email: InboundEmail,
+  tag: IntentTag | null
+): Pick<QueueRequest, 'submissionId' | 'proposed'> {
+  const guess = guessOrder(email.snapshot?.orders ?? [], email, tag)
+  if (!guess) return { submissionId: null, proposed: {} }
+  return { submissionId: guess.order.id, proposed: guess.sure ? {} : { orderGuess: true } }
+}
+
+function review(email: InboundEmail, reason: string, tag: IntentTag | null): QueueRequest {
   return {
     kind: 'REVIEW',
-    submissionId: null,
-    proposed: {},
+    ...bestGuessOrder(email, tag),
     summary: email.subject.trim() === '' ? '(no subject)' : email.subject.trim(),
     reason,
   }

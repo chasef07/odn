@@ -129,3 +129,19 @@ export function pickOrder<T extends MatchableOrder>(
   const picks = new Set(rungs.flatMap((order) => (order ? [order] : [])))
   return picks.size === 1 ? [...picks][0] : null
 }
+
+export type OrderGuess<T> = { order: T; sure: boolean }
+
+export function guessOrder<T extends MatchableOrder>(
+  orders: T[],
+  email: InboundEmail,
+  tag: IntentTag | null
+): OrderGuess<T> | null {
+  const newestFirst = [...orders].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+  if (newestFirst.length === 0) return null
+  const named = referencedOrders(newestFirst, email)
+  if (named.length > 0) return { order: named[0], sure: named.length === 1 }
+  if (newestFirst.length === 1) return { order: newestFirst[0], sure: true }
+  const picked = tag === null ? null : pickOrder(newestFirst, email, tag)
+  return picked ? { order: picked, sure: true } : { order: newestFirst[0], sure: false }
+}
