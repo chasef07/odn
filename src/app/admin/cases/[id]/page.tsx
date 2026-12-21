@@ -9,6 +9,7 @@ import { CloseCaseButton, type OtherTicket } from '@/components/admin/inbox/Clos
 import { GapAnswerForm } from '@/components/admin/inbox/GapAnswerForm'
 import { PatientPanel } from '@/components/admin/inbox/PatientPanel'
 import { UnsentDecisionReply } from '@/components/admin/inbox/UnsentDecisionReply'
+import { listLinkedCloses } from '@/db/close-links'
 import { agentPause } from '@/db/email-agent-pause'
 import { listKnowledgeGaps } from '@/db/knowledge-gaps'
 import { loadPatientPanel, type PatientPanel as Panel } from '@/db/patient-panel'
@@ -20,7 +21,7 @@ import {
   listReplacedDrafts,
 } from '@/db/support-cases'
 import { notesFor } from '@/components/admin/inbox/notes'
-import type { ReplacedDraft } from '@/db/types'
+import type { CloseLink, ReplacedDraft } from '@/db/types'
 import { moveCase, resolveGap } from '@/app/admin/cases/actions'
 import { requireAdminSession } from '@/lib/admin-session'
 import { formatInstantET, instantOf } from '@/lib/dates'
@@ -49,13 +50,14 @@ export default async function SupportCasePage({ params }: { params: Promise<{ id
   const { id } = await params
   const supportCase = await findSupportCase(id)
   if (!supportCase) notFound()
-  const [messages, requests, gaps, panel, replaced, pause] = await Promise.all([
+  const [messages, requests, gaps, panel, replaced, pause, links] = await Promise.all([
     listCaseMessages(id),
     listCaseChangeRequests(id),
     listKnowledgeGaps(),
     loadPatientPanel(supportCase.patientEmail, supportCase.submissionId),
     listReplacedDrafts(id),
     agentPause(),
+    listLinkedCloses(id),
   ])
   const undecided = requests.filter((r) => isUndecided(r.status))
   const decided = requests.filter((r) => !undecided.includes(r))
@@ -89,6 +91,9 @@ export default async function SupportCasePage({ params }: { params: Promise<{ id
           agent&apos;s suggestion.
         </p>
       )}
+      {links.map((link) => (
+        <LinkedCloseNote key={link.id} link={link} />
+      ))}
       <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <h1 className="text-foreground truncate text-2xl font-bold">
@@ -276,4 +281,31 @@ function otherTickets(panel: Panel, caseId: string): OtherTicket[] {
       label: `Text ticket (${SMS_STATUS_LABELS[ticket.status].toLowerCase()}), ${formatInstantET(instantOf(ticket.createdAt), { includeYear: false })}`,
     })),
   ]
+}
+
+function LinkedCloseNote({ link }: { link: CloseLink }) {
+  if (!link.targetId) return null
+  const ticket = (
+    <Link href={`/admin/support/${link.targetId}`} className="underline">
+      text ticket {link.targetId.slice(0, 8)}
+    </Link>
+  )
+  const evidence = `matched on ${link.matchedOn?.toLowerCase() ?? 'unknown'}, ${link.sameRequest ?? '?'}% sure`
+  return (
+    <p
+      data-linked-close
+      className="mb-4 rounded-md border border-amber-300 bg-amber-50 p-2 text-sm text-amber-900"
+    >
+      {link.outcome === 'LINKED' ? (
+        <>
+          Closed automatically because {ticket} closed about the same request ({evidence}). Reopen
+          it if this is wrong.
+        </>
+      ) : (
+        <>
+          Closing this case also closed {ticket} about the same request ({evidence}).
+        </>
+      )}
+    </p>
+  )
 }

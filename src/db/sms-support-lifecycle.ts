@@ -164,6 +164,14 @@ function closedByAdmin(_input: Stamped): Patch<TicketWritten> {
   }
 }
 
+function closedLinked(input: Summary): Patch<TicketWritten> {
+  return {
+    status: SMS_SUPPORT_STATUS.CLOSED,
+    state: SMS_SUPPORT_STATE.CLOSED,
+    adminSummary: input.adminSummary,
+  }
+}
+
 function returnedToCsr(_input: Stamped): Patch<TicketWritten> {
   return {
     status: SMS_SUPPORT_STATUS.NEEDS_CSR,
@@ -227,6 +235,7 @@ const tickets = {
   adminReplied: { from: EVERY_TICKET_STATUS, write: adminReply },
   adminReplyFailed: { from: EVERY_TICKET_STATUS, write: adminReplyFailure },
   closeByAdmin: { from: EVERY_TICKET_STATUS, write: closedByAdmin },
+  closeLinked: { from: CONVERSING, write: closedLinked },
   returnToCsr: { from: EVERY_TICKET_STATUS, write: returnedToCsr },
   retryAutomation: {
     from: [SMS_SUPPORT_STATUS.NEEDS_CSR],

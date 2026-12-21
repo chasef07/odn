@@ -6,6 +6,7 @@ import {
   markGmailAgentSince,
   saveGmailHistoryId,
 } from '@/db/support-email'
+import { judgeSameRequest, syncClosedRequests, type SyncSummary } from '@/lib/close-sync'
 import { deliverApprovalEmail } from '@/lib/email'
 import { liveDeps } from '@/lib/email-agent/pipeline'
 import {
@@ -116,6 +117,7 @@ export async function GET(request: NextRequest) {
     const now = () => new Date()
     const result = await pollMailbox(gmail, account.mailbox, agent, now())
     let imported: ImportSummary | null = null
+    let closeSync: SyncSummary | null = null
     if (agent) {
       imported = await importPendingEmails({
         gmail,
@@ -124,8 +126,16 @@ export async function GET(request: NextRequest) {
         workflow: liveDeps({ sendPatientEmail: deliverApprovalEmail }),
         now,
       })
+      closeSync = await syncClosedRequests({ now, judge: judgeSameRequest })
     }
-    return NextResponse.json({ success: true, enabled: true, agent, ...result, imported })
+    return NextResponse.json({
+      success: true,
+      enabled: true,
+      agent,
+      ...result,
+      imported,
+      closeSync,
+    })
   } catch (error) {
     console.error('Gmail poll failed:', error)
     return NextResponse.json({ success: false, error: 'Gmail poll failed' }, { status: 500 })

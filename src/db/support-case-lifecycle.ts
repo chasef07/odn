@@ -573,6 +573,29 @@ export async function closeCase(
   })
 }
 
+export type LinkedCloseRefusal = Refusal<SupportCaseStatus> | { readonly reason: 'waiting' }
+
+export async function closeLinkedCase(
+  caseId: string,
+  input: Stamped & { readonly by: string }
+): Promise<
+  | { readonly ok: true; readonly value: SupportCase }
+  | { readonly ok: false; readonly refusal: LinkedCloseRefusal }
+> {
+  return db.transaction(async (tx) => {
+    const live = await lockCase(caseId, tx)
+    if (!live) return { ok: false, refusal: { reason: 'missing' } }
+    if (!cases.close.from.some((status) => status === live.status)) {
+      return { ok: false, refusal: { reason: 'status', status: live.status } }
+    }
+    if (holdsDecisionReply(live) || (await hasUndecided(caseId, tx))) {
+      return { ok: false, refusal: { reason: 'waiting' } }
+    }
+    await replaceDraft(caseId, null, { at: input.at, reason: 'CLOSED', by: input.by, tx })
+    return transitionCase('close', caseId, { at: input.at }, tx)
+  })
+}
+
 function unwritable(
   live: Pick<SupportCase, 'status' | 'draftTemplateId'> | null
 ): Refusal<SupportCaseStatus> | null {

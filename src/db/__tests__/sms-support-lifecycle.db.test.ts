@@ -42,6 +42,8 @@ const OTHER_PHONE = '+15550000000'
 const T0 = new Date('2026-06-16T12:00:00.000Z')
 const AT = new Date('2026-06-16T12:30:00.000Z')
 const SUMMARY = 'Change birthday to 1990-01-01'
+const LINKED_SUMMARY =
+  'Closed with email case case-1: the same request (matched on email, 92% sure).'
 const dobPayload = {
   kind: 'UPDATE_DOB_REISSUE_NOTE',
   category: 'CHANGE_DOB',
@@ -175,6 +177,7 @@ const ticketInputs: { [K in TicketTransition]: TicketInput<K> } = {
   adminReplied: { at: AT },
   adminReplyFailed: { at: AT, failureReason: 'Admin SMS reply failed: timeout' },
   closeByAdmin: { at: AT },
+  closeLinked: { at: AT, adminSummary: LINKED_SUMMARY },
   returnToCsr: { at: AT },
   retryAutomation: { at: AT, summary: SUMMARY },
   automationFailed: { at: AT, failureReason: 'Resend timeout' },
@@ -250,6 +253,12 @@ const ticketWrites: { [K in TicketTransition]: Partial<SmsSupportTicket> } = {
     state: SMS_SUPPORT_STATE.CLOSED,
     closedAt: AT,
   },
+  closeLinked: {
+    status: SMS_SUPPORT_STATUS.CLOSED,
+    state: SMS_SUPPORT_STATE.CLOSED,
+    adminSummary: LINKED_SUMMARY,
+    closedAt: AT,
+  },
   returnToCsr: { ...csrReview, closedAt: null },
   retryAutomation: {
     status: SMS_SUPPORT_STATUS.RUNNING_AUTOMATION,
@@ -306,6 +315,13 @@ const ticketAdmission: { [K in TicketTransition]: Admission } = {
   adminReplied: everyStatus,
   adminReplyFailed: everyStatus,
   closeByAdmin: everyStatus,
+  closeLinked: {
+    statuses: [
+      SMS_SUPPORT_STATUS.OPEN,
+      SMS_SUPPORT_STATUS.WAITING_CUSTOMER,
+      SMS_SUPPORT_STATUS.NEEDS_CSR,
+    ],
+  },
   returnToCsr: everyStatus,
   retryAutomation: {
     statuses: [SMS_SUPPORT_STATUS.NEEDS_CSR],
