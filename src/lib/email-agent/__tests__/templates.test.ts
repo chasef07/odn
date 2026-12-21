@@ -63,6 +63,13 @@ describe('templates', () => {
     )
   })
 
+  it("thanks the patient for an answer in Kyle's words", () => {
+    expect(renderTemplate('queued_maybe_reply').text).toBe(
+      `Hello,\n\nThank you for your email. The doctor will get back to you as soon as possible.\n\n${SIGNATURE_EN}`
+    )
+    expect(TEMPLATES.info_received.body).toBe(TEMPLATES.queued_maybe_reply.body)
+  })
+
   it('fills slots and refuses a missing one', () => {
     expect(renderTemplate('maybe_repeat', { question: 'Q?' }).text).toContain(
       "Here's what we asked:\n\nQ?\n\n"

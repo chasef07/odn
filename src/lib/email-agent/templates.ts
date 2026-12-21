@@ -129,7 +129,7 @@ export const TEMPLATES = {
     status: DRAFT,
   },
   queued_maybe_reply: {
-    body: "Thank you for your answer. We've added it to your request, and the doctor will continue reviewing it. We'll email you once the doctor has reviewed it.",
+    body: 'Thank you for your email. The doctor will get back to you as soon as possible.',
     status: DRAFT,
   },
   queued_form: {
@@ -209,7 +209,7 @@ export const TEMPLATES = {
     status: DRAFT,
   },
   info_received: {
-    body: "Thank you for your answer. We've passed it to the doctor, who will continue reviewing your request. We'll email you once the doctor has reviewed it.",
+    body: 'Thank you for your email. The doctor will get back to you as soon as possible.',
     status: DRAFT,
   },
   decision_needs_info: {
