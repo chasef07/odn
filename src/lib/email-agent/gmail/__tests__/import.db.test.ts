@@ -2,11 +2,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createVerifiedUser } from '@/db/auth'
 import { setAgentPause } from '@/db/email-agent-pause'
 import { claimGmailSend, listCaseGmailSends } from '@/db/gmail-sends'
-import { listCaseMessages, findSupportCase } from '@/db/support-cases'
+import { listCaseChangeRequests, listCaseMessages, findSupportCase } from '@/db/support-cases'
 import { closeCase, openSupportCase } from '@/db/support-case-lifecycle'
 import { claimPendingEmails, findSupportEmail } from '@/db/support-email'
 import { INTENT_TAGS, type IntentTag } from '@/lib/email-agent/classify'
 import { NO_DETAILS } from '@/lib/email-agent/extract-request'
+import { parseDateOnly } from '@/lib/dates'
 import { GmailSendRejected, type GmailClient, type GmailEmail, type GmailReply } from '@/lib/gmail'
 import { liveDeps } from '../../pipeline'
 import { PLAYGROUND_PATIENTS } from '../../scenarios/fixtures'
@@ -274,6 +275,65 @@ describe('importPendingEmails', () => {
     expect(gmail.sent).toHaveLength(1)
     expect(gmail.markedRead).toEqual(['thread_1'])
   })
+
+  it.each([
+    [
+      'change_dob' as const,
+      { newDateOfBirth: parseDateOnly('1991-01-15') },
+      { dateOfBirth: '1991-01-15', guardian: null },
+      'Patient asked to correct the date of birth on their note',
+    ],
+    [
+      'change_purpose' as const,
+      { newPurpose: 'school' as const },
+      { notePurpose: 'school' },
+      'Patient asked to change the purpose of their note',
+    ],
+  ])(
+    'sends the patient nothing on %s and queues the change for owner approval',
+    async (tag, correction, proposed, summary) => {
+      const reissueNote = vi.fn<WorkflowDeps['reissueNote']>()
+      const extractCorrection = vi.fn<WorkflowDeps['extractCorrection']>(async () => ({
+        newDateOfBirth: null,
+        newPurpose: null,
+        correctedFirstName: null,
+        correctedLastName: null,
+        guardianFirstName: null,
+        guardianLastName: null,
+        guardianDateOfBirth: null,
+        ...correction,
+      }))
+      deps = { ...deps, workflow: { ...workflow(), reissueNote, extractCorrection } }
+      models.classifyIntent.mockResolvedValueOnce(verdict(tag))
+      await receive(
+        email('fix', {
+          fromAddress: PLAYGROUND_PATIENTS.approved.email,
+          subject: 'Fix my note',
+          bodyText: 'Please fix my note.',
+        })
+      )
+
+      expect(await importPendingEmails(deps)).toMatchObject({ imported: 1, sent: 0 })
+
+      const caseId = await caseOf('fix')
+      expect(await findSupportCase(caseId)).toMatchObject({
+        status: 'WAITING_DOCTOR',
+        draftTemplateId: 'queued_review',
+      })
+      expect(await listCaseChangeRequests(caseId)).toEqual([
+        expect.objectContaining({
+          kind: 'REVIEW',
+          status: 'PENDING',
+          proposed,
+          summary,
+          reason: 'change needs owner approval',
+        }),
+      ])
+      expect(await listCaseGmailSends(caseId)).toEqual([])
+      expect(gmail.sent).toEqual([])
+      expect(reissueNote).not.toHaveBeenCalled()
+    }
+  )
 
   it('never imports the same Gmail message twice', async () => {
     await receive(email('m1'))
