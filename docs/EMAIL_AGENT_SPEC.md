@@ -169,7 +169,7 @@ Between midnight and 7am ET (`isAfterHoursET` in `src/lib/dates.ts`) every reply
 
 Every Gmail reply carries a plain text part and an HTML part in Tahoma that keeps the same lines: one blank line between paragraphs, none inside one (`replyMime` in `src/lib/gmail.ts`). Replies to the patient speak as customer service: the `decision_` templates never say the doctor reviewed the message, and Jason's typed answer is sent as he wrote it.
 
-A closed case reopens only when the patient asks for something, such as "still waiting" or a new request. When the decision model reads the new message as only a thank-you or an acknowledgement (`ACKNOWLEDGEMENT_QUESTION`, at or above `ACKNOWLEDGES_THRESHOLD` in `src/lib/email-agent/pipeline.ts`), the message is recorded, nothing is sent, and the case stays closed.
+A message that is only a thank-you or an acknowledgement asks for nothing, on any case, including one where a team member wrote last (decided 2026-12-21, after thank-yous to Jason's replies kept landing in Flagged). When the decision model reads it that way (`ACKNOWLEDGEMENT_QUESTION`, at or above `ACKNOWLEDGES_THRESHOLD` in `src/lib/email-agent/pipeline.ts`), the message is recorded, nothing is sent and nothing is flagged: an open case closes, a closed case stays closed, and a case waiting on the doctor, the patient or a team member is left as it is. The check is skipped when we are waiting for the patient's answer to a question, so a bare "yes, thanks" is still read as the answer. A real request inside the message, such as "thanks, but still waiting", is handled as usual and reopens a closed case.
 
 ## 4. Request catalog
 

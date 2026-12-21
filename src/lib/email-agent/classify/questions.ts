@@ -117,7 +117,7 @@ export const EMPTY_REPLY_QUESTIONS: readonly NoulQuestion[] = [
 
 export const ACKNOWLEDGEMENT_QUESTION: NoulQuestion = {
   type: 'noul',
-  instructions: `${THREAD_CONTEXT} Our team already resolved this thread and closed it. Does the patient's newest message only thank us, acknowledge our reply, or say goodbye, and ask for nothing? Answer no if it asks a question, says they are still waiting, reports a problem, or makes any request.`,
+  instructions: `${THREAD_CONTEXT} Does the patient's newest message only thank us, acknowledge our reply, or say goodbye, and ask for nothing? Answer no if it asks a question, says they are still waiting, reports a problem, makes any request, or gives information we asked for or that our team needs.`,
 }
 
 export const STATES_REFUND_REASON_QUESTION: NoulQuestion = {

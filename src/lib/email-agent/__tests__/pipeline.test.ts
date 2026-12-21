@@ -304,17 +304,151 @@ describe('processEmail: a message on a closed case', () => {
     expect(deps.classifyIntent).toHaveBeenCalledOnce()
   })
 
-  it('asks the decision model only on a closed case, and checks safety first', async () => {
+  it('checks safety before asking whether the message only thanks us', async () => {
     const deps = fakeDeps({ emergency: EMERGENCY_THRESHOLD })
     deps.acknowledgesOnly.mockResolvedValue(1)
 
     const emergency = await processEmail(closed, deps, live)
     expect(emergency.toJason).toEqual({ reason: 'emergency' })
     expect(deps.acknowledgesOnly).not.toHaveBeenCalled()
+  })
+})
 
-    const open = fakeDeps({ rows: { email: [] } })
-    await processEmail(EMAIL, open, live)
-    expect(open.acknowledgesOnly).not.toHaveBeenCalled()
+describe('processEmail: a thank-you asks for nothing', () => {
+  const THANKS: InboundEmail = { ...EMAIL, subject: 'Re: Your note', bodyText: 'Ok, thank you!' }
+  const pending = { kind: 'DATES' as const, proposed: {}, status: 'PENDING' as const }
+  const queuedReply = renderTemplate('queued_dates').text
+
+  function thanking() {
+    const deps = fakeDeps({ rows: { email: [submission()] } })
+    deps.acknowledgesOnly.mockResolvedValue(ACKNOWLEDGES_THRESHOLD)
+    return deps
+  }
+
+  function quiet(outcome: Awaited<ReturnType<typeof processEmail>>) {
+    expect(outcome.reply).toBeNull()
+    expect(outcome.toJason).toBeNull()
+    expect(outcome.queue).toBeNull()
+    expect(outcome.actions).toEqual([])
+    expect(outcome.patientCase).toEqual({ status: 'CLOSED' })
+  }
+
+  it('sends nothing, and no request_pending, when a request is already with the doctor', async () => {
+    const deps = thanking()
+    const email: InboundEmail = {
+      ...THANKS,
+      history: [
+        { from: 'patient', text: 'Subject: Dates\n\nPlease change them.', sentAt: IN_HOURS },
+        { from: 'us', text: queuedReply, sentAt: IN_HOURS },
+      ],
+      requests: [pending],
+      caseState: {
+        status: 'WAITING_DOCTOR',
+        tag: 'dates_wrong',
+        lastReply: 'queued_dates',
+        clarified: false,
+      },
+    }
+    quiet(await processEmail(email, deps, live))
+    expect(deps.classifyIntent).not.toHaveBeenCalled()
+  })
+
+  it('does not repeat the doctor question once the answer to it is queued', async () => {
+    const deps = thanking()
+    const maybe = {
+      ...submission({
+        status: 'MAYBE',
+        maybeReason: 'MORE_INFO_NEEDED',
+        maybeEmailSentAt: instantOf(at('2026-12-05T15:00:00.000Z')),
+      }),
+      reviewedAt: null,
+      approvalEmailSentAt: null,
+      denialEmailSentAt: null,
+      refundedAt: null,
+    }
+    deps.loadSnapshot.mockResolvedValue({ email: SENDER, orders: [maybe], openCases: [] })
+    const email: InboundEmail = {
+      ...THANKS,
+      history: [{ from: 'us', text: renderTemplate('queued_maybe_reply').text, sentAt: IN_HOURS }],
+      requests: [{ kind: 'MAYBE_REPLY', proposed: {}, status: 'PENDING' }],
+      caseState: {
+        status: 'WAITING_DOCTOR',
+        tag: 'maybe_reply',
+        lastReply: 'queued_maybe_reply',
+        clarified: false,
+      },
+    }
+    quiet(await processEmail(email, deps, live))
+  })
+
+  it('sends nothing for a thank-you that starts a thread or follows a team member', async () => {
+    quiet(await processEmail(THANKS, thanking(), live))
+    const afterJason: InboundEmail = {
+      ...THANKS,
+      history: [{ from: 'team', text: 'Here is your updated note. Jason', sentAt: IN_HOURS }],
+      caseState: { status: 'NEEDS_HUMAN', tag: null, lastReply: null, clarified: false },
+    }
+    quiet(await processEmail(afterJason, thanking(), live))
+  })
+
+  it('handles the message as usual when it asks for something', async () => {
+    const deps = thanking()
+    deps.acknowledgesOnly.mockResolvedValue(ACKNOWLEDGES_THRESHOLD - 0.01)
+    const outcome = await processEmail(
+      { ...THANKS, bodyText: 'Thanks, but can you resend it?' },
+      deps,
+      live
+    )
+    expect(outcome.reply?.templateId).toBe('note_resent')
+  })
+
+  it('reads a short reply as an answer while we wait on the patient', async () => {
+    const asked = thanking()
+    const waiting: InboundEmail = {
+      ...THANKS,
+      bodyText: 'Ok',
+      caseState: {
+        status: 'WAITING_PATIENT',
+        tag: 'note_status',
+        lastReply: 'ask_reference',
+        clarified: false,
+      },
+    }
+    await processEmail(waiting, asked, live)
+    expect(asked.acknowledgesOnly).not.toHaveBeenCalled()
+
+    const moreInfo = thanking()
+    const answered = await processEmail(
+      { ...THANKS, requests: [{ ...pending, status: 'NEEDS_INFO' }] },
+      moreInfo,
+      live
+    )
+    expect(moreInfo.acknowledgesOnly).not.toHaveBeenCalled()
+    expect(answered.reply?.templateId).toBe('info_received')
+  })
+
+  it('still repeats the doctor question when the thank-you leaves it unanswered', async () => {
+    const deps = thanking()
+    const maybe = {
+      ...submission({
+        status: 'MAYBE',
+        maybeReason: 'MORE_INFO_NEEDED',
+        maybeEmailSentAt: instantOf(at('2026-12-05T15:00:00.000Z')),
+      }),
+      reviewedAt: null,
+      approvalEmailSentAt: null,
+      denialEmailSentAt: null,
+      refundedAt: null,
+    }
+    deps.loadSnapshot.mockResolvedValue({ email: SENDER, orders: [maybe], openCases: [] })
+    deps.findSubmissions.mockResolvedValue([maybe])
+    deps.emptyReply.mockResolvedValue(0.9)
+    const outcome = await processEmail(THANKS, deps, {
+      ...live,
+      gate: { ...GATE, enabled: [...GATE.enabled, 'maybe_reply'] },
+    })
+    expect(deps.acknowledgesOnly).not.toHaveBeenCalled()
+    expect(outcome.reply?.templateId).toBe('maybe_repeat')
   })
 })
 

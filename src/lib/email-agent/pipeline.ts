@@ -169,7 +169,7 @@ const NO_RESTRICTIONS_TAGS: readonly IntentTag[] = [
 type Decided = Omit<Outcome, 'queue' | 'patientCase' | 'knowledgeGap' | 'snapshot'> & {
   queue?: QueueRequest | null
   knowledgeGap?: KnowledgeGap | null
-  staysClosed?: boolean
+  asksNothing?: boolean
 }
 
 export type ProcessOptions = {
@@ -201,6 +201,18 @@ function asksMaybeQuestion(email: InboundEmail): boolean {
   return newest.maybeEmailSentAt !== null || email.lastSystemEmail === 'maybe'
 }
 
+function awaitsAnswer(email: InboundEmail): boolean {
+  if (email.caseState?.status === 'WAITING_PATIENT') return true
+  const requests = email.requests ?? []
+  if (requests.some((request) => request.status === 'NEEDS_INFO')) return true
+  const answered =
+    requests.some((request) => request.kind === 'MAYBE_REPLY' && request.status === 'PENDING') ||
+    (email.snapshot?.openCases ?? []).some((open) =>
+      open.openRequests.some((request) => request.kind === 'MAYBE_REPLY')
+    )
+  return asksMaybeQuestion(email) && !answered
+}
+
 function withMaybeQuestion(email: InboundEmail): InboundEmail {
   const order = sentMaybe(email)
   const history = email.history ?? []
@@ -217,7 +229,7 @@ function withMaybeQuestion(email: InboundEmail): InboundEmail {
   return { ...email, history: [asked, ...history] }
 }
 
-function handOff(email: InboundEmail, { staysClosed, ...decided }: Decided): Outcome {
+function handOff(email: InboundEmail, { asksNothing, ...decided }: Decided): Outcome {
   const tag = decided.workflow?.tag ?? decided.intent?.tag ?? null
   const queue =
     decided.queue ?? (decided.toJason ? review(email, decided.toJason.reason, tag) : null)
@@ -226,7 +238,7 @@ function handOff(email: InboundEmail, { staysClosed, ...decided }: Decided): Out
     queue,
     knowledgeGap: decided.knowledgeGap ?? null,
     snapshot: email.snapshot ?? null,
-    patientCase: { status: staysClosed ? 'CLOSED' : caseStatus(decided, queue) },
+    patientCase: { status: asksNothing ? 'CLOSED' : caseStatus(decided, queue) },
   }
 }
 
@@ -335,11 +347,8 @@ async function decide(
     }
   }
 
-  if (
-    email.caseState?.status === 'CLOSED' &&
-    (await deps.acknowledgesOnly(email)) >= ACKNOWLEDGES_THRESHOLD
-  ) {
-    return { safety, ...empty, reply: null, toJason: null, staysClosed: true }
+  if (!awaitsAnswer(email) && (await deps.acknowledgesOnly(email)) >= ACKNOWLEDGES_THRESHOLD) {
+    return { safety, ...empty, reply: null, toJason: null, asksNothing: true }
   }
 
   const intent = await deps.classifyIntent(input)
