@@ -203,7 +203,6 @@ export async function POST(request: NextRequest) {
       logger.error('CRITICAL: Payment intent created but update failed', {
         paymentIntentId: paymentIntent.id,
         tempSubmissionId: tempSubmissionId,
-        email: intake.data.email,
       })
 
       const cancelSucceeded = await cancelPaymentIntentWithRetry(paymentIntent.id)

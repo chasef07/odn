@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { runAnalyticsQuery, type AnalyticsResult, type AnalyticsRow } from '@/db/analytics-query'
 import type { GoogleAdsAccount } from '@/lib/env'
 import { searchGoogleAds, type GoogleAdsResult } from '@/lib/google-ads'
+import { logger } from '@/lib/logger'
 import { SERIES_FORMATS } from './chart-format'
 
 const sqlInput = z
@@ -40,11 +41,11 @@ export type ChartResult = Omit<ChartSpec, 'sql'> & { rows: AnalyticsRow[]; trunc
 async function loggedQuery(adminEmail: string, sql: string): Promise<AnalyticsResult> {
   try {
     const result = await runAnalyticsQuery(sql)
-    console.info('admin agent query', { adminEmail, sql, rowCount: result.rows.length })
+    logger.info('admin agent query', { adminEmail, sql, rowCount: result.rows.length })
     return result
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    console.info('admin agent query', { adminEmail, sql, error: message })
+    logger.info('admin agent query', { adminEmail, sql, error: message })
     throw error
   }
 }
@@ -63,7 +64,7 @@ async function loggedGoogleAdsQuery(
   try {
     if (!account) throw new Error('Google Ads is not configured for this environment.')
     const result = await searchGoogleAds(account, query)
-    console.info('admin agent google ads query', {
+    logger.info('admin agent google ads query', {
       adminEmail,
       query,
       rowCount: result.rows.length,
@@ -71,7 +72,7 @@ async function loggedGoogleAdsQuery(
     return result
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
-    console.info('admin agent google ads query', { adminEmail, query, error: message })
+    logger.info('admin agent google ads query', { adminEmail, query, error: message })
     throw error
   }
 }

@@ -118,7 +118,6 @@ export async function POST(request: NextRequest) {
         eventId: event.id,
         paymentIntentId: paymentIntent.id,
         amount: paymentIntent.amount,
-        email: paymentIntent.metadata.email,
         attemptedFallback: !!paymentIntent.metadata?.temporarySubmissionId,
       })
 

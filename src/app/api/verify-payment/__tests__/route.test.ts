@@ -35,13 +35,13 @@ describe('POST /api/verify-payment', () => {
     process.env = originalEnv
   })
 
-  it('verifies a succeeded payment, normalizes and hashes email, and returns JSON', async () => {
+  it('returns only the payment status, amount and currency', async () => {
     mockRetrieve.mockResolvedValue({
       id: 'pi_mock_123',
       status: 'succeeded',
       amount: 2495,
       currency: 'usd',
-      metadata: { email: '  Test@Example.COM ' },
+      metadata: { email: 'synthetic.patient@example.test' },
     })
 
     const request = new NextRequest('http://localhost:3000/api/verify-payment', {
@@ -56,39 +56,11 @@ describe('POST /api/verify-payment', () => {
     expect(response.headers.get('content-type')).toContain('application/json')
     expect(mockRetrieve).toHaveBeenCalledTimes(1)
     expect(mockRetrieve).toHaveBeenCalledWith('pi_mock_123')
-    expect(data).toEqual({
-      status: 'succeeded',
-      amount: 2495,
-      currency: 'usd',
-      email: '  Test@Example.COM ',
-      emailSha256: '973dfe463ec85785f5f95af5ba3906eedb2d931c24e69824a89ea65dba4e813b',
-    })
+    expect(data).toEqual({ status: 'succeeded', amount: 2495, currency: 'usd' })
+    expect(JSON.stringify(data)).not.toContain('example.test')
   })
 
-  it('hashes Gmail addresses after removing periods and plus suffixes', async () => {
-    mockRetrieve.mockResolvedValue({
-      id: 'pi_mock',
-      status: 'succeeded',
-      amount: 2495,
-      currency: 'usd',
-      metadata: { email: 'Jane.Doe+Shopping@googlemail.com' },
-    })
-
-    const request = new NextRequest('http://localhost:3000/api/verify-payment', {
-      method: 'POST',
-      body: JSON.stringify({ paymentIntentId: 'pi_mock' }),
-    })
-
-    const response = await POST(request)
-    const data = await response.json()
-
-    expect(data.email).toBe('Jane.Doe+Shopping@googlemail.com')
-    expect(data.emailSha256).toBe(
-      '338abf9ef1c8793cadc7bcf51ed595338eb727ed9e06ce3d91d566d60b975937'
-    )
-  })
-
-  it('returns null email and currency when metadata or currency is absent', async () => {
+  it('returns null currency when Stripe omits it', async () => {
     mockRetrieve.mockResolvedValue({
       id: 'pi_mock',
       status: 'processing',
@@ -103,13 +75,7 @@ describe('POST /api/verify-payment', () => {
     const response = await POST(request)
     const data = await response.json()
 
-    expect(data).toEqual({
-      status: 'processing',
-      amount: 2999,
-      currency: null,
-      email: null,
-      emailSha256: null,
-    })
+    expect(data).toEqual({ status: 'processing', amount: 2999, currency: null })
   })
 
   it('returns 400 when paymentIntentId is missing or empty', async () => {

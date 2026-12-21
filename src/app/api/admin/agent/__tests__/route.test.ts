@@ -274,11 +274,7 @@ describe('POST /api/admin/agent', () => {
     expect(parts).toContainEqual(
       expect.objectContaining({ type: 'text-delta', delta: 'September beat August.' })
     )
-    expect(console.info).toHaveBeenCalledWith('admin agent query', {
-      adminEmail: 'doctor@example.test',
-      sql: MONTHLY_SQL,
-      rowCount: 2,
-    })
+    expect(console.info).not.toHaveBeenCalled()
     const system = mock.doStreamCalls[0].prompt[0]
     expect(system.role).toBe('system')
     expect(system.content).toContain('Today is 2026-10-20 in America/New_York')
@@ -362,11 +358,7 @@ describe('POST /api/admin/agent', () => {
         output: result,
       })
     )
-    expect(console.info).toHaveBeenCalledWith('admin agent google ads query', {
-      adminEmail: 'doctor@example.test',
-      query,
-      rowCount: 1,
-    })
+    expect(console.info).not.toHaveBeenCalled()
     expect(JSON.stringify(mock.doStreamCalls[1].prompt)).toContain('267209194617')
   })
 
@@ -392,11 +384,7 @@ describe('POST /api/admin/agent', () => {
         errorText: "Google Ads rejected the query: Error in SELECT clause: invalid field name 'x'.",
       })
     )
-    expect(console.info).toHaveBeenCalledWith('admin agent google ads query', {
-      adminEmail: 'doctor@example.test',
-      query: 'select x from campaign',
-      error: "Google Ads rejected the query: Error in SELECT clause: invalid field name 'x'.",
-    })
+    expect(console.info).not.toHaveBeenCalled()
   })
 
   it('streams the Postgres error of a failed query back to the model and the admin', async () => {
@@ -417,10 +405,6 @@ describe('POST /api/admin/agent', () => {
         errorText: 'column "nope" does not exist',
       })
     )
-    expect(console.info).toHaveBeenCalledWith('admin agent query', {
-      adminEmail: 'doctor@example.test',
-      sql: 'select nope from submissions',
-      error: 'column "nope" does not exist',
-    })
+    expect(console.info).not.toHaveBeenCalled()
   })
 })
