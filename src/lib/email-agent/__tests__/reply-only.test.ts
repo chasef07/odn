@@ -1,3 +1,4 @@
+import { wrapEmailBody } from '../templates'
 import { KNOWLEDGE_BASE } from '../knowledge-base'
 import { describe, expect, it, vi } from 'vitest'
 import { NO_DETAILS as NO_REQUEST_DETAILS, type RequestDetails } from '../extract-request'
@@ -231,7 +232,8 @@ describe('accommodations', () => {
   it('sends the not able to include template and waits on the patient', async () => {
     const outcome = await processEmail(EMAIL, fakeDeps('accommodations'), dryRun)
     expect(outcome.reply?.templateId).toBe('not_able_to_include')
-    expect(outcome.reply?.text).toContain('would still like a note or prefer a refund')
+    expect(outcome.reply?.text).toContain('Please let us know if you would still like a note.\n\n')
+    expect(outcome.reply?.text).not.toMatch(/refund/i)
     expect(outcome.patientCase.status).toBe('WAITING_PATIENT')
   })
 })
@@ -517,7 +519,7 @@ describe('general_question', () => {
     const outcome = await processEmail(EMAIL, deps, dryRun)
     expect(outcome.reply?.templateId).toBe('kb_answer')
     expect(outcome.reply?.text).toBe(
-      'Hi there,\n\nYour doctor is licensed in the state you were in.\n\nThank you,\nThe OnlineDoctorNote Team'
+      wrapEmailBody('Your doctor is licensed in the state you were in.')
     )
     expect(outcome.workflow).toEqual({ tag: 'general_question', by: 'model' })
     expect(outcome.toJason).toBeNull()
@@ -622,9 +624,7 @@ describe('general_question', () => {
       dryRun
     )
     expect(outcome.reply?.templateId).toBe('kb_answer')
-    expect(outcome.reply?.text).toBe(
-      'Hola,\n\nTodo se hace en línea.\n\nGracias,\nEl equipo de OnlineDoctorNote'
-    )
+    expect(outcome.reply?.text).toBe(wrapEmailBody('Todo se hace en línea.', 'es'))
   })
 
   it('hands off and records a gap when the writer says it cannot answer', async () => {

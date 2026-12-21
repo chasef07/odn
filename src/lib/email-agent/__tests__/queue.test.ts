@@ -429,7 +429,7 @@ describe('refund', () => {
       { statesRefundReason: 0.1 }
     )
     asks(outcomes[0], 'ask_refund_reason')
-    expect(outcomes[0].reply?.text).toContain('if a refund is made, your note is voided')
+    expect(outcomes[0].reply?.text).toContain('If we issue your refund this will void the note')
     expect(queued(outcomes[1], 'queued_refund_duplicate')).toEqual({
       kind: 'REVIEW',
       submissionId: SUBMISSION_ID,
@@ -540,6 +540,37 @@ describe('maybe_reply', () => {
     expect(queued(outcomes[1], 'queued_maybe_reply')).toMatchObject({
       kind: 'MAYBE_REPLY',
       summary: 'Patient replied: One note, for work.',
+    })
+  })
+
+  it.each([
+    'My employer reimburses me for the visit, and the fever started Monday.',
+    'I do not want a refund. The fever started Monday.',
+    'I know it is non-refundable. The fever started Monday.',
+  ])('passes an answer that only mentions money on to the doctor: %s', async (body) => {
+    const [outcome] = await converse(
+      'maybe_reply',
+      [{ body, details: { maybeAnswerSummary: 'Fever since Monday.' } }],
+      { rows: { email: [maybe] } }
+    )
+    expect(queued(outcome, 'queued_maybe_reply')?.kind).toBe('MAYBE_REPLY')
+  })
+
+  it("queues a refund asked in reply to the doctor's question as a REFUND for Jason", async () => {
+    const [outcome] = await converse(
+      'maybe_reply',
+      [
+        {
+          body: 'I do not want to answer that, please just refund me.',
+          details: { maybeAnswerSummary: 'Patient declines to answer.' },
+        },
+      ],
+      { rows: { email: [maybe] } }
+    )
+    expect(queued(outcome, 'queued_refund')).toMatchObject({
+      kind: 'REFUND',
+      submissionId: SUBMISSION_ID,
+      reason: 'patient asked for a refund',
     })
   })
 
@@ -780,18 +811,64 @@ describe('employer_declined', () => {
     })
   })
 
-  it('turns money back into a REFUND request after the feedback question', async () => {
+  it('asks what the employer said, then confirms the void, then queues the refund for the doctor', async () => {
     const outcomes = await converse('employer_declined', [
       { body: 'Work did not accept it.' },
       { body: 'I just want my money back.', details: { employerNextStep: 'refund' } },
-      {
-        body: 'No longer needed.',
-        details: { employerNextStep: 'refund', refundReason: 'no_longer_needed' },
-      },
+      { body: 'Yes, please go ahead.', details: { employerNextStep: 'refund' } },
     ])
     expect(outcomes[0].reply?.templateId).toBe('employer_feedback')
-    asks(outcomes[1], 'ask_refund_reason')
-    expect(queued(outcomes[2], 'queued_refund')?.kind).toBe('REFUND')
+    asks(outcomes[1], 'refund_confirm_void')
+    expect(queued(outcomes[2], 'queued_refund')).toMatchObject({
+      kind: 'REFUND',
+      proposed: { reason: 'not_accepted' },
+      summary: 'Refund request: their employer or school did not accept the note',
+    })
+  })
+
+  it('hands a reply that does not confirm the void to Jason instead of queueing the refund', async () => {
+    const outcomes = await converse('employer_declined', [
+      {
+        body: 'Work did not accept it. I just want my money back.',
+        details: { employerNextStep: 'refund', employerFeedback: 'no reason given' },
+      },
+      {
+        body: "No, I'll keep the note then.",
+        details: { employerNextStep: 'refund', employerFeedback: 'no reason given' },
+      },
+    ])
+    asks(outcomes[0], 'refund_confirm_void')
+    expect(outcomes[1].toJason).toEqual({ reason: 'refund not confirmed' })
+    expect(outcomes[1].queue?.kind).toBe('REVIEW')
+  })
+
+  it('asks what they said when the patient wants a refund without saying why the note was refused', async () => {
+    const [outcome] = await converse('employer_declined', [
+      {
+        body: 'My job did not accept the note. I need a refund.',
+        details: { employerNextStep: 'refund' },
+      },
+    ])
+    asks(outcome, 'employer_feedback')
+    expect(outcome.reply?.text).toContain(
+      'We are sorry to hear that. Did they provide feedback explaining why? Or do they need additional information? We can certainly issue a refund, but we also want to assist you in getting your note approved, if possible.'
+    )
+  })
+
+  it('confirms the void straight away when the patient says why the note was refused', async () => {
+    const [outcome] = await converse('employer_declined', [
+      {
+        body: 'My job did not accept the note because they need a note from a local clinic. I want a refund.',
+        details: {
+          employerNextStep: 'refund',
+          employerFeedback: 'they need a note from a local clinic',
+        },
+      },
+    ])
+    asks(outcome, 'refund_confirm_void')
+    expect(outcome.reply?.text).toContain(
+      'We are sorry to hear that. Please note that if we issue your refund this will void the note as well and we will not be able to verify it with your employer or school. Please confirm if you would still like to proceed.'
+    )
   })
 })
 

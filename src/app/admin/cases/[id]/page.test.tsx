@@ -11,6 +11,7 @@ const db = vi.hoisted(() => ({
   findSubmissionById: vi.fn(),
   listReplacedDrafts: vi.fn(),
   agentPause: vi.fn(),
+  listLinkedCloses: vi.fn(),
 }))
 
 vi.mock('@/lib/admin-session', () => ({
@@ -39,6 +40,7 @@ vi.mock('@/db/support-cases', () => db)
 vi.mock('@/db/knowledge-gaps', () => ({ listKnowledgeGaps: db.listKnowledgeGaps }))
 vi.mock('@/db/patient-panel', () => ({ loadPatientPanel: db.loadPatientPanel }))
 vi.mock('@/db/email-agent-pause', () => ({ agentPause: db.agentPause }))
+vi.mock('@/db/close-links', () => ({ listLinkedCloses: db.listLinkedCloses }))
 vi.mock('@/db/submissions', () => ({ findSubmissionById: db.findSubmissionById }))
 
 const { default: SupportCasePage } = await import('./page')
@@ -118,6 +120,7 @@ async function render(found: SupportCase = CASE) {
 
 beforeEach(() => {
   vi.clearAllMocks()
+  db.listLinkedCloses.mockResolvedValue([])
   db.listCaseMessages.mockResolvedValue([
     message({}),
     message({
@@ -446,5 +449,57 @@ describe('support case page', () => {
     expect(closed).toContain('Reopen')
     expect(closed).not.toContain('Close case')
     expect(closed).not.toContain('Send reply')
+  })
+})
+
+describe('linked closes', () => {
+  const link = {
+    id: 'l1',
+    sourceChannel: 'EMAIL',
+    sourceId: CASE.id,
+    sourceClosedAt: at,
+    targetId: 'ticket-1234567890',
+    matchedOn: 'PHONE',
+    sameRequest: 92,
+    createdAt: at,
+  } as const
+
+  it('says which text ticket closed this case, and how sure the match was', async () => {
+    db.listLinkedCloses.mockResolvedValue([{ ...link, outcome: 'LINKED' }])
+
+    const page = await render({ ...CASE, status: 'CLOSED', closedAt: at })
+
+    const note = page.querySelector('[data-linked-close]')
+    expect(note?.textContent).toBe(
+      'Closed automatically because text ticket ticket-1 closed about the same request (matched on phone, 92% sure). Reopen it if this is wrong.'
+    )
+    expect(note?.querySelector('a')?.getAttribute('href')).toBe('/admin/support/ticket-1234567890')
+    expect(db.listLinkedCloses).toHaveBeenCalledWith(CASE.id)
+  })
+
+  it('says when the text ticket was only a general request for help', async () => {
+    db.listLinkedCloses.mockResolvedValue([{ ...link, sameRequest: null, outcome: 'LINKED' }])
+
+    const page = await render({ ...CASE, status: 'CLOSED', closedAt: at })
+
+    expect(page.querySelector('[data-linked-close]')?.textContent).toBe(
+      'Closed automatically because text ticket ticket-1 closed about the same request (matched on phone, the text ticket was only a general request for help). Reopen it if this is wrong.'
+    )
+  })
+
+  it('says which text ticket this case closed', async () => {
+    db.listLinkedCloses.mockResolvedValue([{ ...link, outcome: 'CLOSED' }])
+
+    const page = await render({ ...CASE, status: 'CLOSED', closedAt: at })
+
+    expect(page.querySelector('[data-linked-close]')?.textContent).toBe(
+      'Closing this case also closed text ticket ticket-1 about the same request (matched on phone, 92% sure).'
+    )
+  })
+
+  it('shows nothing when no close is linked', async () => {
+    const page = await render()
+
+    expect(page.querySelector('[data-linked-close]')).toBeNull()
   })
 })

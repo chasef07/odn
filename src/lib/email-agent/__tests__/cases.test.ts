@@ -636,7 +636,7 @@ describe('after-hours notice', () => {
     'Thank you for your email. You have reached us outside of our regular business hours. Your message has been received and will be addressed as soon as our team is available.\n\nWe appreciate your patience and understanding.'
 
   function opened(text: string, notice: string): string {
-    return text.replace('Hi there,\n\n', `Hi there,\n\n${notice}\n\n`)
+    return text.replace('Hello,\n\n', `Hello,\n\n${notice}\n\n`)
   }
 
   it('opens a reply the agent sends at 3am ET with the notice and still sends the full answer', async () => {

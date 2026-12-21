@@ -12,7 +12,7 @@ import {
 import type { NoteStatusExtraction } from '../extract'
 import { NO_DETAILS } from '../extract-request'
 import { AGENT_SENDER } from '../senders'
-import { renderTemplate } from '../templates'
+import { renderTemplate, wrapEmailBody } from '../templates'
 import {
   ACKNOWLEDGES_THRESHOLD,
   EMERGENCY_THRESHOLD,
@@ -205,9 +205,7 @@ describe('processEmail: safety, classify, gate', () => {
     const deps = fakeDeps({ intent: verdict('note_status', 0.5) })
     deps.clarify.mockResolvedValue({ question: '¿En qué le podemos ayudar?', language: 'es' })
     const outcome = await processEmail(EMAIL, deps, dryRun)
-    expect(outcome.reply?.text).toBe(
-      'Hola,\n\n¿En qué le podemos ayudar?\n\nGracias,\nEl equipo de OnlineDoctorNote'
-    )
+    expect(outcome.reply?.text).toBe(wrapEmailBody('¿En qué le podemos ayudar?', 'es'))
   })
 
   it('never asks a second clarifying question once the case has had one', async () => {

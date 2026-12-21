@@ -562,3 +562,33 @@ export type ReplacedDraft = {
   reason: ReplacedDraftReason
   replacedBy: string | null
 }
+
+export const CLOSE_CHANNEL = { EMAIL: 'EMAIL', SMS: 'SMS' } as const
+
+export type CloseChannel = (typeof CLOSE_CHANNEL)[keyof typeof CLOSE_CHANNEL]
+
+export const CLOSE_LINK_OUTCOME = {
+  NONE: 'NONE',
+  DIFFERENT: 'DIFFERENT',
+  HELD: 'HELD',
+  CLOSED: 'CLOSED',
+  LINKED: 'LINKED',
+} as const
+
+export type CloseLinkOutcome = (typeof CLOSE_LINK_OUTCOME)[keyof typeof CLOSE_LINK_OUTCOME]
+
+export const CLOSE_MATCH = { EMAIL: 'EMAIL', PHONE: 'PHONE', NAME: 'NAME' } as const
+
+export type CloseMatch = (typeof CLOSE_MATCH)[keyof typeof CLOSE_MATCH]
+
+export type CloseLink = {
+  id: string
+  sourceChannel: CloseChannel
+  sourceId: string
+  sourceClosedAt: Date
+  targetId: string | null
+  outcome: CloseLinkOutcome
+  matchedOn: CloseMatch | null
+  sameRequest: number | null
+  createdAt: Date
+}

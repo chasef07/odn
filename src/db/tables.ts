@@ -9,6 +9,7 @@ import {
   type AgentReplyFlag,
   type EmailAgentPause,
   type ReplacedDraft,
+  type CloseLink,
   type KnowledgeEntryRow,
   type FunnelStepRecord,
   type GmailSend,
@@ -452,6 +453,18 @@ export const replacedDrafts = defineTable<ReplacedDraft>('replaced_drafts', {
   replacedBy: nullable('replaced_by', 'text'),
 })
 
+export const closeLinks = defineTable<CloseLink>('close_links', {
+  id: uuid('id'),
+  sourceChannel: col('source_channel', 'text'),
+  sourceId: col('source_id', 'text'),
+  sourceClosedAt: col('source_closed_at', 'timestamp'),
+  targetId: nullable('target_id', 'text'),
+  outcome: col('outcome', 'text'),
+  matchedOn: nullable('matched_on', 'text'),
+  sameRequest: nullable('same_request', 'int'),
+  createdAt: col('created_at', 'timestamp'),
+})
+
 export const tables = {
   users,
   accounts,
@@ -482,4 +495,5 @@ export const tables = {
   agentReplyFlags,
   emailAgentPause,
   replacedDrafts,
+  closeLinks,
 }

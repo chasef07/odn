@@ -20,13 +20,15 @@ const MENTIONS_REFUND: TemplateId[] = [
   'employer_feedback',
   'school_feedback',
   'not_able_to_include',
+  'refund_confirm_void',
 ]
 
-const REFUND_VOIDS_NOTE: TemplateId[] = [
-  'ask_refund_reason',
-  'queued_refund',
-  'queued_refund_duplicate',
-]
+const CONFIDENTIAL =
+  'CONFIDENTIAL. This message (and any attachments) is intended solely for the use of the intended recipient(s) and may contain information that is privileged, confidential, or proprietary. If you are not an intended recipient, please notify the sender, and then please delete and destroy all copies and attachments, and be advised that any review or dissemination of, or the taking of any action in reliance on, the information contained in or attached to this message is prohibited.'
+const SIGNATURE_EN = `Thank you,\nThe OnlineDoctorNote.com Team\nhello@onlinedoctornote.com\n917-300-8543\n\n${CONFIDENTIAL}`
+const SIGNATURE_ES = `Gracias,\nEl equipo de OnlineDoctorNote.com\nhello@onlinedoctornote.com\n917-300-8543\n\n${CONFIDENTIAL}`
+
+const REFUND_VOIDS_NOTE: TemplateId[] = ['queued_refund', 'queued_refund_duplicate']
 
 function render(id: TemplateId): string {
   return renderTemplate(id, {
@@ -47,9 +49,25 @@ describe('templates', () => {
   it('marks every template as a draft and wraps rendered output in greeting and sign-off', () => {
     for (const template of Object.values(TEMPLATES)) expect(template.status).toBe(DRAFT)
     const text = renderTemplate('note_resent', { email: 'pat@example.com' }).text
-    expect(text.startsWith("Hi there,\n\nWe've resent ")).toBe(true)
+    expect(text.startsWith("Hello,\n\nWe've resent ")).toBe(true)
     expect(text).toContain('to the email address on your request (pat@example.com).')
-    expect(text.endsWith('\n\nThank you,\nThe OnlineDoctorNote Team')).toBe(true)
+    expect(text.endsWith(`\n\n${SIGNATURE_EN}`)).toBe(true)
+    expect(renderTemplate('clarify', { question: 'Q?' }, 'es').text).toBe(
+      `Hola,\n\nQ?\n\n${SIGNATURE_ES}`
+    )
+  })
+
+  it("asks why a refund is wanted in Jason's words, with no example reasons", () => {
+    expect(TEMPLATES.ask_refund_reason.body).toBe(
+      'We are sorry to hear that. Please let us know the reason a refund is needed. If we issue your refund this will void the note as well and we will not be able to verify it with your employer or school.'
+    )
+  })
+
+  it("thanks the patient for an answer in Kyle's words", () => {
+    expect(renderTemplate('queued_maybe_reply').text).toBe(
+      `Hello,\n\nThank you for your email. The doctor will get back to you as soon as possible.\n\n${SIGNATURE_EN}`
+    )
+    expect(TEMPLATES.info_received.body).toBe(TEMPLATES.queued_maybe_reply.body)
   })
 
   it('fills slots and refuses a missing one', () => {
@@ -78,7 +96,7 @@ describe('templates', () => {
     expect(decisions).toHaveLength(7)
     for (const id of decisions) expect(TEMPLATES[id].body, id).not.toMatch(/doctor/i)
     expect(renderTemplate('decision_doctor_answer', { answer: 'We resent your note.' }).text).toBe(
-      'Hi there,\n\nWe resent your note.\n\nThank you,\nThe OnlineDoctorNote Team'
+      `Hello,\n\nWe resent your note.\n\n${SIGNATURE_EN}`
     )
   })
 })
@@ -93,9 +111,9 @@ describe('after-hours notice', () => {
     const reply = renderTemplate('note_resent', { email: 'pat@example.com' })
     const noticed = withAfterHoursNotice(reply, 'answered')
     expect(noticed.templateId).toBe('note_resent')
-    expect(noticed.text).toBe(reply.text.replace('Hi there,\n\n', `Hi there,\n\n${answered}\n\n`))
+    expect(noticed.text).toBe(reply.text.replace('Hello,\n\n', `Hello,\n\n${answered}\n\n`))
     expect(withAfterHoursNotice(renderTemplate('queued_refund'), 'queued').text).toBe(
-      renderTemplate('queued_refund').text.replace('Hi there,\n\n', `Hi there,\n\n${queued}\n\n`)
+      renderTemplate('queued_refund').text.replace('Hello,\n\n', `Hello,\n\n${queued}\n\n`)
     )
   })
 
@@ -105,7 +123,7 @@ describe('after-hours notice', () => {
     expect(text.startsWith('Hola,\n\nGracias por su correo. ')).toBe(true)
     expect(text).toContain('fuera de nuestro horario de atención habitual')
     expect(text).toContain('disponible.\n\nAgradecemos su paciencia y comprensión.\n\n¿Qué')
-    expect(text).toContain('\n\n¿Qué fecha necesita?\n\nGracias,\nEl equipo de OnlineDoctorNote')
+    expect(text).toContain(`\n\n¿Qué fecha necesita?\n\n${SIGNATURE_ES}`)
   })
 
   it('refuses a reply without a greeting instead of guessing where the notice goes', () => {

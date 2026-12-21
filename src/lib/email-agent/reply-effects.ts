@@ -22,6 +22,7 @@ export const REPLY_EFFECT: Record<TemplateId, ReplyEffect> = {
   ask_refund_reason: 'asks',
   employer_feedback: 'asks',
   school_feedback: 'asks',
+  refund_confirm_void: 'asks',
   ask_employer_change: 'asks',
   ask_form_pdf: 'asks',
   queued_extension: 'queues',

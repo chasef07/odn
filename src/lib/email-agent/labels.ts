@@ -57,6 +57,7 @@ export const TEMPLATE_LABELS: Record<TemplateId, string> = {
   ask_refund_reason: 'asked why they want a refund',
   employer_feedback: 'asked what the employer said',
   school_feedback: 'asked what the school said',
+  refund_confirm_void: 'asked them to confirm the refund voids the note',
   queued_refund_duplicate: 'duplicate charge passed to the doctor',
   ask_employer_change: 'asked what needs to change',
   ask_form_pdf: 'asked for the form as a PDF',
@@ -123,6 +124,7 @@ export const REFUND_REASON_LABELS: Record<RefundReason, string> = {
   denied_wants_changes: 'request was denied and they want changes',
   denied_wants_money_back: 'request was denied and they want their money back',
   duplicate_charge: 'charged twice',
+  not_accepted: 'their employer or school did not accept the note',
   other: 'another reason (see their message)',
 }
 

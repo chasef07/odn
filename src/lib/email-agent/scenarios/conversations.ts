@@ -1590,7 +1590,7 @@ export const CONVERSATIONS: Conversation[] = [
           reply: 'kb_answer',
           queue: null,
           status: 'CLOSED',
-          replyStartsWith: 'Hi there,\n\nYou will need to create a new request.',
+          replyStartsWith: 'Hello,\n\nYou will need to create a new request.',
         },
       },
     ],

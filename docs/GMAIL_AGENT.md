@@ -79,6 +79,20 @@ Every minute Cloud Scheduler calls `GET /api/cron/poll-gmail`
      before. A Gmail case while `GMAIL_AGENT_ENABLED` is off is refused, not
      silently recorded.
 
+5. **Close in sync** (`syncClosedRequests` in `src/lib/close-sync.ts`), with the
+   agent on. Each email case or SMS ticket closed in the last 24 hours that no
+   check in `close_links` covers is compared with the other channel's open
+   requests that were opened before it closed and active in the 72 hours before.
+   - **Same patient:** the email, a phone or the first and last name on their
+     orders match (placeholder names never do).
+   - **Same request:** the decision model (`SAME_REQUEST_QUESTION`) must be at
+     least 80% sure. Below that both stay open.
+   - The match closes silently through `closeLinked` in `src/db/close-links.ts`:
+     an SMS ticket only from OPEN, WAITING_CUSTOMER or NEEDS_CSR, an email case
+     only without an undecided request or an unsent decision reply. Both sides
+     get a `close_links` row (match and certainty); the SMS ticket's summary and
+     the email case page say why it closed.
+
 ## Access to set up (Kyle and Jason)
 
 There is no service account key: the org policy

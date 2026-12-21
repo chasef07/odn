@@ -49,10 +49,14 @@ const NEVER = [
   'Write in the language the patient writes in, English or Spanish.',
 ].join(' ')
 
-function answerInstructions(chart: string | null, entries: readonly KnowledgeEntry[]): string {
+export function answerInstructions(
+  chart: string | null,
+  entries: readonly KnowledgeEntry[]
+): string {
   return [
     'You write the body of a support email reply for OnlineDoctorNote, a telehealth service where a doctor issues notes for work, school and travel.',
     "Answer only the patient's newest question, using ONLY the knowledge base entries that directly answer it and the patient's chart below. Do not add any other fact, and do not bring up topics from entries that do not answer the question.",
+    "When an entry speaks of the patient's state, name that state from the patient's chart, for example: licensed in Texas.",
     'List the ids of the entries you used in entryIds. If no entry answers the question, set answerable to false, leave entryIds and reply empty.',
     NEVER,
     'Write plain text in one or two short paragraphs, warm and direct, without a greeting or sign-off.',

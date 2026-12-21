@@ -43,6 +43,7 @@ export const QUEUE_ASKS = [
   'ask_refund_reason',
   'employer_feedback',
   'school_feedback',
+  'refund_confirm_void',
   'ask_employer_change',
   'ask_form_pdf',
 ] as const satisfies readonly TemplateId[]
@@ -324,6 +325,12 @@ function refund(request: Request): WorkflowResult {
 function maybeReply(request: Request): WorkflowResult {
   const notMaybe = requireStatus(request, SubmissionStatus.MAYBE)
   if (notMaybe) return notMaybe
+  if (asksForRefund(request.email.bodyText)) {
+    return refund({
+      ...request,
+      details: { ...request.details, refundReason: request.details.refundReason ?? 'other' },
+    })
+  }
   const summary = request.details.maybeAnswerSummary
   if (summary === null) return repeatMaybeQuestion(request.submission)
   return queue(request, 'queued_maybe_reply', {
@@ -338,12 +345,50 @@ const MAX_ANSWER_QUOTE = 2000
 
 export const ASKS_REFUND = /\b(refund|money back|reimburse)/i
 
+const WANTS_REFUND = /\b(refund|money back)\b/i
+
+const DECLINES_REFUND =
+  /\b(no|don'?t|do not|never)\s+(want|need)?\s*(a|the|my)?\s*(refund|money back)\b|\bno refund\b/i
+
+const CONFIRMS = /\b(yes|yeah|yep|ok(ay)?|sure|confirm(ed)?|go ahead|proceed|that'?s fine)\b/i
+
+const DECLINES = /\b(no(?! problem)|nope|keep|don'?t|do not|never ?mind|cancel|wait)\b/i
+
+function asksForRefund(text: string): boolean {
+  return WANTS_REFUND.test(text) && !DECLINES_REFUND.test(text)
+}
+
+function confirms(text: string): boolean {
+  return CONFIRMS.test(text) && !DECLINES.test(text)
+}
+
 const STATES_CONDITION =
   /\b(diagnos[ie]s|condition|reason for (my|the) absence|why i was (absent|out))\b/i
 
 function patientSaid(email: InboundEmail, words: RegExp): boolean {
   const earlier = (email.history ?? []).filter((m) => m.from === 'patient').map((m) => m.text)
   return [...earlier, email.bodyText].some((text) => words.test(text))
+}
+
+function notAcceptedRefund(
+  request: Request,
+  feedback: 'employer_feedback' | 'school_feedback'
+): WorkflowResult {
+  if (request.details.employerFeedback === null && timesSent(request.email, feedback) === 0) {
+    return ask(request, feedback)
+  }
+  if (timesSent(request.email, 'refund_confirm_void') === 0) {
+    return ask(request, 'refund_confirm_void')
+  }
+  if (!confirms(request.email.bodyText)) return toJason('refund not confirmed')
+  return refund({
+    ...request,
+    details: {
+      ...request.details,
+      refundReason: 'not_accepted',
+      refundDetails: request.details.employerFeedback ?? request.details.refundDetails,
+    },
+  })
 }
 
 function employerDeclined(request: Request): WorkflowResult {
@@ -384,7 +429,7 @@ function employerDeclined(request: Request): WorkflowResult {
         employerFeedback,
       })
     case 'refund':
-      return refund(request)
+      return notAcceptedRefund(request, feedback)
     case 'other_change':
       if (requestedChange === null) return ask(request, 'ask_employer_change')
       return queue(request, 'queued_review', {

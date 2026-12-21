@@ -13,6 +13,7 @@ import { findSupportCase } from '../support-cases'
 import { seedSubmission } from './seed'
 import {
   closeCase,
+  closeLinkedCase,
   decideChangeRequest,
   describeRefusal,
   recordTeamReply,
@@ -1209,6 +1210,119 @@ describe('draft history and decisions', () => {
       })
       expect(await findSupportCase(closed.id)).toEqual(closed)
       expect(await allReplaced()).toEqual([])
+    })
+  })
+
+  describe('closeLinkedCase', () => {
+    async function requestFor(caseId: string, status: ChangeRequestStatus) {
+      await db.affected(
+        sql`${insert(changeRequests, { kind: 'REFUND', submissionId: null, proposed: {}, summary: 'Refund', reason: 'patient asked', caseId, status, createdAt: openedAt })}`
+      )
+    }
+
+    it('keeps the agent draft in history and closes the case', async () => {
+      const found = await draftedCase()
+      const bystander = await draftedCase()
+
+      const closed = await closeLinkedCase(found.id, { at: later, by: 'sms-sync' })
+
+      expect(closed).toEqual({
+        ok: true,
+        value: {
+          ...found,
+          status: 'CLOSED',
+          closedAt: later,
+          draftSubject: null,
+          draftBody: null,
+          draftedAt: null,
+          draftTemplateId: null,
+          updatedAt: later,
+        },
+      })
+      expect(await allReplaced()).toEqual([archived(found.id, 'CLOSED', 'sms-sync')])
+      expect(await findSupportCase(bystander.id)).toEqual(bystander)
+    })
+
+    it.each(['WAITING_DOCTOR', 'NEEDS_HUMAN'] as const)(
+      'leaves a %s case open for the person handling it',
+      async (status) => {
+        const opened = await caseIn(status)
+
+        expect(await closeLinkedCase(opened.id, { at: later, by: 'sms-sync' })).toEqual({
+          ok: false,
+          refusal: { reason: 'waiting' },
+        })
+        expect(await findSupportCase(opened.id)).toEqual(opened)
+      }
+    )
+
+    it.each(['OPEN', 'WAITING_PATIENT'] as const)(
+      'closes a %s case with no undecided request',
+      async (status) => {
+        const opened = await caseIn(status)
+        await requestFor(opened.id, 'APPROVED')
+        await requestFor(opened.id, 'DECLINED')
+
+        expect(await closeLinkedCase(opened.id, { at: later, by: 'sms-sync' })).toMatchObject({
+          ok: true,
+          value: { status: 'CLOSED', closedAt: later },
+        })
+      }
+    )
+
+    it.each(['PENDING', 'NEEDS_INFO'] as const)(
+      'leaves a case open while a request is %s',
+      async (status) => {
+        const opened = await caseIn('WAITING_PATIENT')
+        const other = await caseIn('OPEN')
+        await requestFor(opened.id, status)
+        await requestFor(other.id, status)
+
+        expect(await closeLinkedCase(opened.id, { at: later, by: 'sms-sync' })).toEqual({
+          ok: false,
+          refusal: { reason: 'waiting' },
+        })
+        expect(await findSupportCase(opened.id)).toEqual(opened)
+      }
+    )
+
+    it('closes a case whose undecided request belongs to another case', async () => {
+      const opened = await caseIn('OPEN')
+      const other = await caseIn('OPEN')
+      await requestFor(other.id, 'PENDING')
+
+      expect(await closeLinkedCase(opened.id, { at: later, by: 'sms-sync' })).toMatchObject({
+        ok: true,
+      })
+    })
+
+    it('leaves a case open while it holds an unsent decision reply', async () => {
+      const opened = await caseIn('WAITING_PATIENT')
+      await db.affected(
+        sql`UPDATE support_cases SET ${set(supportCases, { draftSubject: 'Re: Refund', draftBody: 'Refunded.', draftedAt: openedAt, draftTemplateId: 'decision_refund_issued' })} WHERE id = ${opened.id}`
+      )
+      const held = await findSupportCase(opened.id)
+
+      expect(await closeLinkedCase(opened.id, { at: later, by: 'sms-sync' })).toEqual({
+        ok: false,
+        refusal: { reason: 'waiting' },
+      })
+      expect(await findSupportCase(opened.id)).toEqual(held)
+      expect(await allReplaced()).toEqual([])
+    })
+
+    it('refuses a closed case and a missing one', async () => {
+      const closed = await caseIn('CLOSED')
+
+      expect(await closeLinkedCase(closed.id, { at: later, by: 'sms-sync' })).toEqual({
+        ok: false,
+        refusal: { reason: 'status', status: 'CLOSED' },
+      })
+      expect(await closeLinkedCase('missing', { at: later, by: 'sms-sync' })).toEqual({
+        ok: false,
+        refusal: { reason: 'missing' },
+      })
+      expect(await findSupportCase(closed.id)).toEqual(closed)
     })
   })
 
