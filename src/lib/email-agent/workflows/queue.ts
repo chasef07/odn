@@ -60,8 +60,6 @@ type QueuedId =
   | 'queued_review'
   | 'queued_while_reviewing'
 
-export const MAX_ASKS = 2
-
 type Request = {
   tag: QueueTag
   email: InboundEmail
@@ -80,11 +78,14 @@ export async function runQueueRequest(
   details: RequestDetails,
   deps: WorkflowDeps
 ): Promise<WorkflowResult> {
-  const verification = await verifySender(email, identity, deps)
+  const verification = await verifySender(email, identity, deps, tag)
   if (!verification.verified) return verification.result
   const answered = await maybeAnswer(tag, email, details, deps)
   const reasoned = await refundReasonStated(tag, email, verification.submission, answered, deps)
-  return runQueueRequestFor(tag, email, verification.submission, reasoned)
+  return {
+    ...runQueueRequestFor(tag, email, verification.submission, reasoned),
+    submissionId: verification.submission.id,
+  }
 }
 
 export const STATES_REASON_THRESHOLD = 0.5
@@ -101,12 +102,25 @@ async function refundReasonStated(
   details: RequestDetails,
   deps: WorkflowDeps
 ): Promise<RequestDetails> {
-  if (tag !== 'refund' || details.refundReason === null) return details
-  const denied = submission.status === SubmissionStatus.DENIED
-  if (denied && DENIAL_REFUND_REASONS.includes(details.refundReason)) return details
-  if (timesSent(email, 'ask_refund_reason') > 0) return details
-  if ((await deps.statesRefundReason(email)) >= STATES_REASON_THRESHOLD) return details
+  if (tag !== 'refund') return details
+  const stated = details.refundReason
+  if (submission.status === SubmissionStatus.DENIED) {
+    if (DENIAL_REFUND_REASONS.includes(stated)) return details
+    if (stated === null) return { ...details, refundReason: 'denied_wants_money_back' }
+  }
+  if (stated !== null && timesSent(email, 'ask_refund_reason') > 0) return details
+  if ((await deps.statesRefundReason(email)) >= STATES_REASON_THRESHOLD) {
+    return { ...details, refundReason: stated ?? 'other' }
+  }
+  if (reasonInThread(email, submission)) return { ...details, refundReason: stated ?? 'other' }
   return { ...details, refundReason: null }
+}
+
+function reasonInThread(email: InboundEmail, submission: EmailAgentSubmission): boolean {
+  return (
+    submission.status === SubmissionStatus.MAYBE ||
+    (email.history ?? []).some((message) => message.from === 'team')
+  )
 }
 
 export const EMPTY_REPLY_THRESHOLD = 0.5
@@ -207,7 +221,7 @@ function extension(request: Request): WorkflowResult {
   if (notApproved) return notApproved
   const { extensionReason, symptomsContinue, firstDay, lastDay } = request.details
   const current = noteDays(request.submission)
-  const dayToChange = request.details.dayToChange ?? impliedDay(firstDay, lastDay, current)
+  const dayToChange = impliedDay(firstDay, lastDay, current) ?? request.details.dayToChange
 
   if (extensionReason === null) return ask(request, 'ask_extension_reason')
   if (symptomsContinue === null) return ask(request, 'ask_symptoms_continue')
@@ -251,8 +265,10 @@ function dates(request: Request, reason: string, extra: Record<string, unknown>)
   if (notApproved) return notApproved
   const { firstDay, lastDay } = request.details
   const current = noteDays(request.submission)
-  const unchanged = firstDay === current.first && lastDay === current.last
-  if (firstDay === null || lastDay === null || unchanged || !inOrder(firstDay, lastDay)) {
+  if (firstDay === current.first && lastDay === current.last) {
+    return review(request, 'patient gave the dates the note already has')
+  }
+  if (firstDay === null || lastDay === null || !inOrder(firstDay, lastDay)) {
     return ask(request, 'ask_correct_dates')
   }
   return queue(request, 'queued_dates', {
@@ -393,6 +409,16 @@ function form(request: Request): WorkflowResult {
   })
 }
 
+export function handToTeam(
+  tag: QueueTag,
+  email: InboundEmail,
+  submission: EmailAgentSubmission,
+  details: RequestDetails,
+  reason: string
+): WorkflowResult {
+  return review({ tag, email, submission, details }, reason)
+}
+
 function review(request: Request, reason: string): WorkflowResult {
   return queue(request, 'queued_review', {
     kind: 'REVIEW',
@@ -407,8 +433,8 @@ function ask(
   templateId: AskId,
   slots: Record<string, string> = {}
 ): WorkflowResult {
-  if (timesSent(request.email, templateId, slots) >= MAX_ASKS) {
-    return review(request, `no answer after asking ${MAX_ASKS} times (${templateId})`)
+  if (timesSent(request.email, templateId, slots) > 0) {
+    return review(request, `already asked ${templateId} and the answer is still missing`)
   }
   return reply(templateId, slots)
 }

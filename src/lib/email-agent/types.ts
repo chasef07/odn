@@ -87,6 +87,7 @@ export type Outcome = {
   knowledgeGap: KnowledgeGap | null
   snapshot: PatientSnapshot | null
   patientCase: { status: PatientCaseStatus }
+  submissionId?: string
 }
 
 export type SubmissionQuery =
@@ -133,4 +134,4 @@ export type WorkflowDeps = {
 export type Mode = 'dry-run' | 'live'
 
 export type WorkflowResult = Pick<Outcome, 'actions' | 'reply' | 'toJason'> &
-  Partial<Pick<Outcome, 'queue' | 'knowledgeGap'>>
+  Partial<Pick<Outcome, 'queue' | 'knowledgeGap' | 'submissionId'>>

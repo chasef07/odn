@@ -6,14 +6,15 @@ import type { RequestDetails } from '../extract-request'
 import type { InboundEmail, Workflow, WorkflowDeps, WorkflowResult } from '../types'
 import { replyOnly, verifySender } from './note-status'
 import { KNOWLEDGE_BASE } from '../knowledge-base'
-import { noteDays, runQueueRequestFor, runWhileReviewing, underReview } from './queue'
+import { handToTeam, noteDays, runQueueRequestFor, runWhileReviewing, underReview } from './queue'
 import { PAST_DAYS_LIMIT, daysBeforeSubmission, runReplyOnly } from './reply-only'
 
 export type DateTag = (typeof DATE_TAGS)[number]
 
 type DatesResult = WorkflowResult & { workflow: Workflow; extracted: Record<string, unknown> }
 
-const NAMES_ISSUE_DATE = /\b(issue date|date of issue|evaluation|eval date)\b/i
+const NAMES_ISSUE_DATE =
+  /(?<![-\w])(issue date|date of issue|issued on|date issued|evaluation|evaluated|eval date)\b/i
 
 export async function runDates(
   tag: DateTag,
@@ -25,8 +26,9 @@ export async function runDates(
   const asked = details.firstDay !== null || details.lastDay !== null
   const issueDate =
     details.aboutIssueDate === true ||
-    (details.aboutIssueDate === null && NAMES_ISSUE_DATE.test(email.bodyText))
-  if (issueDate && !asked) {
+    (details.aboutIssueDate === null &&
+      NAMES_ISSUE_DATE.test(`${email.subject}\n${email.bodyText}`))
+  if (issueDate && (tag === 'issue_or_eval_date' || !asked)) {
     const result = await runReplyOnly('issue_or_eval_date', email, deps)
     return {
       ...result,
@@ -36,11 +38,17 @@ export async function runDates(
   }
   const identity = await deps.extract(email)
   const extracted = { ...identity, ...details }
-  const verification = await verifySender(email, identity, deps)
+  const verification = await verifySender(email, identity, deps, tag)
   if (!verification.verified) {
     return { ...verification.result, workflow: { tag, by }, extracted }
   }
   const { submission } = verification
+  const submissionId = submission.id
+  if (tag === 'issue_or_eval_date' && details.aboutIssueDate === null && !asked) {
+    const reason = 'issue_or_eval_date, but the message names neither that date nor new dates'
+    const handed = handToTeam('dates_wrong', email, submission, details, reason)
+    return { ...handed, workflow: { tag, by }, extracted, submissionId }
+  }
   const { firstDay } = details
   if (firstDay !== null && daysBeforeSubmission(firstDay, submission) > PAST_DAYS_LIMIT) {
     const reply = replyOnly('cannot_excuse', {
@@ -51,13 +59,14 @@ export async function runDates(
       tag: 'date_over_7_days',
       by: tag === 'date_over_7_days' ? by : 'dates',
     }
-    return { ...reply, workflow: over, extracted }
+    return { ...reply, workflow: over, extracted, submissionId }
   }
   if (underReview(submission)) {
     return {
       ...runWhileReviewing(tag, email, submission, details),
       workflow: { tag: 'dates_wrong', by: tag === 'dates_wrong' ? by : 'dates' },
       extracted,
+      submissionId,
     }
   }
   if (newAbsence(details, submission)) {
@@ -65,11 +74,17 @@ export async function runDates(
       ...replyOnly('kb_answer', { answer: newRequestAnswer() }),
       workflow: { tag: 'general_question', by: 'dates' },
       extracted,
+      submissionId,
     }
   }
   const dated = dateTag(tag, details, submission)
   const workflow: Workflow = { tag: dated, by: dated === tag ? by : 'dates' }
-  return { ...runQueueRequestFor(dated, email, submission, details), workflow, extracted }
+  return {
+    ...runQueueRequestFor(dated, email, submission, details),
+    workflow,
+    extracted,
+    submissionId,
+  }
 }
 
 function newRequestAnswer(): string {

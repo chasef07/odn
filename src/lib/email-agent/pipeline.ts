@@ -45,6 +45,7 @@ import type {
   WorkflowDeps,
 } from './types'
 import { runDates, type DateTag } from './workflows/dates'
+import { guessOrder } from './workflows/match-order'
 import { runNoteStatus, senderAddress } from './workflows/note-status'
 import { REPLY_EFFECT, repliesThat } from './reply-effects'
 import { isQueueTag, runQueueRequest } from './workflows/queue'
@@ -72,7 +73,7 @@ export type {
 
 export const EMERGENCY_THRESHOLD = 0.2
 
-export const ACKNOWLEDGES_THRESHOLD = 0.5
+export const ACKNOWLEDGES_THRESHOLD = 0.8
 
 export const NOTE_NOT_RECEIVED =
   /\b(never|not|didn't|did not|haven't|have not|hasn't|has not)( yet)? (received|receive|gotten|got|get) (my|the|a|any)( doctor'?s)? note\b|\bnote (never|has not|hasn't|did not|didn't) (arrived?|come|came)\b/i
@@ -168,7 +169,7 @@ const NO_RESTRICTIONS_TAGS: readonly IntentTag[] = [
 type Decided = Omit<Outcome, 'queue' | 'patientCase' | 'knowledgeGap' | 'snapshot'> & {
   queue?: QueueRequest | null
   knowledgeGap?: KnowledgeGap | null
-  staysClosed?: boolean
+  asksNothing?: boolean
 }
 
 export type ProcessOptions = {
@@ -200,6 +201,20 @@ function asksMaybeQuestion(email: InboundEmail): boolean {
   return newest.maybeEmailSentAt !== null || email.lastSystemEmail === 'maybe'
 }
 
+function awaitsAnswer(email: InboundEmail): boolean {
+  if (email.caseState?.status === 'WAITING_PATIENT') return true
+  const last = (email.history ?? []).findLast((message) => message.from !== 'patient')
+  if (last?.from === 'team' && last.text.includes('?')) return true
+  const requests = email.requests ?? []
+  if (requests.some((request) => request.status === 'NEEDS_INFO')) return true
+  const answered =
+    requests.some((request) => request.kind === 'MAYBE_REPLY' && request.status === 'PENDING') ||
+    (email.snapshot?.openCases ?? []).some((open) =>
+      open.openRequests.some((request) => request.kind === 'MAYBE_REPLY')
+    )
+  return asksMaybeQuestion(email) && !answered
+}
+
 function withMaybeQuestion(email: InboundEmail): InboundEmail {
   const order = sentMaybe(email)
   const history = email.history ?? []
@@ -216,22 +231,54 @@ function withMaybeQuestion(email: InboundEmail): InboundEmail {
   return { ...email, history: [asked, ...history] }
 }
 
-function handOff(email: InboundEmail, { staysClosed, ...decided }: Decided): Outcome {
-  const queue = decided.queue ?? (decided.toJason ? review(email, decided.toJason.reason) : null)
+function repeatsLastReply(email: InboundEmail, decided: Decided): boolean {
+  if (decided.reply === null || decided.toJason !== null || decided.queue) return false
+  if (decided.actions.length > 0) return false
+  const last = (email.history ?? []).findLast((message) => message.from !== 'patient')
+  return last?.from === 'us' && last.text.includes(decided.reply.text)
+}
+
+function withoutRepeat(email: InboundEmail, decided: Decided): Decided {
+  if (!repeatsLastReply(email, decided)) return decided
+  const reason = `would send ${decided.reply?.templateId} twice in a row`
+  return { ...decided, reply: null, toJason: { reason } }
+}
+
+function handOff(email: InboundEmail, { asksNothing, ...given }: Decided): Outcome {
+  const decided = withoutRepeat(email, given)
+  const tag = decided.workflow?.tag ?? decided.intent?.tag ?? null
+  const queue =
+    decided.queue ??
+    (decided.toJason ? review(email, decided.toJason.reason, tag, decided.submissionId) : null)
   return {
     ...decided,
     queue,
     knowledgeGap: decided.knowledgeGap ?? null,
     snapshot: email.snapshot ?? null,
-    patientCase: { status: staysClosed ? 'CLOSED' : caseStatus(decided, queue) },
+    patientCase: { status: asksNothing ? 'CLOSED' : caseStatus(decided, queue) },
   }
 }
 
-function review(email: InboundEmail, reason: string): QueueRequest {
+export function bestGuessOrder(
+  email: InboundEmail,
+  tag: IntentTag | null,
+  verified?: string
+): Pick<QueueRequest, 'submissionId' | 'proposed'> {
+  if (verified) return { submissionId: verified, proposed: {} }
+  const guess = guessOrder(email.snapshot?.orders ?? [], email, tag)
+  if (!guess) return { submissionId: null, proposed: {} }
+  return { submissionId: guess.order.id, proposed: guess.sure ? {} : { orderGuess: true } }
+}
+
+function review(
+  email: InboundEmail,
+  reason: string,
+  tag: IntentTag | null,
+  verified?: string
+): QueueRequest {
   return {
     kind: 'REVIEW',
-    submissionId: null,
-    proposed: {},
+    ...bestGuessOrder(email, tag, verified),
     summary: email.subject.trim() === '' ? '(no subject)' : email.subject.trim(),
     reason,
   }
@@ -324,11 +371,9 @@ async function decide(
     }
   }
 
-  if (
-    email.caseState?.status === 'CLOSED' &&
-    (await deps.acknowledgesOnly(email)) >= ACKNOWLEDGES_THRESHOLD
-  ) {
-    return { safety, ...empty, reply: null, toJason: null, staysClosed: true }
+  const bare = (email.attachments ?? []).length === 0 && !awaitsAnswer(email)
+  if (bare && (await deps.acknowledgesOnly(email)) >= ACKNOWLEDGES_THRESHOLD) {
+    return { safety, ...empty, reply: null, toJason: null, asksNothing: true }
   }
 
   const intent = await deps.classifyIntent(input)

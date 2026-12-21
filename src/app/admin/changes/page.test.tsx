@@ -103,6 +103,49 @@ describe('Customer support issues', () => {
     )
   })
 
+  it('shows who wrote and the start of their message on each row, and marks a guessed order', async () => {
+    db.listChangeRequests.mockImplementation(async (status: string) =>
+      status === 'PENDING'
+        ? [
+            request('unlinked', { kind: 'REVIEW' }),
+            request('guessed', {
+              kind: 'REVIEW',
+              submissionId: 'sub_1',
+              proposed: { orderGuess: true },
+            }),
+            request('linked', { kind: 'REFUND', submissionId: 'sub_1' }),
+          ]
+        : []
+    )
+    db.findSupportCase.mockImplementation(async (caseId: string) => ({
+      id: caseId,
+      patientEmail: `${caseId}@example.com`,
+    }))
+    db.findSubmissionById.mockResolvedValue({
+      id: 'sub_1',
+      patientFirstName: 'Pat',
+      patientLastName: 'Example',
+    })
+    db.listCaseMessages.mockResolvedValue([
+      { direction: 'INBOUND', body: 'An earlier message.' },
+      { direction: 'INBOUND', body: `Please   fix\nmy dates. ${'x'.repeat(200)}` },
+      { direction: 'OUTBOUND', body: 'We passed it to the doctor.' },
+    ])
+
+    const rows = [...(await render()).querySelectorAll('tbody tr')]
+
+    expect(rows[0].textContent).toContain('case_unlinked@example.com')
+    expect(rows[0].textContent).toContain('No order linked')
+    expect(rows[1].textContent).toContain('Pat Example (best-guess order)')
+    expect(rows[2].textContent).toContain('Pat Example')
+    expect(rows[2].textContent).not.toContain('best-guess')
+    const preview = rows[0].querySelector('[data-preview]')?.textContent ?? ''
+    expect(preview.startsWith('Please fix my dates. xxx')).toBe(true)
+    expect(preview.endsWith('…')).toBe(true)
+    expect(preview).toHaveLength(141)
+    expect(rows[0].textContent).not.toContain('An earlier message.')
+  })
+
   it('lists decided and waiting requests on Activity, without hand-offs or buttons', async () => {
     db.listDecidedChangeRequests.mockResolvedValue([
       request('done', { status: 'APPROVED', decidedBy: 'doc', decidedAt: at }),

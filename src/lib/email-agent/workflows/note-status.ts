@@ -1,28 +1,26 @@
 import type { EmailAgentSubmission } from '@/db/email-agent'
 import { SubmissionStatus } from '@/db/types'
 import { formatDateOnly, instantOf, todayET } from '@/lib/dates'
-import { formatReferenceId } from '@/lib/pdf/generate-pdf'
+import type { IntentTag } from '@/lib/email-agent/classify'
 import { maybeOnlyUpdatesPatient, maybeQuestionText } from '@/lib/maybe-reasons'
 import type { PatientSnapshot } from '@/db/patient-snapshot'
 import { isTeamSender } from '../senders'
 import type { NoteStatusExtraction } from '../extract'
 import { renderTemplate, type Reply } from '../templates'
 import type { ActionRecord, InboundEmail, Mode, WorkflowDeps, WorkflowResult } from '../types'
+import { CHANGES_NOTE_ALONE, pickOrder, referencedOrders, submissionReference } from './match-order'
 
-export const REFERENCE_LENGTH = 8
+export { REFERENCE_LENGTH, submissionReference } from './match-order'
 
 type Lookup =
   | { kind: 'found'; submission: EmailAgentSubmission }
   | { kind: 'several'; submissions: EmailAgentSubmission[] }
+  | { kind: 'named'; submissions: EmailAgentSubmission[] }
   | { kind: 'none'; identityMatchedElsewhere: boolean }
 
 export function senderAddress(from: string): string {
   const bracketed = /<([^<>]+)>\s*$/.exec(from)
   return (bracketed ? bracketed[1] : from).trim().toLowerCase()
-}
-
-export function submissionReference(submissionId: string): string {
-  return formatReferenceId(submissionId, true).slice(0, REFERENCE_LENGTH)
 }
 
 export type Verification =
@@ -31,10 +29,11 @@ export type Verification =
 export async function verifySender(
   email: InboundEmail,
   extracted: NoteStatusExtraction,
-  deps: WorkflowDeps
+  deps: WorkflowDeps,
+  tag: IntentTag
 ): Promise<Verification> {
   const sender = senderAddress(email.from)
-  const lookup = await findSubmission(sender, extracted, deps)
+  const lookup = await findSubmission(email, extracted, deps, tag)
 
   if (lookup.kind === 'none') {
     const reply =
@@ -51,6 +50,7 @@ export async function verifySender(
       },
     }
   }
+  if (lookup.kind === 'named') return { verified: false, result: severalNamed(lookup.submissions) }
   if (lookup.kind === 'several') {
     const reply = renderTemplate('ask_which_submission', {
       submissions: listSubmissions(lookup.submissions),
@@ -64,6 +64,21 @@ export async function verifySender(
     return { verified: false, result: toJason('unverified sender') }
   }
   return { verified: true, submission }
+}
+
+function severalNamed(named: EmailAgentSubmission[]): WorkflowResult {
+  const references = named.map((row) => `#${submissionReference(row.id)}`).join(', ')
+  const reason = `patient named ${named.length} requests: ${references}`
+  return {
+    ...replyOnly('queued_review'),
+    queue: {
+      kind: 'REVIEW',
+      submissionId: named[0].id,
+      proposed: { references },
+      summary: `Patient named ${named.length} requests: ${references}`,
+      reason,
+    },
+  }
 }
 
 function alreadyAsked(email: InboundEmail, reply: Reply): boolean {
@@ -82,10 +97,18 @@ export async function runNoteStatus(
   deps: WorkflowDeps,
   mode: Mode
 ): Promise<WorkflowResult> {
-  const verification = await verifySender(email, extracted, deps)
+  const verification = await verifySender(email, extracted, deps, 'note_status')
   if (!verification.verified) return verification.result
-
   const { submission } = verification
+  return { ...(await answerStatus(email, submission, deps, mode)), submissionId: submission.id }
+}
+
+async function answerStatus(
+  email: InboundEmail,
+  submission: EmailAgentSubmission,
+  deps: WorkflowDeps,
+  mode: Mode
+): Promise<WorkflowResult> {
   switch (submission.status) {
     case SubmissionStatus.APPROVED: {
       const waiting = openItem(email.snapshot)
@@ -103,10 +126,17 @@ export async function runNoteStatus(
 }
 
 async function findSubmission(
-  sender: string,
+  email: InboundEmail,
   extracted: NoteStatusExtraction,
-  deps: WorkflowDeps
+  deps: WorkflowDeps,
+  tag: IntentTag
 ): Promise<Lookup> {
+  const sender = senderAddress(email.from)
+  const byEmail = await deps.findSubmissions({ by: 'email', email: sender })
+  const named = referencedOrders(byEmail, email)
+  if (named.length === 1) return { kind: 'found', submission: named[0] }
+  if (named.length > 1) return { kind: 'named', submissions: named }
+
   if (extracted.reference !== null) {
     const byReference = await deps.findSubmissions({
       by: 'reference',
@@ -118,7 +148,6 @@ async function findSubmission(
     return { kind: 'none', identityMatchedElsewhere: false }
   }
 
-  const byEmail = await deps.findSubmissions({ by: 'email', email: sender })
   const { firstName, lastName, dateOfBirth } = extracted
   const identity =
     firstName !== null && lastName !== null && dateOfBirth !== null
@@ -129,9 +158,11 @@ async function findSubmission(
   if (byEmail.length > 1) {
     if (identity) {
       const ids = new Set((await deps.findSubmissions(identity)).map((row) => row.id))
-      const named = byEmail.filter((row) => ids.has(row.id))
-      if (named.length === 1) return { kind: 'found', submission: named[0] }
+      const identified = byEmail.filter((row) => ids.has(row.id))
+      if (identified.length === 1) return { kind: 'found', submission: identified[0] }
     }
+    const picked = CHANGES_NOTE_ALONE.includes(tag) ? null : pickOrder(byEmail, email, tag)
+    if (picked) return { kind: 'found', submission: picked }
     return { kind: 'several', submissions: byEmail }
   }
 

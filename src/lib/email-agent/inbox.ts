@@ -39,6 +39,7 @@ const HAND_OFF_LABELS: readonly [RegExp, string][] = [
     /^patient already answered .+ and is still not matched$/,
     'Patient answered, but no order matched',
   ],
+  [/^patient named \d+ requests: /, 'Patient named several orders'],
   [/is below its threshold|by less than/, 'Unsure what the patient wants'],
   [/is switched off$/, 'Topic switched off'],
   [/^no workflow$/, 'No workflow for this request'],

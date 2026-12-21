@@ -50,7 +50,7 @@ export async function runReplyOnly(
       return { extracted: { ...details }, ...replyOnly('cannot_modify') }
     case 'accommodations':
       if (NO_RESTRICTIONS.test(email.bodyText)) {
-        return withSubmission(email, deps, details, askNoRestrictions)
+        return withSubmission(tag, email, deps, details, askNoRestrictions)
       }
       if (email.caseState?.lastReply === 'not_able_to_include') {
         return { extracted: { ...details }, ...answerNotAbleToInclude(email.bodyText) }
@@ -59,7 +59,7 @@ export async function runReplyOnly(
     case 'general_question':
       return writeFromKnowledge(email, deps)
     case 'denied_followup':
-      return withSubmission(email, deps, details, restateDenial)
+      return withSubmission(tag, email, deps, details, restateDenial)
     case 'duplicate_submission':
       return checkDuplicate(email, deps, details)
   }
@@ -93,6 +93,7 @@ function askNoRestrictions(submission: EmailAgentSubmission): WorkflowResult {
 }
 
 async function withSubmission(
+  tag: ReplyOnlyTag,
   email: InboundEmail,
   deps: WorkflowDeps,
   details: ReplyDetails,
@@ -100,9 +101,9 @@ async function withSubmission(
 ): Promise<ReplyOnlyResult> {
   const identity = await deps.extract(email)
   const extracted = { ...identity, ...details }
-  const verification = await verifySender(email, identity, deps)
+  const verification = await verifySender(email, identity, deps, tag)
   if (!verification.verified) return { extracted, ...verification.result }
-  return { extracted, ...run(verification.submission) }
+  return { extracted, ...run(verification.submission), submissionId: verification.submission.id }
 }
 
 export function daysBeforeSubmission(day: DateOnly, submission: EmailAgentSubmission): number {
@@ -126,7 +127,9 @@ async function checkDuplicate(
 ): Promise<ReplyOnlyResult> {
   const extracted = { ...details }
   const byEmail = await deps.findSubmissions({ by: 'email', email: senderAddress(email.from) })
-  if (byEmail.length === 0) return withSubmission(email, deps, details, notOnRecord)
+  if (byEmail.length === 0) {
+    return withSubmission('duplicate_submission', email, deps, details, notOnRecord)
+  }
   if (byEmail.length === 1) return { extracted, ...notOnRecord() }
   return { extracted, ...replyOnly('duplicate_check', { submissions: listSubmissions(byEmail) }) }
 }

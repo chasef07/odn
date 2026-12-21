@@ -72,6 +72,7 @@ function row(overrides: Partial<EmailAgentSubmission> = {}): EmailAgentSubmissio
     stripeRefundId: null,
     state: 'CA',
     notePurpose: 'work',
+    patientFirstName: 'Pat',
     createdAt: instantOf(at('2026-12-01T15:00:00.000Z')),
     ...overrides,
   }

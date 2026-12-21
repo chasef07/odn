@@ -16,6 +16,7 @@ import {
   isAfterHoursET,
   inclusiveDayCount,
   instantOf,
+  mentionsDay,
   nextHourET,
   parseDateOnly,
   parseInstant,
@@ -245,5 +246,43 @@ describe('formatElapsed', () => {
 
   it('formats a count of seconds the same way', () => {
     expect(formatSeconds(3 * 3600 + 120)).toBe('3h 2m')
+  })
+})
+
+describe('mentionsDay', () => {
+  const dec19 = day('2026-12-19')
+
+  it.each([
+    'the one from December 19, 2026',
+    'submitted Dec 19',
+    'Dec. 19th please',
+    'on 19 December',
+    'the 19th of December',
+    'paid 12/19',
+    'note for 12/19/2026',
+    'starting 2026-12-19',
+  ])('finds the day in "%s"', (text) => {
+    expect(mentionsDay(text, dec19)).toBe(true)
+  })
+
+  it.each([
+    'December 1',
+    'December 190',
+    'on 12/1',
+    '112/19',
+    '12/190',
+    'the 19th',
+    'November 19',
+    '9 December',
+    '2026-12-190',
+  ])('does not find it in "%s"', (text) => {
+    expect(mentionsDay(text, dec19)).toBe(false)
+  })
+
+  it('reads a single-digit month and day with or without a leading zero', () => {
+    expect(mentionsDay('on 1/5', day('2027-01-05'))).toBe(true)
+    expect(mentionsDay('on 01/05/2027', day('2027-01-05'))).toBe(true)
+    expect(mentionsDay('January 05', day('2027-01-05'))).toBe(true)
+    expect(mentionsDay('on 11/5', day('2027-01-05'))).toBe(false)
   })
 })

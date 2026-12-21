@@ -17,7 +17,7 @@ import type {
 import { recordKnowledgeGap } from '@/db/knowledge-gaps'
 import { isAfterHoursET, parseInstant, type Instant } from '@/lib/dates'
 import { INTENT_TAGS, type GateConfig, type IntentTag } from '@/lib/email-agent/classify'
-import { processEmail } from './pipeline'
+import { bestGuessOrder, processEmail } from './pipeline'
 import { REPLY_EFFECT, stepAfterReply } from './reply-effects'
 import {
   TEMPLATES,
@@ -104,7 +104,13 @@ export async function handleCaseMessage(
 
   const at = deps.now()
   const draft = draftsReply(outcome, existing, opts.drafts !== false, hold)
-  const request = outcome.queue ?? (draft && !hold.paused ? heldReply(message.subject) : null)
+  const order = bestGuessOrder(
+    { ...message, history, ...(outcome.snapshot && { snapshot: outcome.snapshot }) },
+    outcome.workflow?.tag ?? outcome.intent?.tag ?? null,
+    outcome.submissionId
+  )
+  const request =
+    outcome.queue ?? (draft && !hold.paused ? heldReply(message.subject, order) : null)
   const recorded = await recordCaseTurn(
     existing
       ? { caseId: existing.id, seen: { status: existing.status, updatedAt: existing.updatedAt } }
@@ -145,11 +151,13 @@ export async function handleCaseMessage(
 
 const HELD_REPLY_REASON = 'agent reply held for review'
 
-function heldReply(subject: string): QueueRequest {
+function heldReply(
+  subject: string,
+  order: Pick<QueueRequest, 'submissionId' | 'proposed'>
+): QueueRequest {
   return {
     kind: 'REVIEW',
-    submissionId: null,
-    proposed: {},
+    ...order,
     summary: subject.trim() === '' ? '(no subject)' : subject.trim(),
     reason: HELD_REPLY_REASON,
   }
@@ -215,7 +223,9 @@ export function toHistory(messages: SupportCaseMessage[]): HistoryMessage[] {
 }
 
 export function toCaseState(found: SupportCase, messages: SupportCaseMessage[]): CaseState {
-  const last = messages.findLast((message) => message.outcome !== null)?.outcome
+  const last = messages.findLast(
+    (message) => message.outcome !== null && !askedNothing(message.outcome)
+  )?.outcome
   const outcome = isRecord(last) ? last : {}
   const workflow = isRecord(outcome.workflow) ? outcome.workflow.tag : null
   const reply = replyTemplate(outcome)
@@ -225,6 +235,12 @@ export function toCaseState(found: SupportCase, messages: SupportCaseMessage[]):
     lastReply: isTemplateId(reply) ? reply : null,
     clarified: messages.some((message) => replyTemplate(message.outcome) === 'clarify'),
   }
+}
+
+function askedNothing(outcome: unknown): boolean {
+  if (!isRecord(outcome) || !isRecord(outcome.patientCase)) return false
+  const silent = outcome.reply === null && outcome.toJason === null && outcome.queue === null
+  return silent && outcome.patientCase.status === 'CLOSED'
 }
 
 function replyTemplate(outcome: unknown): unknown {

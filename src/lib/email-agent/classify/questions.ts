@@ -117,7 +117,7 @@ export const EMPTY_REPLY_QUESTIONS: readonly NoulQuestion[] = [
 
 export const ACKNOWLEDGEMENT_QUESTION: NoulQuestion = {
   type: 'noul',
-  instructions: `${THREAD_CONTEXT} Our team already resolved this thread and closed it. Does the patient's newest message only thank us, acknowledge our reply, or say goodbye, and ask for nothing? Answer no if it asks a question, says they are still waiting, reports a problem, or makes any request.`,
+  instructions: `${THREAD_CONTEXT} Read only the patient's newest message, the last item in state.messages; earlier messages are context. Is that newest message only a thank-you, an acknowledgement or a goodbye, such as "Ok, thank you.", "Thank you so much!", "Received, thanks" or "Thanks for your help"? Answer yes for those even when the thread before it was about a request. Answer no if the newest message has no words of its own besides a quoted earlier email or a signature, if it says they already sent or told us something, if it sounds unhappy or impatient, if it asks a question, asks us to do anything, says they are still waiting for something, reports a problem, or gives new information such as dates, a reference number, symptoms or a form.`,
 }
 
 export const STATES_REFUND_REASON_QUESTION: NoulQuestion = {

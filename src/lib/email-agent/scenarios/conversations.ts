@@ -112,9 +112,9 @@ export const CONVERSATIONS: Conversation[] = [
         expect: {
           tag: 'note_status',
           actions: [],
-          reply: 'awaiting_review',
-          queue: null,
-          status: 'CLOSED',
+          reply: null,
+          queue: 'REVIEW',
+          status: 'WAITING_DOCTOR',
         },
       },
     ],

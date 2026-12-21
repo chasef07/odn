@@ -488,13 +488,56 @@ describe('recordCaseTurn', () => {
     expect(await allRequests()).toEqual([asked])
   })
 
-  it('records an open case turn as usual when the turn would not reopen a closed one', async () => {
+  it.each(['WAITING_DOCTOR', 'WAITING_PATIENT', 'NEEDS_HUMAN'] as const)(
+    'leaves a %s case as it is when the turn does not reopen it, recording only the message',
+    async (status) => {
+      const waiting = await caseIn(status)
+
+      const recorded = await recordCaseTurn(
+        { caseId: waiting.id },
+        turn({ request: dates, reopen: false })
+      )
+
+      expect(recorded).toEqual({
+        supportCase: waiting,
+        inbound: inboundRow(waiting.id, true),
+        reply: null,
+        drafted: false,
+        request: null,
+        move: { kind: 'held', status },
+      })
+      expect(await findSupportCase(waiting.id)).toEqual(waiting)
+      expect(await allMessages()).toEqual([recorded.inbound])
+      expect(await allRequests()).toEqual([])
+    }
+  )
+
+  it('closes an open case when the turn does not reopen it, recording only the message', async () => {
     const opened = await caseIn('OPEN')
 
     const recorded = await recordCaseTurn({ caseId: opened.id }, turn({ reopen: false }))
 
-    expect(recorded.reply).toMatchObject(replyRow(opened.id))
-    expect(recorded.move).toEqual({ kind: 'moved' })
+    expect(recorded).toMatchObject({
+      supportCase: { id: opened.id, status: 'CLOSED', closedAt: at },
+      inbound: inboundRow(opened.id, true),
+      reply: null,
+      request: null,
+      move: { kind: 'moved' },
+    })
+    expect(await findSupportCase(opened.id)).toEqual(recorded.supportCase)
+    expect(await allMessages()).toEqual([recorded.inbound])
+  })
+
+  it('opens and closes a new case for a first message that does not reopen anything', async () => {
+    const recorded = await recordCaseTurn(
+      { open: { channel: 'EMAIL', patientEmail: 'new.sender@example.com', submissionId: null } },
+      turn({ reopen: false })
+    )
+
+    expect(recorded.supportCase).toMatchObject({ status: 'CLOSED', closedAt: at })
+    expect(recorded.reply).toBeNull()
+    expect(await allMessages()).toEqual([recorded.inbound])
+    expect(await allRequests()).toEqual([])
   })
 
   it('holds a NEEDS_HUMAN case and queues a REVIEW instead of the turn request', async () => {

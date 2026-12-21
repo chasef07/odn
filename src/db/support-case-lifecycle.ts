@@ -401,7 +401,7 @@ function heldReview(turn: CaseTurn, status: SupportCaseStatus): NewChangeRequest
 export async function recordCaseTurn(target: TurnTarget, turn: CaseTurn): Promise<RecordedTurn> {
   return db.transaction(async (tx) => {
     const found = await lockOrOpen(target, turn.at, tx)
-    if (found.status === SUPPORT_CASE_STATUS.CLOSED && !turn.reopen) {
+    if (!turn.reopen) {
       const inbound = await addCaseMessage({
         ...turn.inbound,
         caseId: found.id,
@@ -409,14 +409,13 @@ export async function recordCaseTurn(target: TurnTarget, turn: CaseTurn): Promis
         outcome: turn.outcome,
         writtenBy: null,
       })
-      return {
-        supportCase: found,
-        inbound,
-        reply: null,
-        drafted: false,
-        request: null,
-        move: { kind: 'held', status: found.status },
+      const quiet = { inbound, reply: null, drafted: false, request: null }
+      if (found.status !== SUPPORT_CASE_STATUS.OPEN) {
+        return { ...quiet, supportCase: found, move: { kind: 'held', status: found.status } }
       }
+      const closedCase = await transitionCase('close', found.id, { at: turn.at }, tx)
+      if (!closedCase.ok) throw new Error(`Support case ${found.id} could not be closed`)
+      return { ...quiet, supportCase: closedCase.value, move: { kind: 'moved' } }
     }
     if (holdsDecisionReply(found)) return flagInstead(found, turn, UNSENT_DECISION_REASON, tx)
     if (changedSince(found, target)) return flagInstead(found, turn, CASE_CHANGED_REASON, tx)

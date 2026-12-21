@@ -80,6 +80,7 @@ function submission(overrides: Partial<EmailAgentSubmission> = {}): EmailAgentSu
     firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
     lastDayOff: new Date('2026-12-03T00:00:00.000Z'),
     createdAt: createdAt('2026-12-01T15:00:00.000Z'),
+    patientFirstName: 'Pat',
     ...overrides,
   }
 }
@@ -93,6 +94,7 @@ function fakeDeps(
     answered?: number
     answer?: KnowledgeAnswer
     orders?: EmailAgentSubmission[]
+    reference?: string | null
   } = {}
 ) {
   const knowledge = knowledgeFakes()
@@ -100,7 +102,7 @@ function fakeDeps(
     checkSafety: vi.fn(async () => ({ emergency: 0.01, model: 'telnyx/decision-flash' })),
     classifyIntent: vi.fn(async () => verdict(tag)),
     extract: vi.fn(async () => ({
-      reference: '914645E0',
+      reference: options.reference === undefined ? '914645E0' : options.reference,
       firstName: null,
       lastName: null,
       dateOfBirth: null,
@@ -179,18 +181,49 @@ describe('issue_or_eval_date', () => {
     expect(issue.reply?.templateId).toBe('cannot_modify')
     expect(issue.patientCase.status).toBe('OPEN')
     expect(issueDeps.findSubmissions).not.toHaveBeenCalled()
+  })
 
-    for (const [bodyText, templateId] of [
-      ['What is the evaluation date on my note?', 'cannot_modify'],
-      ['The dates on my note are wrong.', 'ask_correct_dates'],
+  it('answers cannot_modify when the subject or body names the issue or evaluation date', async () => {
+    const given = { firstDay: day('2026-12-02'), lastDay: day('2026-12-03') }
+    for (const [subject, bodyText, request] of [
+      ['My note', 'What is the evaluation date on my note?', {}],
+      ['Evaluation date', 'Can you change this to yesterday?', {}],
+      ['My note', 'It says I was evaluated on the 3rd, it should say the 2nd.', given],
+      ['My note', 'The note was issued on the wrong day, please date it Dec 2.', given],
     ] as const) {
-      const outcome = await processEmail(
-        { ...EMAIL, bodyText },
-        fakeDeps('issue_or_eval_date', { rows: { reference: [submission()] } }),
-        dryRun
-      )
-      expect(outcome.reply?.templateId).toBe(templateId)
+      const deps = fakeDeps('issue_or_eval_date', { request, rows: { reference: [submission()] } })
+      const outcome = await processEmail({ ...EMAIL, subject, bodyText }, deps, dryRun)
+      expect(outcome.reply?.templateId, bodyText).toBe('cannot_modify')
+      expect(outcome.queue, bodyText).toBeNull()
+      expect(outcome.workflow, bodyText).toEqual({ tag: 'issue_or_eval_date', by: 'model' })
     }
+  })
+
+  it('hands off without a date question when nothing names the issue date or new dates', async () => {
+    const outcome = await processEmail(
+      { ...EMAIL, subject: 'My note', bodyText: 'The dates on my note are wrong.' },
+      fakeDeps('issue_or_eval_date', { rows: { reference: [submission()] } }),
+      dryRun
+    )
+    expect(outcome.reply?.templateId).toBe('queued_review')
+    expect(outcome.queue).toMatchObject({
+      kind: 'REVIEW',
+      submissionId: SUBMISSION_ID,
+      reason: 'issue_or_eval_date, but the message names neither that date nor new dates',
+    })
+  })
+
+  it('runs the date change when new excused days are given without issue-date wording', async () => {
+    const outcome = await processEmail(
+      { ...EMAIL, subject: 'My note', bodyText: 'It should be December 2 to December 4.' },
+      fakeDeps('issue_or_eval_date', {
+        request: { firstDay: day('2026-12-02'), lastDay: day('2026-12-04') },
+        rows: { reference: [submission()] },
+      }),
+      dryRun
+    )
+    expect(outcome.workflow).toEqual({ tag: 'dates_wrong', by: 'dates' })
+    expect(outcome.queue?.kind).toBe('DATES')
   })
 })
 
@@ -417,6 +450,15 @@ describe('denied_followup', () => {
     )
     expect(outcome.reply).toBeNull()
     expect(outcome.toJason).toEqual({ reason: 'unverified sender' })
+  })
+  it('explains the denial on the only denied order when the sender has several', async () => {
+    const [found] = denied().reference
+    const deps = fakeDeps('denied_followup', {
+      rows: { email: [found, submission({ id: OTHER_ID })] },
+      reference: null,
+    })
+    const outcome = await processEmail({ ...EMAIL, subject: 'Why was it denied?' }, deps, dryRun)
+    expect(outcome.reply?.templateId).toBe('denied_restate')
   })
 })
 

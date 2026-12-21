@@ -42,7 +42,7 @@ async function openWithRequest(submissionId: string | null, request: NewChangeRe
       request,
       step: 'awaitDoctor',
       draft: false,
-      reopen: false,
+      reopen: true,
     }
   )
   if (!turn.request) throw new Error('expected request')

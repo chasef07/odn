@@ -2,7 +2,12 @@ import Link from 'next/link'
 import { AdminPageShell } from '@/components/admin/AdminPageShell'
 import { Button } from '@/components/ui/button'
 import { listChangeRequests, listDecidedChangeRequests } from '@/db/support-cases'
-import { listSupportIssues, notesFor } from '@/components/admin/inbox/notes'
+import {
+  listSupportIssues,
+  notesFor,
+  writersFor,
+  type IssueWriter,
+} from '@/components/admin/inbox/notes'
 import type { ChangeRequest, Submission } from '@/db/types'
 import { requireAdminSession } from '@/lib/admin-session'
 import { formatInstantET, instantOf } from '@/lib/dates'
@@ -36,7 +41,10 @@ export default async function CustomerSupportIssuesPage({
     listDecidedChangeRequests(ACTIVITY_LIMIT),
   ])
   const waiting = needsInfo.filter((request) => isDoctorDecision(request.kind))
-  const notes = tab === 'decisions' ? await notesFor(issues) : new Map<string, Submission>()
+  const [notes, writers] =
+    tab === 'decisions'
+      ? await Promise.all([notesFor(issues), writersFor(issues)])
+      : [new Map<string, Submission>(), new Map<string, IssueWriter>()]
 
   return (
     <AdminPageShell email={admin.email} back={{ href: '/admin', label: 'Back to Dashboard' }}>
@@ -62,7 +70,7 @@ export default async function CustomerSupportIssuesPage({
         </TabLink>
       </nav>
       {tab === 'decisions' ? (
-        <IssueTable issues={issues} notes={notes} />
+        <IssueTable issues={issues} notes={notes} writers={writers} />
       ) : (
         <Activity
           waiting={waiting}
@@ -97,12 +105,24 @@ function TabLink({
 
 const HEAD = 'px-4 py-3 text-left text-xs font-medium tracking-wider text-gray-500 uppercase'
 
+function guessedOrder(issue: ChangeRequest): boolean {
+  const proposed = issue.proposed
+  return (
+    typeof proposed === 'object' &&
+    proposed !== null &&
+    !Array.isArray(proposed) &&
+    proposed.orderGuess === true
+  )
+}
+
 function IssueTable({
   issues,
   notes,
+  writers,
 }: {
   issues: ChangeRequest[]
   notes: Map<string, Submission>
+  writers: Map<string, IssueWriter>
 }) {
   if (issues.length === 0) {
     return (
@@ -131,15 +151,30 @@ function IssueTable({
         <tbody className="divide-y divide-gray-200">
           {issues.map((issue) => {
             const order = notes.get(issue.submissionId ?? '')
+            const writer = writers.get(issue.caseId)
             return (
               <tr key={issue.id} className="hover:bg-blue-50">
-                <td className="px-4 py-4 text-sm font-medium first-letter:uppercase">
-                  {issue.kind === 'REVIEW'
-                    ? `Needs a look: ${handOffLabel(issue.reason)}`
-                    : REQUEST_KIND_LABELS[issue.kind]}
+                <td className="max-w-md px-4 py-4 text-sm">
+                  <p className="font-medium first-letter:uppercase">
+                    {issue.kind === 'REVIEW'
+                      ? `Needs a look: ${handOffLabel(issue.reason)}`
+                      : REQUEST_KIND_LABELS[issue.kind]}
+                  </p>
+                  {writer?.preview && (
+                    <p data-preview className="text-muted-foreground mt-1 text-xs">
+                      {writer.preview}
+                    </p>
+                  )}
                 </td>
                 <td className="px-4 py-4 text-sm">
-                  {order ? `${order.patientFirstName} ${order.patientLastName}` : 'No order linked'}
+                  <p>
+                    {order
+                      ? `${order.patientFirstName} ${order.patientLastName}${guessedOrder(issue) ? ' (best-guess order)' : ''}`
+                      : 'No order linked'}
+                  </p>
+                  {writer?.patientEmail && (
+                    <p className="text-muted-foreground text-xs">{writer.patientEmail}</p>
+                  )}
                 </td>
                 <td className="px-4 py-4 text-sm whitespace-nowrap text-blue-600">
                   {formatInstantET(instantOf(issue.createdAt))}
