@@ -36,7 +36,7 @@ export async function runDates(
   }
   const identity = await deps.extract(email)
   const extracted = { ...identity, ...details }
-  const verification = await verifySender(email, identity, deps)
+  const verification = await verifySender(email, identity, deps, tag)
   if (!verification.verified) {
     return { ...verification.result, workflow: { tag, by }, extracted }
   }

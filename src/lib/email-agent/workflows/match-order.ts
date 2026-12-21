@@ -1,0 +1,131 @@
+import { SubmissionStatus, type Submission } from '@/db/types'
+import {
+  addDays,
+  dateOnlyFromUtcDate,
+  inclusiveDayCount,
+  instantOf,
+  mentionsDay,
+  parseInstant,
+  todayET,
+  type DateOnly,
+} from '@/lib/dates'
+import type { IntentTag } from '@/lib/email-agent/classify'
+import { formatReferenceId } from '@/lib/pdf/generate-pdf'
+import type { InboundEmail } from '../types'
+
+export const REFERENCE_LENGTH = 8
+
+export const RECENT_ORDER_MS = 72 * 60 * 60 * 1000
+
+export const BOUGHT_TOGETHER_MS = 60 * 60 * 1000
+
+export type MatchableOrder = Pick<
+  Submission,
+  'id' | 'status' | 'createdAt' | 'firstDayOff' | 'lastDayOff'
+> & { patientFirstName?: string }
+
+const IMPLIED_STATUSES: Partial<Record<IntentTag, readonly string[]>> = {
+  maybe_reply: [SubmissionStatus.MAYBE],
+  denied_followup: [SubmissionStatus.DENIED],
+  note_status: [SubmissionStatus.PENDING_REVIEW, SubmissionStatus.MAYBE],
+}
+
+export const CHANGES_NOTE_ALONE: readonly IntentTag[] = [
+  'change_dob',
+  'change_purpose',
+  'name_correction',
+]
+
+const YESTERDAY = /\b(yesterday|last night)\b/i
+const TODAY = /\b(today|this morning|tonight|just (now )?(paid|ordered|submitted|purchased))\b/i
+
+type PatientMessage = { text: string; day: DateOnly | null }
+
+export function submissionReference(submissionId: string): string {
+  return formatReferenceId(submissionId, true).slice(0, REFERENCE_LENGTH)
+}
+
+function patientMessages(email: InboundEmail): PatientMessage[] {
+  const written = [
+    ...(email.history ?? []).filter((message) => message.from === 'patient'),
+    { text: `Subject: ${email.subject}\n\n${email.bodyText}`, sentAt: email.receivedAt },
+  ]
+  return written.map(({ text, sentAt }) => {
+    const at = parseInstant(sentAt)
+    return { text, day: at ? todayET(at) : null }
+  })
+}
+
+export function referencedOrders<T extends MatchableOrder>(orders: T[], email: InboundEmail): T[] {
+  const written = patientMessages(email)
+    .map((message) => message.text.toUpperCase())
+    .join('\n')
+  return orders.filter((order) => written.includes(submissionReference(order.id)))
+}
+
+function only<T>(found: T[]): T | null {
+  return found.length === 1 ? found[0] : null
+}
+
+function mentionsItsDays(order: MatchableOrder, message: PatientMessage): boolean {
+  const bought = todayET(instantOf(order.createdAt))
+  const first = dateOnlyFromUtcDate(order.firstDayOff)
+  const covered = Math.max(inclusiveDayCount(first, dateOnlyFromUtcDate(order.lastDayOff)), 1)
+  const days = [bought, ...Array.from({ length: covered + 1 }, (_, index) => addDays(first, index))]
+  if (days.some((day) => mentionsDay(message.text, day))) return true
+  if (message.day === null) return false
+  if (TODAY.test(message.text) && bought === message.day) return true
+  return YESTERDAY.test(message.text) && bought === addDays(message.day, -1)
+}
+
+function mentionsItsName(order: MatchableOrder, message: PatientMessage): boolean {
+  const name = order.patientFirstName?.trim() ?? ''
+  if (name.length < 3) return false
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return new RegExp(`(?<![\\p{L}])${escaped}(?![\\p{L}])`, 'iu').test(message.text)
+}
+
+function boughtAlone(order: MatchableOrder, orders: MatchableOrder[]): boolean {
+  const bought = order.createdAt.getTime()
+  return orders.every(
+    (other) =>
+      other.id === order.id || Math.abs(other.createdAt.getTime() - bought) > BOUGHT_TOGETHER_MS
+  )
+}
+
+function inImpliedState<T extends MatchableOrder>(orders: T[], tag: IntentTag): T | null {
+  const implied = IMPLIED_STATUSES[tag] ?? []
+  const found = only(orders.filter((order) => implied.includes(order.status)))
+  if (found && tag === 'note_status' && !boughtAlone(found, orders)) return null
+  return found
+}
+
+function newestRecent<T extends MatchableOrder>(newestFirst: T[], email: InboundEmail): T | null {
+  const [newest] = newestFirst
+  if (!newest || !boughtAlone(newest, newestFirst)) return null
+  const bought = newest.createdAt.getTime()
+  const first = (email.history ?? []).find((message) => message.from === 'patient')
+  const received = parseInstant(email.receivedAt)?.getTime()
+  const started = parseInstant(first?.sentAt ?? email.receivedAt)?.getTime()
+  if (received === undefined || started === undefined) return null
+  const recentNow = received - bought <= RECENT_ORDER_MS
+  const recentAtStart = bought <= started && started - bought <= RECENT_ORDER_MS
+  return recentNow || recentAtStart ? newest : null
+}
+
+export function pickOrder<T extends MatchableOrder>(
+  orders: T[],
+  email: InboundEmail,
+  tag: IntentTag
+): T | null {
+  const newestFirst = [...orders].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+  const messages = patientMessages(email)
+  const rungs = [
+    inImpliedState(newestFirst, tag),
+    only(newestFirst.filter((order) => messages.some((m) => mentionsItsDays(order, m)))),
+    only(newestFirst.filter((order) => messages.some((m) => mentionsItsName(order, m)))),
+    newestRecent(newestFirst, email),
+  ]
+  const picks = new Set(rungs.flatMap((order) => (order ? [order] : [])))
+  return picks.size === 1 ? [...picks][0] : null
+}

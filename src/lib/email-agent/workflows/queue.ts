@@ -80,7 +80,7 @@ export async function runQueueRequest(
   details: RequestDetails,
   deps: WorkflowDeps
 ): Promise<WorkflowResult> {
-  const verification = await verifySender(email, identity, deps)
+  const verification = await verifySender(email, identity, deps, tag)
   if (!verification.verified) return verification.result
   const answered = await maybeAnswer(tag, email, details, deps)
   const reasoned = await refundReasonStated(tag, email, verification.submission, answered, deps)

@@ -111,6 +111,7 @@ describe('findEmailAgentSubmissionsByReference', () => {
         state: 'CA',
         notePurpose: 'work',
         stripeRefundId: null,
+        patientFirstName: 'Pat',
       },
     ])
   })

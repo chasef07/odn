@@ -160,6 +160,7 @@ describe('handOffLabel', () => {
         'patient already answered ask_which_submission and is still not matched',
         'Patient answered, but no order matched',
       ],
+      ['patient named 2 requests: #914645E0, #A1B2C3D4', 'Patient named several orders'],
       [
         'note email failed: resend the note from the order page',
         "The new note's email failed: resend it",

@@ -85,6 +85,7 @@ function submission(overrides: Partial<EmailAgentSubmission> = {}): EmailAgentSu
     stripeRefundId: null,
     state: 'CA',
     notePurpose: 'work',
+    patientFirstName: 'Pat',
     createdAt: instantOf(at('2026-12-01T15:00:00.000Z')),
     ...overrides,
   }
@@ -541,6 +542,67 @@ describe('maybe_reply', () => {
       { body: 'Here is my answer.', details: { maybeAnswerSummary: 'Cough.' } },
     ])
     expect(outcome.toJason).toEqual({ reason: 'maybe_reply on a APPROVED submission' })
+  })
+})
+
+describe('several orders under the sender', () => {
+  const OLD_ID = 'deadbeef-0000-4000-8000-000000000002'
+  const old = submission({
+    id: OLD_ID,
+    firstDayOff: new Date('2026-10-01T00:00:00.000Z'),
+    lastDayOff: new Date('2026-10-02T00:00:00.000Z'),
+    createdAt: instantOf(at('2026-10-01T15:00:00.000Z')),
+  })
+
+  it('queues an answer to the doctor on the only MAYBE order, without asking which', async () => {
+    const maybe = submission({
+      status: 'MAYBE',
+      maybeReason: 'MORE_INFO_NEEDED',
+      maybeEmailSentAt: new Date(0),
+    })
+    const [outcome] = await converse(
+      'maybe_reply',
+      [{ body: 'December 1', details: { maybeAnswerSummary: 'Wants the note from December 1.' } }],
+      { rows: { email: [maybe, old] } }
+    )
+    expect(queued(outcome, 'queued_maybe_reply')).toMatchObject({ kind: 'MAYBE_REPLY' })
+  })
+
+  it('queues a refund on the newest order when it was bought within 72 hours', async () => {
+    const recent = submission({ createdAt: instantOf(at('2026-12-07T14:40:00.000Z')) })
+    const [outcome] = await converse(
+      'refund',
+      [
+        {
+          body: 'I no longer need it, refund please.',
+          details: { refundReason: 'no_longer_needed' },
+        },
+      ],
+      { rows: { email: [recent, old] } }
+    )
+    expect(queued(outcome, 'queued_refund')).toMatchObject({ kind: 'REFUND' })
+  })
+
+  it('queues an extension on the older order whose last day the new date follows', async () => {
+    const details = {
+      extensionReason: 'still sick',
+      symptomsContinue: true,
+      dayToChange: 'last' as const,
+      lastDay: day('2026-12-04'),
+    }
+    const [outcome] = await converse(
+      'extension',
+      [{ body: 'Still sick, please extend it to December 4.', details }],
+      { rows: { email: [submission(), old] } }
+    )
+    expect(queued(outcome, 'queued_extension')).toMatchObject({ kind: 'EXTENSION' })
+  })
+
+  it('still asks which order when nothing singles one out', async () => {
+    const [outcome] = await converse('refund', [{ body: 'Refund please.' }], {
+      rows: { email: [submission(), old] },
+    })
+    asks(outcome, 'ask_which_submission')
   })
 })
 

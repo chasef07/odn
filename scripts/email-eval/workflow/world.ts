@@ -77,6 +77,7 @@ function row(s: WorldSubmission, scenario: Scenario): EmailAgentSubmission {
     createdAt: instant(s.createdAt, scenario),
     state: 'CA',
     notePurpose: 'work',
+    patientFirstName: s.firstName,
   }
 }
 

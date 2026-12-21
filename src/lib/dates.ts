@@ -92,6 +92,18 @@ export function addDays(day: DateOnly, days: number): DateOnly {
   return dateOnlyFromUtcDate(new Date(utcDateFromDateOnly(day).getTime() + days * MS_PER_DAY))
 }
 
+export function mentionsDay(text: string, day: DateOnly): boolean {
+  const month = `(?:${formatUtc(day, 'MMMM')}|${formatUtc(day, 'MMM')})\\.?`
+  const dayOfMonth = `0?${formatUtc(day, 'd')}(?:st|nd|rd|th)?`
+  const written = [
+    `\\b${month}\\s+${dayOfMonth}(?!\\d)`,
+    `(?<!\\d)${dayOfMonth}\\s+(?:of\\s+)?${month}(?![a-z])`,
+    `(?<![\\d/])0?${formatUtc(day, 'M')}/0?${formatUtc(day, 'd')}(?!\\d)`,
+    `(?<!\\d)${day}(?!\\d)`,
+  ]
+  return new RegExp(written.join('|'), 'i').test(text)
+}
+
 export function inclusiveDayCount(first: DateOnly, last: DateOnly): number {
   const elapsed = utcDateFromDateOnly(last).getTime() - utcDateFromDateOnly(first).getTime()
   return elapsed / MS_PER_DAY + 1

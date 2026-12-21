@@ -80,6 +80,7 @@ function submission(overrides: Partial<EmailAgentSubmission> = {}): EmailAgentSu
     firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
     lastDayOff: new Date('2026-12-03T00:00:00.000Z'),
     createdAt: createdAt('2026-12-01T15:00:00.000Z'),
+    patientFirstName: 'Pat',
     ...overrides,
   }
 }
@@ -93,6 +94,7 @@ function fakeDeps(
     answered?: number
     answer?: KnowledgeAnswer
     orders?: EmailAgentSubmission[]
+    reference?: string | null
   } = {}
 ) {
   const knowledge = knowledgeFakes()
@@ -100,7 +102,7 @@ function fakeDeps(
     checkSafety: vi.fn(async () => ({ emergency: 0.01, model: 'telnyx/decision-flash' })),
     classifyIntent: vi.fn(async () => verdict(tag)),
     extract: vi.fn(async () => ({
-      reference: '914645E0',
+      reference: options.reference === undefined ? '914645E0' : options.reference,
       firstName: null,
       lastName: null,
       dateOfBirth: null,
@@ -417,6 +419,15 @@ describe('denied_followup', () => {
     )
     expect(outcome.reply).toBeNull()
     expect(outcome.toJason).toEqual({ reason: 'unverified sender' })
+  })
+  it('explains the denial on the only denied order when the sender has several', async () => {
+    const [found] = denied().reference
+    const deps = fakeDeps('denied_followup', {
+      rows: { email: [found, submission({ id: OTHER_ID })] },
+      reference: null,
+    })
+    const outcome = await processEmail({ ...EMAIL, subject: 'Why was it denied?' }, deps, dryRun)
+    expect(outcome.reply?.templateId).toBe('denied_restate')
   })
 })
 

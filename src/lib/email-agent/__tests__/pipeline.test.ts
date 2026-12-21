@@ -86,6 +86,7 @@ function submission(overrides: Partial<EmailAgentSubmission> = {}): EmailAgentSu
     stripeRefundId: null,
     state: 'CA',
     notePurpose: 'work',
+    patientFirstName: 'Pat',
     createdAt: instantOf(at('2026-12-01T15:00:00.000Z')),
     ...overrides,
   }
@@ -800,14 +801,18 @@ describe('processEmail: finding the submission', () => {
     }
   })
 
-  it('uses the reference match without looking up by address', async () => {
+  it('uses the reference match when the reference is not among the newest by address', async () => {
     const deps = fakeDeps({
       extracted: { reference: '914645E0' },
       rows: { reference: [submission({ status: 'PENDING_REVIEW' })] },
     })
     const outcome = await processEmail(EMAIL, deps, dryRun)
     expect(outcome.reply?.templateId).toBe('awaiting_review')
-    expect(deps.findSubmissions).toHaveBeenCalledTimes(1)
+    expect(deps.findSubmissions).toHaveBeenCalledWith({
+      by: 'reference',
+      email: SENDER,
+      reference: '914645E0',
+    })
   })
 
   it("says the reference did not match and never resends when it matches nothing of the sender's", async () => {
@@ -815,7 +820,7 @@ describe('processEmail: finding the submission', () => {
       extracted: { reference: 'FFFFFFFF' },
       rows: { email: [submission()] },
     })
-    const outcome = await processEmail(EMAIL, deps, live)
+    const outcome = await processEmail({ ...EMAIL, subject: 'Note #FFFFFFFF' }, deps, live)
     expect(outcome.reply?.templateId).toBe('reference_not_found')
     expect(outcome.reply?.text).toContain('#FFFFFFFF')
     expect(outcome.toJason).toBeNull()
@@ -825,7 +830,6 @@ describe('processEmail: finding the submission', () => {
       email: SENDER,
       reference: 'FFFFFFFF',
     })
-    expect(deps.findSubmissions).toHaveBeenCalledTimes(1)
     expect(deps.getActiveVerification).not.toHaveBeenCalled()
     expect(deps.resendNote).not.toHaveBeenCalled()
   })
@@ -846,7 +850,7 @@ describe('processEmail: finding the submission', () => {
     const deps = fakeDeps({
       rows: { email: [submission(), submission({ id: OTHER_ID })] },
     })
-    const outcome = await processEmail(EMAIL, deps, dryRun)
+    const outcome = await processEmail({ ...EMAIL, subject: 'Where is my note?' }, deps, dryRun)
     expect(outcome.reply?.templateId).toBe('ask_which_submission')
     expect(outcome.reply?.slots.submissions).toBe(
       '#914645E0, submitted December 1, 2026\n#A1B2C3D4, submitted December 1, 2026'
@@ -862,7 +866,7 @@ describe('processEmail: finding the submission', () => {
         identity: [submission({ status: 'PENDING_REVIEW' })],
       },
     })
-    const outcome = await processEmail(EMAIL, deps, dryRun)
+    const outcome = await processEmail({ ...EMAIL, subject: 'Where is my note?' }, deps, dryRun)
     expect(outcome.reply?.templateId).toBe('awaiting_review')
     expect(deps.findSubmissions).toHaveBeenCalledWith({
       by: 'identity',
@@ -877,7 +881,7 @@ describe('processEmail: finding the submission', () => {
       extracted: { firstName: 'Pat', lastName: 'Example', dateOfBirth: day('1990-01-01') },
       rows: { email: [submission(), submission({ id: OTHER_ID })], identity: [] },
     })
-    const outcome = await processEmail(EMAIL, deps, dryRun)
+    const outcome = await processEmail({ ...EMAIL, subject: 'Where is my note?' }, deps, dryRun)
     expect(outcome.reply?.templateId).toBe('ask_which_submission')
   })
 
@@ -936,6 +940,84 @@ describe('processEmail: finding the submission', () => {
     expect(outcome.reply?.templateId).toBe('awaiting_review')
     expect(deps.findSubmissions).toHaveBeenCalledWith({ by: 'email', email: SENDER })
   })
+})
+
+describe('processEmail: picking one of several orders without asking', () => {
+  const ASKING: InboundEmail = { ...EMAIL, subject: 'Where is my note?', bodyText: 'Any update?' }
+  const old = submission({ id: OTHER_ID })
+
+  it('answers a status question for the only order still under review', async () => {
+    const reviewing = submission({
+      status: 'PENDING_REVIEW',
+      createdAt: instantOf(at('2026-12-02T15:00:00.000Z')),
+    })
+    const deps = fakeDeps({ rows: { email: [reviewing, old] } })
+    const outcome = await processEmail(ASKING, deps, dryRun)
+    expect(outcome.reply?.templateId).toBe('awaiting_review')
+  })
+
+  it('resends the newest note when it was bought within 72 hours', async () => {
+    const recent = submission({ createdAt: instantOf(at('2026-12-05T15:00:00.000Z')) })
+    const deps = fakeDeps({ rows: { email: [recent, old] } })
+    const outcome = await processEmail(ASKING, deps, dryRun)
+    expect(outcome.reply?.templateId).toBe('note_resent')
+    expect(outcome.actions).toEqual([
+      expect.objectContaining({ input: { submissionId: SUBMISSION_ID, verificationId: 'ver_1' } }),
+    ])
+  })
+
+  it('matches the answer to our question when it repeats a date from our list', async () => {
+    const bought = submission({ createdAt: instantOf(at('2026-11-19T15:00:00.000Z')) })
+    const rows = { email: [old, bought] }
+    const asked = await processEmail(ASKING, fakeDeps({ rows }), dryRun)
+    expect(asked.reply?.templateId).toBe('ask_which_submission')
+    expect(asked.reply?.text).toContain('#914645E0, submitted November 19, 2026')
+    const answer: InboundEmail = {
+      ...ASKING,
+      bodyText: 'The one from November 19, 2026',
+      history: [
+        { from: 'patient', text: 'Subject: Where is my note?\n\nAny update?', sentAt: IN_HOURS },
+        { from: 'us', text: asked.reply?.text ?? '', sentAt: IN_HOURS },
+      ],
+    }
+    const outcome = await processEmail(answer, fakeDeps({ rows }), dryRun)
+    expect(outcome.reply?.templateId).toBe('note_resent')
+    expect(outcome.toJason).toBeNull()
+  })
+
+  it('takes the order whose reference the patient wrote, without the extraction', async () => {
+    const deps = fakeDeps({ rows: { email: [submission(), old] } })
+    const outcome = await processEmail({ ...ASKING, bodyText: 'It is a1b2c3d4.' }, deps, dryRun)
+    expect(outcome.reply?.templateId).toBe('note_resent')
+    expect(outcome.actions).toEqual([
+      expect.objectContaining({ input: { submissionId: OTHER_ID, verificationId: 'ver_1' } }),
+    ])
+  })
+
+  it('hands several named orders to Jason with the newest attached, instead of asking again', async () => {
+    const newest = submission({ createdAt: instantOf(at('2026-12-03T15:00:00.000Z')) })
+    const deps = fakeDeps({ rows: { email: [newest, old] } })
+    const email = { ...ASKING, bodyText: 'Both of them: #A1B2C3D4 and #914645E0' }
+    const outcome = await processEmail(email, deps, dryRun)
+    expect(outcome.reply).toBeNull()
+    expect(outcome.toJason).toEqual({
+      reason: 'patient named 2 requests: #914645E0, #A1B2C3D4',
+    })
+    expect(outcome.queue).toMatchObject({ kind: 'REVIEW', submissionId: SUBMISSION_ID })
+  })
+
+  it.each(['change_dob', 'change_purpose', 'name_correction'] as const)(
+    'still asks before %s, which changes a note without Jason',
+    async (tag) => {
+      const recent = submission({ createdAt: instantOf(at('2026-12-07T14:00:00.000Z')) })
+      const deps = fakeDeps({ intent: verdict(tag), rows: { email: [recent, old] } })
+      const outcome = await processEmail(ASKING, deps, {
+        ...dryRun,
+        gate: { ...GATE, enabled: [tag] },
+      })
+      expect(outcome.reply?.templateId).toBe('ask_which_submission')
+    }
+  )
 })
 
 describe('processEmail: APPROVED', () => {

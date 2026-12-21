@@ -38,7 +38,7 @@ export async function runReissue(
   deps: WorkflowDeps,
   mode: Mode
 ): Promise<WorkflowResult> {
-  const verification = await verifySender(email, extracted, deps)
+  const verification = await verifySender(email, extracted, deps, tag)
   if (!verification.verified) return verification.result
 
   const { id, status } = verification.submission
