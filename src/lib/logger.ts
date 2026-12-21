@@ -12,15 +12,25 @@ const EMAIL_PATTERN = /[A-Z0-9._%+'-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi
 
 const PHONE_PATTERN = /\+\d{10,15}\b|(?<!\d)\(?\d{3}\)?[-.\s]\d{3}[-.\s]\d{4}(?!\d)/g
 
-const NAME_KEY = /(first|last|full|middle|given|family|patient|guardian|recipient)name$/
+const NAME_KEY =
+  /(first|last|full|middle|given|family|patient|guardian|recipient|parent|legal)name$/
+
+const BIRTH_DATE_KEY = /(dob|dateofbirth|birthdate|birthday|birthdt)$/
+
+const MOBILE_KEY = /(mobile|mobilenumber|cell|cellnumber)(e164)?$/
+
+function normalizeLogKey(key: string): string {
+  return key.toLowerCase().replace(/[^a-z0-9]/g, '')
+}
 
 function isSensitiveKey(key: string): boolean {
-  const normalized = key.toLowerCase().replace(/[^a-z]/g, '')
+  const normalized = normalizeLogKey(key)
   return (
     normalized.includes('email') ||
     normalized.includes('phone') ||
     normalized.includes('birth') ||
-    normalized === 'dob' ||
+    MOBILE_KEY.test(normalized) ||
+    BIRTH_DATE_KEY.test(normalized) ||
     NAME_KEY.test(normalized)
   )
 }

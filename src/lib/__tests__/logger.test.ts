@@ -52,6 +52,65 @@ describe('redact', () => {
     })
   })
 
+  it('masks birth date keys regardless of case, separators or prefix', () => {
+    const dobKeys = [
+      'dob',
+      'DOB',
+      'patientDob',
+      'guardianDob',
+      'guardian_dob',
+      'patient_dob',
+      'PATIENT-DOB',
+      'dateOfBirth',
+      'date_of_birth',
+      'patientDateOfBirth',
+      'birth_date',
+      'birthDate',
+      'guardianBirthDate',
+      'birthday',
+    ]
+    for (const key of dobKeys) {
+      expect(redact([{ [key]: '2000-01-01' }])).toEqual([{ [key]: REDACTED }])
+    }
+  })
+
+  it('masks email, phone and name keys regardless of case, separators or prefix', () => {
+    const keys = [
+      'Email',
+      'patient_email',
+      'guardianEmail',
+      'EMAIL_ADDRESS',
+      'contact-email',
+      'phone_number',
+      'guardianPhone',
+      'PATIENT_PHONE',
+      'sms_phone_e164',
+      'patientMobile',
+      'guardian_cell',
+      'first_name',
+      'LastName',
+      'patient-full-name',
+      'guardian_first_name',
+      'parentName',
+    ]
+    for (const key of keys) {
+      expect(redact([{ [key]: 'synthetic-value' }])).toEqual([{ [key]: REDACTED }])
+    }
+  })
+
+  it('leaves non-identifying keys that only resemble sensitive ones alone', () => {
+    const value = {
+      name: 'TypeError',
+      fileName: 'note.pdf',
+      eventName: 'intake_started',
+      cancel: true,
+      excellent: 1,
+      cellCount: 3,
+      dobVerified: true,
+    }
+    expect(redact([value])).toEqual([value])
+  })
+
   it('masks emails inside error messages and stacks and drops extra error fields', () => {
     const error = Object.assign(new Error('duplicate key for synthetic@example.test'), {
       code: '23505',
@@ -85,6 +144,33 @@ describe('logger', () => {
 
     expect(error).toHaveBeenCalledWith('CRITICAL', { paymentIntentId: 'pi_1', email: REDACTED })
     expect(warn).toHaveBeenCalledWith(`Bounced for ${REDACTED}`)
+  })
+
+  it('redacts nested DOB aliases in logger output', () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
+    logger.error('chart load failed', {
+      submissionId: 'sub_1',
+      chart: { patientDob: '2001-02-03', guardian: { guardian_dob: '1970-04-05' } },
+    })
+    logger.event('WARNING', {
+      event: 'intake_shape_failure',
+      payload: { patientDob: '2001-02-03', guardianDob: '1970-04-05', guardian_dob: '1970-04-05' },
+    })
+
+    expect(error).toHaveBeenCalledWith('chart load failed', {
+      submissionId: 'sub_1',
+      chart: { patientDob: REDACTED, guardian: { guardian_dob: REDACTED } },
+    })
+    const line = warn.mock.calls[0][0] as string
+    expect(JSON.parse(line)).toEqual({
+      severity: 'WARNING',
+      event: 'intake_shape_failure',
+      payload: { patientDob: REDACTED, guardianDob: REDACTED, guardian_dob: REDACTED },
+    })
+    expect(line).not.toContain('2001-02-03')
+    expect(line).not.toContain('1970-04-05')
   })
 
   it('redacts structured events', () => {
