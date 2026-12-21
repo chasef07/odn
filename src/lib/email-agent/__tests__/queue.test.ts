@@ -429,7 +429,7 @@ describe('refund', () => {
       { statesRefundReason: 0.1 }
     )
     asks(outcomes[0], 'ask_refund_reason')
-    expect(outcomes[0].reply?.text).toContain('if a refund is made, your note is voided')
+    expect(outcomes[0].reply?.text).toContain('If we issue your refund this will void the note')
     expect(queued(outcomes[1], 'queued_refund_duplicate')).toEqual({
       kind: 'REVIEW',
       submissionId: SUBMISSION_ID,

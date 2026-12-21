@@ -8,10 +8,15 @@ export type TemplateDefinition = {
 export const LANGUAGES = ['en', 'es'] as const
 export type Language = (typeof LANGUAGES)[number]
 
-export const GREETINGS: Record<Language, string> = { en: 'Hi there,', es: 'Hola,' }
+export const GREETINGS: Record<Language, string> = { en: 'Hello,', es: 'Hola,' }
+
+const CONTACT = 'hello@onlinedoctornote.com\n917-300-8543'
+const CONFIDENTIAL =
+  'CONFIDENTIAL. This message (and any attachments) is intended solely for the use of the intended recipient(s) and may contain information that is privileged, confidential, or proprietary. If you are not an intended recipient, please notify the sender, and then please delete and destroy all copies and attachments, and be advised that any review or dissemination of, or the taking of any action in reliance on, the information contained in or attached to this message is prohibited.'
+
 export const SIGN_OFFS: Record<Language, string> = {
-  en: 'Thank you,\nThe OnlineDoctorNote Team',
-  es: 'Gracias,\nEl equipo de OnlineDoctorNote',
+  en: `Thank you,\nThe OnlineDoctorNote.com Team\n${CONTACT}\n\n${CONFIDENTIAL}`,
+  es: `Gracias,\nEl equipo de OnlineDoctorNote.com\n${CONTACT}\n\n${CONFIDENTIAL}`,
 }
 
 export const TEMPLATES = {
@@ -76,7 +81,7 @@ export const TEMPLATES = {
     status: DRAFT,
   },
   ask_refund_reason: {
-    body: "Could you tell us why you're asking for a refund? For example: you no longer need the note, your request was denied and you'd like something changed, your request was denied and you'd like your money back, you were charged twice, or something else.\n\nPlease note: if a refund is made, your note is voided and can no longer be used or verified.",
+    body: 'We are sorry to hear that. Please let us know the reason a refund is needed. If we issue your refund this will void the note as well and we will not be able to verify it with your employer or school.',
     status: DRAFT,
   },
   employer_feedback: {
