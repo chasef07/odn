@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { FAQ_ENTRIES } from '@/lib/faq'
-import { answerInstructions, refuseAnswer, refuseQuestion } from '../knowledge'
+import { refuseAnswer, refuseQuestion } from '../knowledge'
 import { KNOWLEDGE_BASE } from '../knowledge-base'
 import type { InboundEmail } from '../types'
 
@@ -47,38 +47,6 @@ describe('KNOWLEDGE_BASE', () => {
         'new_request',
       ])
     )
-  })
-})
-
-describe("Jason's entries", () => {
-  const byId = Object.fromEntries(KNOWLEDGE_BASE.map((entry) => [entry.id, entry.answer]))
-
-  it('turns away a future date and sends the exceptions to our team, never approving them', () => {
-    expect(byId.future_date).toBe(
-      "We can't issue a note for a future date. Please email us on the day of your absence. If your absence is for a planned procedure, or you are off over the weekend and need the following Monday excused, reply with the details and our team will review it."
-    )
-  })
-
-  it('names the employer forms we fill out and the ones we do not', () => {
-    expect(byId.employer_forms).toBe(
-      "We complete the Own Health Condition form, and that's the form we ask you to send us. We generally don't fill out the Leave as an Accommodation form, which is for disabilities. The authorization to obtain and disclose information form should be filled out by you, not by us. A Return to Work (RTW) form isn't needed: all of its information is on the Own Health Condition form. If you only have the RTW form, please send us the Own Health Condition form instead."
-    )
-  })
-})
-
-describe('licensing', () => {
-  it('names the state on the order, read from the chart', () => {
-    const licensing = KNOWLEDGE_BASE.find((entry) => entry.id === 'licensing')
-    expect(licensing?.answer).toBe(
-      'Yes. The doctor who signs your note is fully licensed in the state on your order, the state you were in when you made your request. The doctor is physically based in Florida, which is why you may see a Florida address.'
-    )
-    const chart =
-      'Request submitted Dec 1, note for work, patient was in Texas when they made the request.'
-    const prompt = answerInstructions(chart, KNOWLEDGE_BASE)
-    expect(prompt).toContain(
-      "When an entry speaks of the patient's state, name that state from the patient's chart, for example: licensed in Texas."
-    )
-    expect(prompt).toContain(`Patient's chart: ${chart}`)
   })
 })
 

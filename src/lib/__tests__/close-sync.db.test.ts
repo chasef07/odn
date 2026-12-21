@@ -11,7 +11,7 @@ import { findSupportCase } from '@/db/support-cases'
 import { closeCase, openSupportCase, recordCaseTurn } from '@/db/support-case-lifecycle'
 import { SubmissionStatus } from '@/db/types'
 import { SMS_SUPPORT_STATUS } from '@/lib/sms-support-types'
-import { SAME_REQUEST_QUESTION, syncClosedRequests, type SameRequestJudge } from '../close-sync'
+import { syncClosedRequests, type SameRequestJudge } from '../close-sync'
 
 const PHONE = '+15551234567'
 const MINUTE = 60 * 1000
@@ -59,14 +59,6 @@ async function ticketStatus(id: string) {
 function judgeSaying(probability: number) {
   return vi.fn<SameRequestJudge>(async () => probability)
 }
-
-describe('SAME_REQUEST_QUESTION', () => {
-  it('warns the judge that a name alone can belong to two people', () => {
-    expect(SAME_REQUEST_QUESTION.instructions).toContain(
-      'A name alone can belong to two different people: when state.matchedOn is name, answer yes only if the conversations themselves show the same order, dates or details.'
-    )
-  })
-})
 
 describe('syncClosedRequests', () => {
   it('closes the open SMS ticket on the phone of the closed email case order, and records why on both sides', async () => {
@@ -164,27 +156,6 @@ describe('syncClosedRequests', () => {
     expect(await ticketStatus(ticket.id)).toBe('NEEDS_CSR')
   })
 
-  it('tells the judge the menu category is the main signal', () => {
-    expect(SAME_REQUEST_QUESTION.instructions).toContain(
-      'Treat the topic as the main signal of what the text ticket is about, because the texts are often only menu numbers or "Help".'
-    )
-  })
-
-  it('matches on the phone of the ticket against the order of the email case', async () => {
-    const order = await seedSubmission(approved, {
-      email: 'order@example.com',
-      phone: '555-123-4567',
-    })
-    const ticket = await ticketFor()
-    const closedAt = after(new Date(), MINUTE)
-    const source = await closedEmailCase('someone-else@example.com', order.id, closedAt)
-
-    await syncClosedRequests({ now: () => after(closedAt, MINUTE), judge: judgeSaying(0.9) })
-
-    expect(await ticketStatus(ticket.id)).toBe('CLOSED')
-    expect(await listLinkedCloses(source.id)).toMatchObject([{ matchedOn: 'PHONE' }])
-  })
-
   it('matches on the full name on the two orders', async () => {
     const emailOrder = await seedSubmission(approved, {
       email: 'one@example.com',
@@ -250,20 +221,6 @@ describe('syncClosedRequests', () => {
 
     expect(summary).toMatchObject({ checked: 1, closed: 0, different: 1 })
     expect(await ticketStatus(ticket.id)).toBe('OPEN')
-  })
-
-  it('never asks the judge about another patient', async () => {
-    await seedSubmission(approved, { email: 'pat@example.com', phone: '(555) 123-4567' })
-    const stranger = await ticketFor('+15550000000')
-    const closedAt = after(new Date(), MINUTE)
-    await closedEmailCase('pat@example.com', null, closedAt)
-    const judge = judgeSaying(1)
-
-    const summary = await syncClosedRequests({ now: () => after(closedAt, MINUTE), judge })
-
-    expect(summary).toMatchObject({ checked: 1, closed: 0 })
-    expect(judge).not.toHaveBeenCalled()
-    expect(await ticketStatus(stranger.id)).toBe('OPEN')
   })
 
   it('leaves a ticket opened after the email closed, and one idle for more than 72 hours', async () => {

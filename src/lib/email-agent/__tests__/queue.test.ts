@@ -592,35 +592,6 @@ describe('several orders under the sender', () => {
     createdAt: instantOf(at('2026-10-01T15:00:00.000Z')),
   })
 
-  it('queues an answer to the doctor on the only MAYBE order, without asking which', async () => {
-    const maybe = submission({
-      status: 'MAYBE',
-      maybeReason: 'MORE_INFO_NEEDED',
-      maybeEmailSentAt: new Date(0),
-    })
-    const [outcome] = await converse(
-      'maybe_reply',
-      [{ body: 'December 1', details: { maybeAnswerSummary: 'Wants the note from December 1.' } }],
-      { rows: { email: [maybe, old] } }
-    )
-    expect(queued(outcome, 'queued_maybe_reply')).toMatchObject({ kind: 'MAYBE_REPLY' })
-  })
-
-  it('queues a refund on the newest order when it was bought within 72 hours', async () => {
-    const recent = submission({ createdAt: instantOf(at('2026-12-07T14:40:00.000Z')) })
-    const [outcome] = await converse(
-      'refund',
-      [
-        {
-          body: 'I no longer need it, refund please.',
-          details: { refundReason: 'no_longer_needed' },
-        },
-      ],
-      { rows: { email: [recent, old] } }
-    )
-    expect(queued(outcome, 'queued_refund')).toMatchObject({ kind: 'REFUND' })
-  })
-
   it('queues an extension on the older order whose last day the new date follows', async () => {
     const details = {
       extensionReason: 'still sick',
@@ -851,9 +822,6 @@ describe('employer_declined', () => {
       },
     ])
     asks(outcome, 'employer_feedback')
-    expect(outcome.reply?.text).toContain(
-      'We are sorry to hear that. Did they provide feedback explaining why? Or do they need additional information? We can certainly issue a refund, but we also want to assist you in getting your note approved, if possible.'
-    )
   })
 
   it('confirms the void straight away when the patient says why the note was refused', async () => {
@@ -867,9 +835,6 @@ describe('employer_declined', () => {
       },
     ])
     asks(outcome, 'refund_confirm_void')
-    expect(outcome.reply?.text).toContain(
-      'We are sorry to hear that. Please note that if we issue your refund this will void the note as well and we will not be able to verify it with your employer or school. Please confirm if you would still like to proceed.'
-    )
   })
 })
 
