@@ -38,7 +38,7 @@ describe('sendTelnyxSms', () => {
     vi.clearAllMocks()
   })
 
-  it('waits up to 15 seconds and logs the outcome and duration of an accepted send', async () => {
+  it('waits up to 10 seconds and logs the outcome and duration of an accepted send', async () => {
     vi.stubGlobal(
       'fetch',
       vi
@@ -51,8 +51,9 @@ describe('sendTelnyxSms', () => {
     const result = await sendTelnyxSms(input)
 
     expect(result).toEqual({ success: true, providerMessageId: 'provider-1' })
-    expect(timeoutSpy).toHaveBeenCalledWith(15_000)
+    expect(timeoutSpy).toHaveBeenCalledWith(10_000)
     expect(info).toHaveBeenCalledWith('Telnyx SMS send finished:', {
+      type: 'SUPPORT_REPLY',
       outcome: 'accepted',
       durationMs: expect.any(Number),
     })
@@ -67,6 +68,7 @@ describe('sendTelnyxSms', () => {
     await sendTelnyxSms(input)
 
     expect(info).toHaveBeenCalledWith('Telnyx SMS send finished:', {
+      type: 'SUPPORT_REPLY',
       outcome: 'rejected',
       durationMs: expect.any(Number),
     })
@@ -81,6 +83,7 @@ describe('sendTelnyxSms', () => {
     expect(result.success).toBe(false)
     expect(mockSendError).toHaveBeenCalledWith('message-1', timeout)
     expect(info).toHaveBeenCalledWith('Telnyx SMS send finished:', {
+      type: 'SUPPORT_REPLY',
       outcome: 'timeout',
       durationMs: expect.any(Number),
     })
@@ -92,6 +95,7 @@ describe('sendTelnyxSms', () => {
     await sendTelnyxSms(input)
 
     expect(info).toHaveBeenCalledWith('Telnyx SMS send finished:', {
+      type: 'SUPPORT_REPLY',
       outcome: 'error',
       durationMs: expect.any(Number),
     })
