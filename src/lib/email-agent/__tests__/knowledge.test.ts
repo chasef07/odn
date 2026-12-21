@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { FAQ_ENTRIES } from '@/lib/faq'
-import { refuseAnswer, refuseQuestion } from '../knowledge'
+import { answerInstructions, refuseAnswer, refuseQuestion } from '../knowledge'
 import { KNOWLEDGE_BASE } from '../knowledge-base'
 import type { InboundEmail } from '../types'
 
@@ -47,6 +47,22 @@ describe('KNOWLEDGE_BASE', () => {
         'new_request',
       ])
     )
+  })
+})
+
+describe('licensing', () => {
+  it('names the state on the order, read from the chart', () => {
+    const licensing = KNOWLEDGE_BASE.find((entry) => entry.id === 'licensing')
+    expect(licensing?.answer).toBe(
+      'Yes. The doctor who signs your note is fully licensed in the state on your order, the state you were in when you made your request. The doctor is physically based in Florida, which is why you may see a Florida address.'
+    )
+    const chart =
+      'Request submitted Dec 1, note for work, patient was in Texas when they made the request.'
+    const prompt = answerInstructions(chart, KNOWLEDGE_BASE)
+    expect(prompt).toContain(
+      "When an entry speaks of the patient's state, name that state from the patient's chart, for example: licensed in Texas."
+    )
+    expect(prompt).toContain(`Patient's chart: ${chart}`)
   })
 })
 

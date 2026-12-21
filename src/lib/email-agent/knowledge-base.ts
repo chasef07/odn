@@ -15,7 +15,7 @@ const EMAIL_ONLY_ENTRIES: KnowledgeEntry[] = [
     id: 'licensing',
     question: 'Is the doctor licensed in my state?',
     answer:
-      'Your doctor is fully licensed in the state you were in when you made your request. The doctor is physically based in Florida, which is why you may see a Florida address.',
+      'Yes. The doctor who signs your note is fully licensed in the state on your order, the state you were in when you made your request. The doctor is physically based in Florida, which is why you may see a Florida address.',
   },
   {
     id: 'restrictions',
