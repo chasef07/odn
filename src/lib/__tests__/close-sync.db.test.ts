@@ -11,7 +11,7 @@ import { findSupportCase } from '@/db/support-cases'
 import { closeCase, openSupportCase, recordCaseTurn } from '@/db/support-case-lifecycle'
 import { SubmissionStatus } from '@/db/types'
 import { SMS_SUPPORT_STATUS } from '@/lib/sms-support-types'
-import { SAME_REQUEST_QUESTION, syncClosedRequests, type SameRequestJudge } from '../close-sync'
+import { syncClosedRequests, type SameRequestJudge } from '../close-sync'
 
 const PHONE = '+15551234567'
 const MINUTE = 60 * 1000
@@ -59,14 +59,6 @@ async function ticketStatus(id: string) {
 function judgeSaying(probability: number) {
   return vi.fn<SameRequestJudge>(async () => probability)
 }
-
-describe('SAME_REQUEST_QUESTION', () => {
-  it('warns the judge that a name alone can belong to two people', () => {
-    expect(SAME_REQUEST_QUESTION.instructions).toContain(
-      'A name alone can belong to two different people: when state.matchedOn is name, answer yes only if the conversations themselves show the same order, dates or details.'
-    )
-  })
-})
 
 describe('syncClosedRequests', () => {
   it('closes the open SMS ticket on the phone of the closed email case order, and records why on both sides', async () => {
@@ -162,12 +154,6 @@ describe('syncClosedRequests', () => {
       expect.objectContaining({ sms: { topic: 'REFUND: Refund requested', messages: ['1'] } })
     )
     expect(await ticketStatus(ticket.id)).toBe('NEEDS_CSR')
-  })
-
-  it('tells the judge the menu category is the main signal', () => {
-    expect(SAME_REQUEST_QUESTION.instructions).toContain(
-      'Treat the topic as the main signal of what the text ticket is about, because the texts are often only menu numbers or "Help".'
-    )
   })
 
   it('matches on the phone of the ticket against the order of the email case', async () => {

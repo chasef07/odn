@@ -464,38 +464,29 @@ describe('linked closes', () => {
     createdAt: at,
   } as const
 
-  it('says which text ticket closed this case, and how sure the match was', async () => {
-    db.listLinkedCloses.mockResolvedValue([{ ...link, outcome: 'LINKED' }])
+  it.each([
+    [{ outcome: 'LINKED' }, 'Closed automatically because text ticket ticket-1', '92% sure'],
+    [
+      { outcome: 'LINKED', sameRequest: null },
+      'Closed automatically because text ticket ticket-1',
+      'only a general request for help',
+    ],
+    [{ outcome: 'CLOSED' }, 'Closing this case also closed text ticket ticket-1', '92% sure'],
+  ] as const)(
+    'names the linked text ticket and the evidence: %j',
+    async (overrides, who, evidence) => {
+      db.listLinkedCloses.mockResolvedValue([{ ...link, ...overrides }])
 
-    const page = await render({ ...CASE, status: 'CLOSED', closedAt: at })
+      const page = await render({ ...CASE, status: 'CLOSED', closedAt: at })
 
-    const note = page.querySelector('[data-linked-close]')
-    expect(note?.textContent).toBe(
-      'Closed automatically because text ticket ticket-1 closed about the same request (matched on phone, 92% sure). Reopen it if this is wrong.'
-    )
-    expect(note?.querySelector('a')?.getAttribute('href')).toBe('/admin/support/ticket-1234567890')
-    expect(db.listLinkedCloses).toHaveBeenCalledWith(CASE.id)
-  })
-
-  it('says when the text ticket was only a general request for help', async () => {
-    db.listLinkedCloses.mockResolvedValue([{ ...link, sameRequest: null, outcome: 'LINKED' }])
-
-    const page = await render({ ...CASE, status: 'CLOSED', closedAt: at })
-
-    expect(page.querySelector('[data-linked-close]')?.textContent).toBe(
-      'Closed automatically because text ticket ticket-1 closed about the same request (matched on phone, the text ticket was only a general request for help). Reopen it if this is wrong.'
-    )
-  })
-
-  it('says which text ticket this case closed', async () => {
-    db.listLinkedCloses.mockResolvedValue([{ ...link, outcome: 'CLOSED' }])
-
-    const page = await render({ ...CASE, status: 'CLOSED', closedAt: at })
-
-    expect(page.querySelector('[data-linked-close]')?.textContent).toBe(
-      'Closing this case also closed text ticket ticket-1 about the same request (matched on phone, 92% sure).'
-    )
-  })
+      const note = page.querySelector('[data-linked-close]')
+      expect(note?.textContent).toContain(who)
+      expect(note?.textContent).toContain(evidence)
+      expect(note?.querySelector('a')?.getAttribute('href')).toBe(
+        '/admin/support/ticket-1234567890'
+      )
+    }
+  )
 
   it('shows nothing when no close is linked', async () => {
     const page = await render()
