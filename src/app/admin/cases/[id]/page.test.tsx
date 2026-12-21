@@ -477,6 +477,16 @@ describe('linked closes', () => {
     expect(db.listLinkedCloses).toHaveBeenCalledWith(CASE.id)
   })
 
+  it('says when the text ticket was only a general request for help', async () => {
+    db.listLinkedCloses.mockResolvedValue([{ ...link, sameRequest: null, outcome: 'LINKED' }])
+
+    const page = await render({ ...CASE, status: 'CLOSED', closedAt: at })
+
+    expect(page.querySelector('[data-linked-close]')?.textContent).toBe(
+      'Closed automatically because text ticket ticket-1 closed about the same request (matched on phone, the text ticket was only a general request for help). Reopen it if this is wrong.'
+    )
+  })
+
   it('says which text ticket this case closed', async () => {
     db.listLinkedCloses.mockResolvedValue([{ ...link, outcome: 'CLOSED' }])
 

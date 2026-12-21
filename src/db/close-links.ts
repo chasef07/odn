@@ -12,7 +12,7 @@ import {
 } from './tables'
 import { CONVERSING, transition } from './sms-support-lifecycle'
 import { closeLinkedCase } from './support-case-lifecycle'
-import { SMS_SUPPORT_STATUS } from '@/lib/sms-support-types'
+import { SMS_SUPPORT_STATUS, type SmsSupportCategory } from '@/lib/sms-support-types'
 import {
   CLOSE_CHANNEL,
   CLOSE_LINK_OUTCOME,
@@ -33,6 +33,7 @@ export type SupportRequest = {
   readonly phone: string | null
   readonly submissionId: string | null
   readonly topic: string | null
+  readonly category: SmsSupportCategory | null
 }
 
 export type ClosedRequest = SupportRequest & { readonly closedAt: Date }
@@ -74,6 +75,7 @@ export async function listUncheckedCloses(since: Date): Promise<ClosedRequest[]>
               phone: null,
               submissionId: row.submissionId,
               topic: null,
+              category: null,
               closedAt: row.closedAt,
             },
           ]
@@ -89,6 +91,7 @@ export async function listUncheckedCloses(since: Date): Promise<ClosedRequest[]>
               phone: row.phoneE164,
               submissionId: row.submissionId,
               topic: ticketTopic(row),
+              category: row.category,
               closedAt: row.closedAt,
             },
           ]
@@ -115,6 +118,7 @@ export async function listOpenTickets(window: OpenWindow): Promise<OpenRequest[]
     phone: row.phoneE164,
     submissionId: row.submissionId,
     topic: ticketTopic(row),
+    category: row.category,
   }))
 }
 
@@ -134,6 +138,7 @@ export async function listOpenEmailCases(window: OpenWindow): Promise<OpenReques
     phone: null,
     submissionId: row.submissionId,
     topic: null,
+    category: null,
   }))
 }
 
@@ -210,7 +215,7 @@ export type LinkedClose = {
   readonly source: ClosedRequest
   readonly target: OpenRequest
   readonly matchedOn: CloseMatch
-  readonly sameRequest: number
+  readonly sameRequest: number | null
   readonly adminSummary: string
   readonly by: string
   readonly at: Date

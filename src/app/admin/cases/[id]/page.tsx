@@ -290,7 +290,11 @@ function LinkedCloseNote({ link }: { link: CloseLink }) {
       text ticket {link.targetId.slice(0, 8)}
     </Link>
   )
-  const evidence = `matched on ${link.matchedOn?.toLowerCase() ?? 'unknown'}, ${link.sameRequest ?? '?'}% sure`
+  const matched = `matched on ${link.matchedOn?.toLowerCase() ?? 'unknown'}`
+  const evidence =
+    link.sameRequest === null
+      ? `${matched}, the text ticket was only a general request for help`
+      : `${matched}, ${link.sameRequest}% sure`
   return (
     <p
       data-linked-close

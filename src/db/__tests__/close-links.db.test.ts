@@ -103,6 +103,7 @@ function closedCase(row: SupportCase): ClosedRequest {
     phone: null,
     submissionId: row.submissionId,
     topic: null,
+    category: null,
     closedAt: row.closedAt ?? T2,
   }
 }
@@ -115,6 +116,7 @@ function closedTicket(row: SmsSupportTicket): ClosedRequest {
     phone: row.phoneE164,
     submissionId: row.submissionId,
     topic: topicOf(row),
+    category: row.category,
     closedAt: row.closedAt ?? T2,
   }
 }
@@ -127,6 +129,7 @@ function openTicket(row: SmsSupportTicket): OpenRequest {
     phone: row.phoneE164,
     submissionId: row.submissionId,
     topic: topicOf(row),
+    category: row.category,
   }
 }
 
@@ -138,6 +141,7 @@ function openCase(row: SupportCase): OpenRequest {
     phone: null,
     submissionId: row.submissionId,
     topic: null,
+    category: null,
   }
 }
 

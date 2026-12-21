@@ -17,6 +17,7 @@ import { CLOSE_CHANNEL, CLOSE_LINK_OUTCOME, CLOSE_MATCH, type CloseMatch } from 
 import { DEFAULT_DECISION_MODEL } from '@/lib/email-agent/classify'
 import { decideNoul, type NoulQuestion } from '@/lib/email-agent/classify/decision-client'
 import { toE164UsPhone } from '@/lib/phone-utils'
+import { SMS_SUPPORT_CATEGORY } from '@/lib/sms-support-types'
 
 const HOUR_MS = 60 * 60 * 1000
 export const OPEN_WINDOW_MS = 72 * HOUR_MS
@@ -37,7 +38,7 @@ export type SameRequestJudge = (pair: {
 export const SAME_REQUEST_QUESTION: NoulQuestion = {
   type: 'noul',
   instructions:
-    'The state holds two support conversations that look like they come from the same patient of OnlineDoctorNote, a telehealth service where a doctor issues notes for work and school. state.sms is a text-message support ticket: its topic is the menu category the patient picked and our summary, and its messages are what the patient texted, oldest first; a message may be only a menu number. state.email is an email support case: its messages are what the patient emailed, oldest first, followed by the requests we recorded from them. Are both conversations about the same request, so that answering one answers the other? Count these as the same request: the same question about the status or delivery of their note, the same refund, the same change of dates or extension, the same form, the same correction to the note such as name, date of birth or purpose, or the same diagnosis question. Answer no if they ask for different things, if one asks for something the other does not mention, or if either is too vague to tell. state.matchedOn says what tied the two to one patient: email, phone or name. A name alone can belong to two different people: when state.matchedOn is name, answer yes only if the conversations themselves show the same order, dates or details.',
+    'The state holds two support conversations that look like they come from the same patient of OnlineDoctorNote, a telehealth service where a doctor issues notes for work and school. state.sms is a text-message support ticket: its topic is the menu category the patient picked and our summary, and its messages are what the patient texted, oldest first. Treat the topic as the main signal of what the text ticket is about, because the texts are often only menu numbers or "Help". state.email is an email support case: its messages are what the patient emailed, oldest first, followed by the requests we recorded from them; compare the topic of the text ticket with what the email asks and those requests. Are both conversations about the same request, so that answering one answers the other? Count these as the same request: the same question about the status or delivery of their note, the same refund, the same change of dates or extension, the same form, the same correction to the note such as name, date of birth or purpose, or the same diagnosis question. Answer no if they ask for different things, if one asks for something the other does not mention, or if either is too vague to tell. state.matchedOn says what tied the two to one patient: email, phone or name. A name alone can belong to two different people: when state.matchedOn is name, answer yes only if the conversations themselves show the same order, dates or details.',
 }
 
 export const judgeSameRequest: SameRequestJudge = async (pair) => {
@@ -108,19 +109,33 @@ async function candidateKeys(candidates: readonly OpenRequest[]): Promise<Map<st
   )
 }
 
-async function conversation(request: SupportRequest): Promise<Conversation> {
+const MENU_INPUT = /^(help|hi|hello|hey|menu|start|\d{1,2})?[.!?]*$/i
+
+type Read = { readonly conversation: Conversation; readonly generalHelp: boolean }
+
+async function read(request: SupportRequest): Promise<Read> {
   const texts =
     request.channel === CLOSE_CHANNEL.SMS
       ? await listTicketTexts(request.id)
       : await listCaseTexts(request.id)
   return {
-    topic: request.topic,
-    messages: texts.slice(-MAX_MESSAGES).map((text) => text.slice(0, MAX_MESSAGE_CHARS)),
+    conversation: {
+      topic: request.topic,
+      messages: texts.slice(-MAX_MESSAGES).map((text) => text.slice(0, MAX_MESSAGE_CHARS)),
+    },
+    generalHelp:
+      request.channel === CLOSE_CHANNEL.SMS &&
+      (request.category === null || request.category === SMS_SUPPORT_CATEGORY.OTHER) &&
+      texts.every((text) => MENU_INPUT.test(text.trim())),
   }
 }
 
-function summaryFor(source: ClosedRequest, match: CloseMatch, sameRequest: number): string {
-  return `Closed automatically: email case ${source.id} was closed and is about the same request (matched on ${match.toLowerCase()}, ${sameRequest}% sure). Return it to CSR if this is wrong.`
+function summaryFor(source: ClosedRequest, match: CloseMatch, sameRequest: number | null): string {
+  const why =
+    sameRequest === null
+      ? `was closed, and this text ticket was only a general request for help (matched on ${match.toLowerCase()})`
+      : `was closed and is about the same request (matched on ${match.toLowerCase()}, ${sameRequest}% sure)`
+  return `Closed automatically: email case ${source.id} ${why}. Return it to CSR if this is wrong.`
 }
 
 const CLOSE_MATCH_WORD = {
@@ -129,7 +144,12 @@ const CLOSE_MATCH_WORD = {
   [CLOSE_MATCH.NAME]: 'name',
 } as const
 
-type Judged = { candidate: OpenRequest; match: CloseMatch; sameRequest: number; same: boolean }
+type Judged = {
+  candidate: OpenRequest
+  match: CloseMatch
+  sameRequest: number | null
+  same: boolean
+}
 
 async function judgeMatches(source: ClosedRequest, judge: SameRequestJudge): Promise<Judged[]> {
   const window = {
@@ -147,16 +167,23 @@ async function judgeMatches(source: ClosedRequest, judge: SameRequestJudge): Pro
     return match ? [{ candidate, match }] : []
   })
   if (matched.length === 0) return []
-  const sourceConversation = await conversation(source)
+  const sourceRead = await read(source)
   const judged: Judged[] = []
   for (const { candidate, match } of matched) {
-    const other = await conversation(candidate)
-    const matchedOn = CLOSE_MATCH_WORD[match]
-    const pair =
+    const candidateRead = await read(candidate)
+    const [sms, email] =
       source.channel === CLOSE_CHANNEL.SMS
-        ? { sms: sourceConversation, email: other, matchedOn }
-        : { sms: other, email: sourceConversation, matchedOn }
-    const probability = await judge(pair)
+        ? [sourceRead, candidateRead]
+        : [candidateRead, sourceRead]
+    if (sms.generalHelp) {
+      judged.push({ candidate, match, sameRequest: null, same: true })
+      continue
+    }
+    const probability = await judge({
+      sms: sms.conversation,
+      email: email.conversation,
+      matchedOn: CLOSE_MATCH_WORD[match],
+    })
     judged.push({
       candidate,
       match,

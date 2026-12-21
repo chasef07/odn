@@ -107,6 +107,69 @@ describe('syncClosedRequests', () => {
     expect(judge).toHaveBeenCalledTimes(1)
   })
 
+  it.each([null, 'OTHER'] as const)(
+    'closes a NEEDS_CSR ticket of only menu input (category %s) as a general help request, without the judge',
+    async (category) => {
+      await seedSubmission(approved, { email: 'pat@example.com', phone: '(555) 123-4567' })
+      const ticket = await ticketFor()
+      await textOn(ticket.id, 'Help', 'msg-1')
+      await textOn(ticket.id, ' 2 ', 'msg-2')
+      const escalated = await transition('escalate', ticket.id, {
+        at: new Date(),
+        from: 'OPEN',
+        category,
+        adminSummary: 'Customer asked for help.',
+        collectedData: {},
+      })
+      expect(escalated).toMatchObject({ ok: true, value: { status: 'NEEDS_CSR' } })
+      const closedAt = after(new Date(), MINUTE)
+      const source = await closedEmailCase('pat@example.com', null, closedAt)
+      const judge = judgeSaying(0)
+      const now = after(closedAt, MINUTE)
+
+      const summary = await syncClosedRequests({ now: () => now, judge })
+
+      expect(summary).toMatchObject({ checked: 1, closed: 1 })
+      expect(judge).not.toHaveBeenCalled()
+      expect(await findSupportTicketDetail(ticket.id)).toMatchObject({
+        status: 'CLOSED',
+        adminSummary: `Closed automatically: email case ${source.id} was closed, and this text ticket was only a general request for help (matched on phone). Return it to CSR if this is wrong.`,
+      })
+      expect(await listLinkedCloses(source.id)).toMatchObject([
+        { targetId: ticket.id, outcome: 'CLOSED', matchedOn: 'PHONE', sameRequest: null },
+      ])
+    }
+  )
+
+  it('still asks the judge about a menu-only ticket that picked a category', async () => {
+    await seedSubmission(approved, { email: 'pat@example.com', phone: '(555) 123-4567' })
+    const ticket = await ticketFor()
+    await textOn(ticket.id, '1', 'msg-1')
+    await transition('escalate', ticket.id, {
+      at: new Date(),
+      from: 'OPEN',
+      category: 'REFUND',
+      adminSummary: 'Refund requested',
+      collectedData: {},
+    })
+    const closedAt = after(new Date(), MINUTE)
+    await closedEmailCase('pat@example.com', null, closedAt)
+    const judge = judgeSaying(0.2)
+
+    await syncClosedRequests({ now: () => after(closedAt, MINUTE), judge })
+
+    expect(judge).toHaveBeenCalledWith(
+      expect.objectContaining({ sms: { topic: 'REFUND: Refund requested', messages: ['1'] } })
+    )
+    expect(await ticketStatus(ticket.id)).toBe('NEEDS_CSR')
+  })
+
+  it('tells the judge the menu category is the main signal', () => {
+    expect(SAME_REQUEST_QUESTION.instructions).toContain(
+      'Treat the topic as the main signal of what the text ticket is about, because the texts are often only menu numbers or "Help".'
+    )
+  })
+
   it('matches on the phone of the ticket against the order of the email case', async () => {
     const order = await seedSubmission(approved, {
       email: 'order@example.com',
@@ -136,6 +199,7 @@ describe('syncClosedRequests', () => {
       patientLastName: 'LOVELACE',
     })
     const ticket = await ticketFor('+15557770000', smsOrder.id)
+    await textOn(ticket.id, 'Where is my note?', 'msg-real')
     const closedAt = after(new Date(), MINUTE)
     const source = await closedEmailCase('one@example.com', emailOrder.id, closedAt)
     const judge = judgeSaying(0.9)
@@ -175,6 +239,7 @@ describe('syncClosedRequests', () => {
   it('leaves the ticket open when the judge is not sure it is the same request', async () => {
     await seedSubmission(approved, { email: 'pat@example.com', phone: '(555) 123-4567' })
     const ticket = await ticketFor()
+    await textOn(ticket.id, 'Where is my note?', 'msg-real')
     const closedAt = after(new Date(), MINUTE)
     await closedEmailCase('pat@example.com', null, closedAt)
 
@@ -255,6 +320,7 @@ describe('syncClosedRequests', () => {
       }
     )
     const ticket = await ticketFor(PHONE, order.id)
+    await textOn(ticket.id, 'Where is my note?', 'msg-real')
     const closedAt = after(new Date(), MINUTE)
     const closed = await transition('closeByAdmin', ticket.id, { at: closedAt })
     expect(closed.ok).toBe(true)
@@ -268,7 +334,7 @@ describe('syncClosedRequests', () => {
       status: 'WAITING_DOCTOR',
     })
     expect(judge).toHaveBeenCalledWith({
-      sms: { topic: null, messages: [] },
+      sms: { topic: null, messages: ['Where is my note?'] },
       email: { topic: null, messages: ['Refund please', 'Request: Refund'] },
       matchedOn: 'email',
     })
@@ -277,6 +343,7 @@ describe('syncClosedRequests', () => {
   it('records nothing when the judge fails, so the next run tries again', async () => {
     await seedSubmission(approved, { email: 'pat@example.com', phone: '(555) 123-4567' })
     const ticket = await ticketFor()
+    await textOn(ticket.id, 'Where is my note?', 'msg-real')
     const closedAt = after(new Date(), MINUTE)
     await closedEmailCase('pat@example.com', null, closedAt)
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
