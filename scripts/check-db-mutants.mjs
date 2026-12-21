@@ -96,6 +96,13 @@ const EQUIVALENT = [
       'The transaction holds the case lock so a decision on the same case waits until the close is written; the close-links caller already runs it inside its own transaction, and a race cannot show on the PGlite test database, which runs every connection on one session.',
   },
   {
+    module: 'support-case-lifecycle',
+    function: 'LINKED_CLOSE_FROM',
+    mutation: 'add CLOSED to status list: [OPEN, WAITING_PATIENT]',
+    reason:
+      'closeLinkedCase refuses a CLOSED case with the status refusal from cases.close.from before it reads LINKED_CLOSE_FROM.',
+  },
+  {
     module: 'close-links',
     function: 'listCaseTexts',
     mutation: 'drop ORDER BY: sent_at',
