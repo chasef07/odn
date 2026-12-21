@@ -253,6 +253,15 @@ describe('referencedOrders', () => {
     expect(referencedOrders([OLD, OLDER], email)).toEqual([OLD])
   })
 
+  it('counts the lines the patient pastes from our list as their answer', () => {
+    const list = '#AAAAAAA1, submitted November 20, 2026\n#AAAAAAA2, submitted October 20, 2026'
+    const history = [{ from: 'us' as const, text: `Which request?\n\n${list}`, sentAt: NOW }]
+    const one = { ...EMAIL, bodyText: '#AAAAAAA2, submitted October 20, 2026', history }
+    expect(referencedOrders([OLD, OLDER], one)).toEqual([OLDER])
+    const both = { ...EMAIL, bodyText: `Both:\n${list}\nthanks`, history }
+    expect(referencedOrders([OLD, OLDER], both)).toEqual([])
+  })
+
   it('goes by the newest message when it names an order itself', () => {
     const email = {
       ...EMAIL,

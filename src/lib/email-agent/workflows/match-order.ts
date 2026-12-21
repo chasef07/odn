@@ -54,17 +54,22 @@ export function submissionReference(submissionId: string): string {
 }
 
 function ownWords(text: string, email: InboundEmail): string {
-  const ours = (email.history ?? [])
+  const lines = text.split('\n').filter((line) => !line.trim().startsWith('>'))
+  const said = new Set(lines.map((line) => line.trim()))
+  const pastedLists = (email.history ?? [])
     .filter((message) => message.from !== 'patient')
-    .map((message) => message.text)
-  return text
-    .split('\n')
-    .filter((line) => {
-      const said = line.replace(/^[>\s]+/, '').trim()
-      return said === '' || (!line.trim().startsWith('>') && !ours.some((m) => m.includes(said)))
-    })
-    .join('\n')
+    .map((message) =>
+      message.text
+        .split('\n')
+        .map((line) => line.trim())
+        .filter((line) => LISTED_REFERENCE.test(line))
+    )
+    .filter((listed) => listed.length > 1 && listed.every((line) => said.has(line)))
+    .flat()
+  return lines.filter((line) => !pastedLists.includes(line.trim())).join('\n')
 }
+
+const LISTED_REFERENCE = /#[0-9A-F]{8}\b/i
 
 function patientMessages(email: InboundEmail): PatientMessage[] {
   const written = [
