@@ -255,6 +255,7 @@ Every push to `main` deploys staging. When staging succeeds, release-please open
 - `.github/workflows` has CI and the staging and production deploy.
 - `docs` has the Cloud Run runbook and the attribution and purchase tracking notes.
 - `eslint-rules` has the repo's own ESLint rules and their tests.
+- `monitoring` has the Cloud Monitoring alert policies for production, one JSON file each.
 - `public` has static images and `llms-full.txt`.
 - `scripts` has the checks that `npm run check` runs, the migration entry point, and one-off maintenance scripts.
 - `src` has the app.
