@@ -185,11 +185,21 @@ describe('POST /api/webhooks/telnyx', () => {
   it('does not record unmatched finalized receipts as processed', async () => {
     mockRecordSmsMessageFinalized.mockResolvedValue(0)
 
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+
     const response = await POST(buildRequest('message.finalized'))
 
-    expect(response.status).toBe(500)
+    expect(response.status).toBe(409)
+    expect(warn).toHaveBeenCalledWith(
+      'Telnyx finalized receipt has no matching SMS message:',
+      expect.objectContaining({
+        eventId: expect.any(String),
+        providerMessageId: expect.any(String),
+      })
+    )
     expect(mockRecordProcessedTelnyxEvent).not.toHaveBeenCalled()
     expect(mockInsertProcessingTelnyxEvent).not.toHaveBeenCalled()
+    warn.mockRestore()
   })
 
   it('records inbound opt-outs at the Telnyx event time', async () => {

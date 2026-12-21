@@ -136,7 +136,11 @@ export async function POST(request: NextRequest) {
   }
 
   if (!shouldRecordEvent) {
-    return NextResponse.json({ error: 'SMS message not found for receipt' }, { status: 500 })
+    console.warn('Telnyx finalized receipt has no matching SMS message:', {
+      eventId: data.id,
+      providerMessageId: data.payload?.id,
+    })
+    return NextResponse.json({ error: 'SMS message not found for receipt' }, { status: 409 })
   }
 
   await recordProcessedTelnyxEvent({
