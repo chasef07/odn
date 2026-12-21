@@ -325,6 +325,12 @@ function refund(request: Request): WorkflowResult {
 function maybeReply(request: Request): WorkflowResult {
   const notMaybe = requireStatus(request, SubmissionStatus.MAYBE)
   if (notMaybe) return notMaybe
+  if (ASKS_REFUND.test(request.email.bodyText)) {
+    return refund({
+      ...request,
+      details: { ...request.details, refundReason: request.details.refundReason ?? 'other' },
+    })
+  }
   const summary = request.details.maybeAnswerSummary
   if (summary === null) return repeatMaybeQuestion(request.submission)
   return queue(request, 'queued_maybe_reply', {

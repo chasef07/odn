@@ -543,6 +543,24 @@ describe('maybe_reply', () => {
     })
   })
 
+  it("queues a refund asked in reply to the doctor's question as a REFUND for Jason", async () => {
+    const [outcome] = await converse(
+      'maybe_reply',
+      [
+        {
+          body: 'I do not want to answer that, please just refund me.',
+          details: { maybeAnswerSummary: 'Patient declines to answer.' },
+        },
+      ],
+      { rows: { email: [maybe] } }
+    )
+    expect(queued(outcome, 'queued_refund')).toMatchObject({
+      kind: 'REFUND',
+      submissionId: SUBMISSION_ID,
+      reason: 'patient asked for a refund',
+    })
+  })
+
   it('hands an answer on a request that is not in MAYBE to Jason', async () => {
     const [outcome] = await converse('maybe_reply', [
       { body: 'Here is my answer.', details: { maybeAnswerSummary: 'Cough.' } },
