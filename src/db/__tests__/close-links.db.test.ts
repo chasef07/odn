@@ -159,6 +159,22 @@ describe('listUncheckedCloses', () => {
     expect(await listUncheckedCloses(T2)).toEqual([closedTicket(ticket), closedCase(lateCase)])
   })
 
+  it('includes a close at the cut-off', async () => {
+    const found = await seedCase({ status: 'CLOSED', closedAt: T2 })
+    const ticket = await seedTicket({ status: SMS_SUPPORT_STATUS.CLOSED, closedAt: T2 })
+
+    expect(await listUncheckedCloses(T2)).toEqual([closedCase(found), closedTicket(ticket)])
+  })
+
+  it('does not let a check of a later close cover an earlier one', async () => {
+    const found = await seedCase({ status: 'CLOSED', closedAt: T2 })
+    const ticket = await seedTicket({ status: SMS_SUPPORT_STATUS.CLOSED, closedAt: T2 })
+    await check(closedCase(found), T3)
+    await check(closedTicket(ticket), T3)
+
+    expect(await listUncheckedCloses(T1)).toEqual([closedCase(found), closedTicket(ticket)])
+  })
+
   it('skips a close a check already covers, but not an earlier close of the same request', async () => {
     const checkedCase = await seedCase({ status: 'CLOSED', closedAt: T2 })
     const checkedTicket = await seedTicket({ status: SMS_SUPPORT_STATUS.CLOSED, closedAt: T2 })
@@ -448,6 +464,22 @@ describe('closeLinked', () => {
     expect(await closeLinked({ ...evidence, source, target: openTicket(ticket) })).toBe('HELD')
     expect(await allLinks()).toHaveLength(2)
   })
+
+  it('keeps the target open when the close cannot be recorded', async () => {
+    const source = closedCase(await seedCase({ status: 'CLOSED', closedAt: T2 }))
+    const ticket = await seedTicket({ status: SMS_SUPPORT_STATUS.NEEDS_CSR })
+    await db.affected(
+      sql`${insert(closeLinks, { sourceChannel: 'EMAIL', sourceId: source.id, sourceClosedAt: T2, targetId: ticket.id, outcome: 'DIFFERENT', matchedOn: 'EMAIL', sameRequest: 10, createdAt: T2 })}`
+    )
+
+    await expect(closeLinked({ ...evidence, source, target: openTicket(ticket) })).rejects.toThrow()
+
+    expect(
+      await db.one(
+        sql`SELECT ${selectAll(smsSupportTickets)} FROM sms_support_tickets WHERE id = ${ticket.id}`
+      )
+    ).toEqual(ticket)
+  })
 })
 
 describe('listLinkedCloses', () => {
@@ -460,6 +492,9 @@ describe('listLinkedCloses', () => {
     await insertLink('r-1', 'CLOSED', T2)
     await insertLink('r-1', 'DIFFERENT', T3)
     await insertLink('r-1', 'HELD', T3)
+    await db.affected(
+      sql`${insert(closeLinks, { sourceChannel: 'SMS', sourceId: 'r-1', sourceClosedAt: T3, targetId: null, outcome: 'NONE', matchedOn: null, sameRequest: null, createdAt: T3 })}`
+    )
     await insertLink('r-2', 'CLOSED', T3)
 
     expect(await listLinkedCloses('r-1')).toMatchObject([

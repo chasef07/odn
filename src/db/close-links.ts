@@ -52,7 +52,6 @@ export async function listUncheckedCloses(since: Date): Promise<ClosedRequest[]>
   const cases = await db.rows(
     sql`SELECT ${select(supportCases, ['id', 'patientEmail', 'submissionId', 'closedAt'], { alias: 'c' })} FROM support_cases c WHERE ${and(
       sql`c.channel = ${SUPPORT_CASE_CHANNEL.EMAIL}`,
-      sql`c.status = ${SUPPORT_CASE_STATUS.CLOSED}`,
       sql`c.closed_at >= ${since}`,
       sql`NOT EXISTS (SELECT 1 FROM close_links l WHERE l.source_channel = ${CLOSE_CHANNEL.EMAIL} AND l.source_id = c.id AND l.source_closed_at = c.closed_at)`
     )}`
@@ -154,7 +153,7 @@ export async function findPatientSubmissions(keys: {
       sql`sms_phone_e164 = ANY(${array(keys.phones, 'text')})`,
       sql`'+1' || ${digits} = ANY(${array(keys.phones, 'text')})`,
       sql`'+' || ${digits} = ANY(${array(keys.phones, 'text')})`
-    )} ORDER BY created_at`
+    )}`
   )
 }
 
