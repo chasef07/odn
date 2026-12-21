@@ -264,6 +264,27 @@ describe('handleCaseMessage: history', () => {
     })
   })
 
+  it('keeps the case state of the turn before a thank-you that asked for nothing', async () => {
+    const quiet = {
+      workflow: null,
+      reply: null,
+      toJason: null,
+      queue: null,
+      patientCase: { status: 'CLOSED' },
+    }
+    db.listCaseMessages.mockResolvedValue([
+      stored({ id: 'm1', outcome: { workflow: { tag: 'refund' }, reply: null } }),
+      stored({ id: 'm2', outcome: quiet }),
+    ])
+    const deps = fakeDeps()
+
+    await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'dry-run', gate: GATE })
+
+    expect(deps.extract).toHaveBeenCalledWith(
+      expect.objectContaining({ caseState: expect.objectContaining({ tag: 'refund' }) })
+    )
+  })
+
   it('reads the workflow and reply of the latest stored outcome into the case state', async () => {
     db.listCaseMessages.mockResolvedValue([
       stored({ id: 'm1', outcome: { workflow: { tag: 'refund' }, reply: null } }),

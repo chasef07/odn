@@ -1134,11 +1134,12 @@ describe('processEmail: picking one of several orders without asking', () => {
     const deps = fakeDeps({ rows: { email: [newest, old] } })
     const email = { ...ASKING, bodyText: 'Both of them: #A1B2C3D4 and #914645E0' }
     const outcome = await processEmail(email, deps, dryRun)
-    expect(outcome.reply).toBeNull()
-    expect(outcome.toJason).toEqual({
+    expect(outcome.reply?.templateId).toBe('queued_review')
+    expect(outcome.queue).toMatchObject({
+      kind: 'REVIEW',
+      submissionId: SUBMISSION_ID,
       reason: 'patient named 2 requests: #914645E0, #A1B2C3D4',
     })
-    expect(outcome.queue).toMatchObject({ kind: 'REVIEW', submissionId: SUBMISSION_ID })
   })
 
   it.each(['change_dob', 'change_purpose', 'name_correction'] as const)(
@@ -1541,6 +1542,17 @@ describe('processEmail: never the same reply twice in a row', () => {
     expect(outcome.patientCase.status).toBe('WAITING_DOCTOR')
   })
 
+  it('resends the note again when the patient asks again', async () => {
+    const deps = fakeDeps({ rows: { email: [submission()] }, verification: { id: 'ver_1' } })
+    const first = await processEmail({ ...EMAIL, subject: 'My note' }, deps, dryRun)
+    expect(first.actions).toHaveLength(1)
+    const history = [{ from: 'us' as const, text: first.reply?.text ?? '', sentAt: IN_HOURS }]
+    const again = await processEmail({ ...EMAIL, subject: 'My note', history }, deps, dryRun)
+    expect(again.reply?.templateId).toBe(first.reply?.templateId)
+    expect(again.actions).toHaveLength(1)
+    expect(again.toJason).toBeNull()
+  })
+
   it('still sends it when another message of ours or the team came in between', async () => {
     for (const from of ['us', 'team'] as const) {
       const history = [
@@ -1551,5 +1563,36 @@ describe('processEmail: never the same reply twice in a row', () => {
       expect(outcome.reply?.templateId, from).toBe('awaiting_review')
       expect(outcome.toJason, from).toBeNull()
     }
+  })
+})
+
+describe('processEmail: review follow-ups', () => {
+  it('attaches the order the workflow verified, not a fresh guess, to its hand-off', async () => {
+    const denied = submission({ id: '22222222-0000-4000-8000-000000000002', status: 'DENIED' })
+    const deps = fakeDeps({ intent: verdict('extension'), rows: { email: [denied] } })
+    deps.loadSnapshot.mockResolvedValue({ email: SENDER, orders: [], openCases: [] })
+    const opts = { ...dryRun, gate: { ...GATE, enabled: ['extension' as const] } }
+    const outcome = await processEmail({ ...EMAIL, subject: 'Extension' }, deps, opts)
+    expect(outcome.toJason).toEqual({ reason: 'extension on a DENIED submission' })
+    expect(outcome.queue).toMatchObject({ kind: 'REVIEW', submissionId: denied.id, proposed: {} })
+  })
+
+  it('reads a short answer to a question a team member asked, instead of closing quietly', async () => {
+    const deps = fakeDeps({ rows: { email: [submission({ status: 'PENDING_REVIEW' })] } })
+    deps.acknowledgesOnly.mockResolvedValue(ACKNOWLEDGES_THRESHOLD)
+    const history = [{ from: 'team' as const, text: 'Do you want the refund?', sentAt: IN_HOURS }]
+    const outcome = await processEmail({ ...EMAIL, bodyText: 'Yes, thanks', history }, deps, dryRun)
+    expect(deps.acknowledgesOnly).not.toHaveBeenCalled()
+    expect(outcome.patientCase.status).not.toBe('CLOSED')
+  })
+
+  it('does not treat a thank-you with an attachment as asking for nothing', async () => {
+    const deps = fakeDeps({ rows: { email: [submission({ status: 'PENDING_REVIEW' })] } })
+    deps.acknowledgesOnly.mockResolvedValue(ACKNOWLEDGES_THRESHOLD)
+    const attachments = [{ id: 'a', filename: 'form.pdf', contentType: 'application/pdf' }]
+    const email = { ...EMAIL, bodyText: 'Thank you!', attachments }
+    const outcome = await processEmail(email, deps, dryRun)
+    expect(deps.acknowledgesOnly).not.toHaveBeenCalled()
+    expect(outcome.patientCase.status).not.toBe('CLOSED')
   })
 })

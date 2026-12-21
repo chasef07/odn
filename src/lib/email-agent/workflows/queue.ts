@@ -82,7 +82,10 @@ export async function runQueueRequest(
   if (!verification.verified) return verification.result
   const answered = await maybeAnswer(tag, email, details, deps)
   const reasoned = await refundReasonStated(tag, email, verification.submission, answered, deps)
-  return runQueueRequestFor(tag, email, verification.submission, reasoned)
+  return {
+    ...runQueueRequestFor(tag, email, verification.submission, reasoned),
+    submissionId: verification.submission.id,
+  }
 }
 
 export const STATES_REASON_THRESHOLD = 0.5
@@ -404,6 +407,16 @@ function form(request: Request): WorkflowResult {
     summary: `Complete a form: ${request.details.formType ?? pdf.filename}`,
     reason: 'patient sent a form for the doctor',
   })
+}
+
+export function handToTeam(
+  tag: QueueTag,
+  email: InboundEmail,
+  submission: EmailAgentSubmission,
+  details: RequestDetails,
+  reason: string
+): WorkflowResult {
+  return review({ tag, email, submission, details }, reason)
 }
 
 function review(request: Request, reason: string): WorkflowResult {

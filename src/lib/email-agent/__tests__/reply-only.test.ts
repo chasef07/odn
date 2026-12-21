@@ -205,11 +205,12 @@ describe('issue_or_eval_date', () => {
       fakeDeps('issue_or_eval_date', { rows: { reference: [submission()] } }),
       dryRun
     )
-    expect(outcome.reply).toBeNull()
-    expect(outcome.toJason).toEqual({
+    expect(outcome.reply?.templateId).toBe('queued_review')
+    expect(outcome.queue).toMatchObject({
+      kind: 'REVIEW',
+      submissionId: SUBMISSION_ID,
       reason: 'issue_or_eval_date, but the message names neither that date nor new dates',
     })
-    expect(outcome.queue?.kind).toBe('REVIEW')
   })
 
   it('runs the date change when new excused days are given without issue-date wording', async () => {

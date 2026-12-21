@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest'
-import { pickOrder, referencedOrders, type MatchableOrder } from '../workflows/match-order'
+import {
+  guessOrder,
+  pickOrder,
+  referencedOrders,
+  type MatchableOrder,
+} from '../workflows/match-order'
 import type { InboundEmail } from '../types'
 
 const NOW = '2026-12-20T15:00:00.000Z'
@@ -100,6 +105,19 @@ describe('pickOrder', () => {
     expect(pickOrder([OLD, bought], chase, 'form')).toBe(bought)
   })
 
+  it('picks the order bought just before the thread began over one bought since', () => {
+    const started = hoursBefore(24 * 15).toISOString()
+    const bought = order('ccccccc5', { createdAt: hoursBefore(1, started) })
+    const since = order('ccccccc6', { createdAt: hoursBefore(2) })
+    const chase = {
+      ...EMAIL,
+      history: [
+        { from: 'patient' as const, text: 'Subject: Form\n\nPlease fill it', sentAt: started },
+      ],
+    }
+    expect(pickOrder([since, bought, OLD], chase, 'form')).toBe(bought)
+  })
+
   it('does not count from the thread start for an order bought after it', () => {
     const started = hoursBefore(24 * 15).toISOString()
     const later = order('ccccccc4', { createdAt: hoursBefore(24 * 5) })
@@ -178,6 +196,20 @@ describe('pickOrder', () => {
     expect(pickOrder(same, { ...EMAIL, bodyText: 'Thanks, Robin' }, 'form')).toBeNull()
   })
 
+  it('does not read an everyday word as a first name', () => {
+    for (const [name, bodyText] of [
+      ['Will', 'I will need the dates changed. Will that work?'],
+      ['May', 'May I get the dates changed in May?'],
+      ['casey', 'It is the casey mentioned before.'],
+    ]) {
+      const named = { ...OLDER, patientFirstName: name }
+      expect(pickOrder([OLD, named], { ...EMAIL, bodyText }, 'dates_wrong'), name).toBeNull()
+    }
+    const stored = { ...OLDER, patientFirstName: 'casey' }
+    const email = { ...EMAIL, bodyText: 'This is for Casey.' }
+    expect(pickOrder([OLD, stored], email, 'dates_wrong')).toBe(stored)
+  })
+
   it('picks nothing when two rungs point at different orders', () => {
     const maybe = order('eeeeeee1', { status: 'MAYBE', createdAt: hoursBefore(100) })
     const recent = order('eeeeeee2', { createdAt: hoursBefore(2) })
@@ -201,12 +233,54 @@ describe('referencedOrders', () => {
     const email = {
       ...EMAIL,
       subject: 'Re: form #AAAAAAA1',
-      bodyText: 'and also aaaaaaa2',
+      bodyText: 'Hello',
+      history: [
+        { from: 'patient' as const, text: 'and also aaaaaaa2', sentAt: NOW },
+        { from: 'us' as const, text: '#BBBBBBB1, submitted December 1, 2026', sentAt: NOW },
+      ],
+    }
+    const listed = order('bbbbbbb1')
+    expect(referencedOrders([OLD, OLDER, listed], email)).toEqual([OLD, OLDER])
+  })
+
+  it('ignores references the patient only quotes back from our message', () => {
+    const list = '#AAAAAAA1, submitted November 20, 2026\n#AAAAAAA2, submitted October 20, 2026'
+    const email = {
+      ...EMAIL,
+      bodyText: `The first one, #AAAAAAA1 please\n\n${list}\n> ${list}`,
+      history: [{ from: 'us' as const, text: `Which request?\n\n${list}`, sentAt: NOW }],
+    }
+    expect(referencedOrders([OLD, OLDER], email)).toEqual([OLD])
+  })
+
+  it('goes by the newest message when it names an order itself', () => {
+    const email = {
+      ...EMAIL,
+      subject: 'Re: status',
+      bodyText: 'And what about #AAAAAAA2?',
+      history: [{ from: 'patient' as const, text: 'Status of #AAAAAAA1?', sentAt: NOW }],
+    }
+    expect(referencedOrders([OLD, OLDER], email)).toEqual([OLDER])
+  })
+
+  it('finds both orders named in one message', () => {
+    const email = {
+      ...EMAIL,
+      bodyText: 'For #AAAAAAA1 and aaaaaaa2',
       history: [
         { from: 'us' as const, text: '#BBBBBBB1, submitted December 1, 2026', sentAt: NOW },
       ],
     }
     const listed = order('bbbbbbb1')
     expect(referencedOrders([OLD, OLDER, listed], email)).toEqual([OLD, OLDER])
+  })
+})
+
+describe('guessOrder', () => {
+  it('is sure of an only order unless it is more than 30 days old', () => {
+    const fresh = order('ddddddd1', { createdAt: hoursBefore(24 * 29) })
+    const stale = order('ddddddd2', { createdAt: hoursBefore(24 * 31) })
+    expect(guessOrder([fresh], EMAIL, null)).toEqual({ order: fresh, sure: true })
+    expect(guessOrder([stale], EMAIL, null)).toEqual({ order: stale, sure: false })
   })
 })

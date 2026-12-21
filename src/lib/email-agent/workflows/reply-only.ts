@@ -103,7 +103,7 @@ async function withSubmission(
   const extracted = { ...identity, ...details }
   const verification = await verifySender(email, identity, deps, tag)
   if (!verification.verified) return { extracted, ...verification.result }
-  return { extracted, ...run(verification.submission) }
+  return { extracted, ...run(verification.submission), submissionId: verification.submission.id }
 }
 
 export function daysBeforeSubmission(day: DateOnly, submission: EmailAgentSubmission): number {

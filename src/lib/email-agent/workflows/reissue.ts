@@ -1,3 +1,4 @@
+import type { EmailAgentSubmission } from '@/db/email-agent'
 import { SubmissionStatus, type Submission } from '@/db/types'
 import { dateOnlyFromUtcDate, todayUTC, type DateOnly } from '@/lib/dates'
 import { hasGuardianFormat, isMinorOn } from '@/lib/note-reissue'
@@ -40,8 +41,20 @@ export async function runReissue(
 ): Promise<WorkflowResult> {
   const verification = await verifySender(email, extracted, deps, tag)
   if (!verification.verified) return verification.result
+  const { id } = verification.submission
+  return {
+    ...(await reissueFor(tag, verification.submission, correction, deps, mode)),
+    submissionId: id,
+  }
+}
 
-  const { id, status } = verification.submission
+async function reissueFor(
+  tag: ReissueTag,
+  { id, status }: EmailAgentSubmission,
+  correction: CorrectionExtraction,
+  deps: WorkflowDeps,
+  mode: Mode
+): Promise<WorkflowResult> {
   if (status !== SubmissionStatus.APPROVED) return toJason(`submission ${status}`)
 
   const submission = await deps.getSubmission(id)

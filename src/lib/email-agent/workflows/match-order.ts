@@ -19,6 +19,8 @@ export const RECENT_ORDER_MS = 72 * 60 * 60 * 1000
 
 export const BOUGHT_TOGETHER_MS = 60 * 60 * 1000
 
+export const ONLY_ORDER_SURE_MS = 30 * 24 * 60 * 60 * 1000
+
 export type MatchableOrder = Pick<
   Submission,
   'id' | 'status' | 'createdAt' | 'firstDayOff' | 'lastDayOff'
@@ -39,10 +41,29 @@ export const CHANGES_NOTE_ALONE: readonly IntentTag[] = [
 const YESTERDAY = /\b(yesterday|last night)\b/i
 const TODAY = /\b(today|this morning|tonight|just (now )?(paid|ordered|submitted|purchased))\b/i
 
+const NAMES_THAT_ARE_WORDS = new Set(
+  'will may april june august mark grace hope rose art sue pat bill don joy faith dawn summer autumn chase rich bob drew penny miles grant frank max ray guy dean cliff lane page sky angel christian destiny chance earnest major king prince young long son'.split(
+    ' '
+  )
+)
+
 type PatientMessage = { text: string; day: DateOnly | null }
 
 export function submissionReference(submissionId: string): string {
   return formatReferenceId(submissionId, true).slice(0, REFERENCE_LENGTH)
+}
+
+function ownWords(text: string, email: InboundEmail): string {
+  const ours = (email.history ?? [])
+    .filter((message) => message.from !== 'patient')
+    .map((message) => message.text)
+  return text
+    .split('\n')
+    .filter((line) => {
+      const said = line.replace(/^[>\s]+/, '').trim()
+      return said === '' || (!line.trim().startsWith('>') && !ours.some((m) => m.includes(said)))
+    })
+    .join('\n')
 }
 
 function patientMessages(email: InboundEmail): PatientMessage[] {
@@ -52,15 +73,20 @@ function patientMessages(email: InboundEmail): PatientMessage[] {
   ]
   return written.map(({ text, sentAt }) => {
     const at = parseInstant(sentAt)
-    return { text, day: at ? todayET(at) : null }
+    return { text: ownWords(text, email), day: at ? todayET(at) : null }
   })
 }
 
 export function referencedOrders<T extends MatchableOrder>(orders: T[], email: InboundEmail): T[] {
-  const written = patientMessages(email)
-    .map((message) => message.text.toUpperCase())
-    .join('\n')
-  return orders.filter((order) => written.includes(submissionReference(order.id)))
+  const namedIn = (text: string) =>
+    orders.filter((order) => text.toUpperCase().includes(submissionReference(order.id)))
+  const newest = namedIn(ownWords(email.bodyText, email))
+  if (newest.length > 0) return newest
+  return namedIn(
+    patientMessages(email)
+      .map((message) => message.text)
+      .join('\n')
+  )
 }
 
 function only<T>(found: T[]): T | null {
@@ -79,10 +105,11 @@ function mentionsItsDays(order: MatchableOrder, message: PatientMessage): boolea
 }
 
 function mentionsItsName(order: MatchableOrder, message: PatientMessage): boolean {
-  const name = order.patientFirstName?.trim() ?? ''
-  if (name.length < 3) return false
+  const stored = order.patientFirstName?.trim().toLowerCase() ?? ''
+  if (stored.length < 3 || NAMES_THAT_ARE_WORDS.has(stored)) return false
+  const name = stored[0].toUpperCase() + stored.slice(1)
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return new RegExp(`(?<![\\p{L}])${escaped}(?![\\p{L}])`, 'iu').test(message.text)
+  return new RegExp(`(?<![\\p{L}])${escaped}(?![\\p{L}])`, 'u').test(message.text)
 }
 
 function boughtAlone(order: MatchableOrder, orders: MatchableOrder[]): boolean {
@@ -101,16 +128,16 @@ function inImpliedState<T extends MatchableOrder>(orders: T[], tag: IntentTag): 
 }
 
 function newestRecent<T extends MatchableOrder>(newestFirst: T[], email: InboundEmail): T | null {
-  const [newest] = newestFirst
-  if (!newest || !boughtAlone(newest, newestFirst)) return null
-  const bought = newest.createdAt.getTime()
   const first = (email.history ?? []).find((message) => message.from === 'patient')
   const received = parseInstant(email.receivedAt)?.getTime()
   const started = parseInstant(first?.sentAt ?? email.receivedAt)?.getTime()
   if (received === undefined || started === undefined) return null
-  const recentNow = received - bought <= RECENT_ORDER_MS
-  const recentAtStart = bought <= started && started - bought <= RECENT_ORDER_MS
-  return recentNow || recentAtStart ? newest : null
+  const newestBy = (at: number) => {
+    const order = newestFirst.find((found) => found.createdAt.getTime() <= at)
+    return order && at - order.createdAt.getTime() <= RECENT_ORDER_MS ? order : null
+  }
+  const recent = newestBy(started) ?? newestBy(received)
+  return recent && boughtAlone(recent, newestFirst) ? recent : null
 }
 
 export function pickOrder<T extends MatchableOrder>(
@@ -141,7 +168,11 @@ export function guessOrder<T extends MatchableOrder>(
   if (newestFirst.length === 0) return null
   const named = referencedOrders(newestFirst, email)
   if (named.length > 0) return { order: named[0], sure: named.length === 1 }
-  if (newestFirst.length === 1) return { order: newestFirst[0], sure: true }
+  if (newestFirst.length === 1) {
+    const age =
+      (parseInstant(email.receivedAt)?.getTime() ?? 0) - newestFirst[0].createdAt.getTime()
+    return { order: newestFirst[0], sure: age <= ONLY_ORDER_SURE_MS }
+  }
   const picked = tag === null ? null : pickOrder(newestFirst, email, tag)
   return picked ? { order: picked, sure: true } : { order: newestFirst[0], sure: false }
 }

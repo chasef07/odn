@@ -106,7 +106,8 @@ export async function handleCaseMessage(
   const draft = draftsReply(outcome, existing, opts.drafts !== false, hold)
   const order = bestGuessOrder(
     { ...message, history, ...(outcome.snapshot && { snapshot: outcome.snapshot }) },
-    outcome.workflow?.tag ?? outcome.intent?.tag ?? null
+    outcome.workflow?.tag ?? outcome.intent?.tag ?? null,
+    outcome.submissionId
   )
   const request =
     outcome.queue ?? (draft && !hold.paused ? heldReply(message.subject, order) : null)
@@ -222,7 +223,9 @@ export function toHistory(messages: SupportCaseMessage[]): HistoryMessage[] {
 }
 
 export function toCaseState(found: SupportCase, messages: SupportCaseMessage[]): CaseState {
-  const last = messages.findLast((message) => message.outcome !== null)?.outcome
+  const last = messages.findLast(
+    (message) => message.outcome !== null && !askedNothing(message.outcome)
+  )?.outcome
   const outcome = isRecord(last) ? last : {}
   const workflow = isRecord(outcome.workflow) ? outcome.workflow.tag : null
   const reply = replyTemplate(outcome)
@@ -232,6 +235,12 @@ export function toCaseState(found: SupportCase, messages: SupportCaseMessage[]):
     lastReply: isTemplateId(reply) ? reply : null,
     clarified: messages.some((message) => replyTemplate(message.outcome) === 'clarify'),
   }
+}
+
+function askedNothing(outcome: unknown): boolean {
+  if (!isRecord(outcome) || !isRecord(outcome.patientCase)) return false
+  const silent = outcome.reply === null && outcome.toJason === null && outcome.queue === null
+  return silent && outcome.patientCase.status === 'CLOSED'
 }
 
 function replyTemplate(outcome: unknown): unknown {

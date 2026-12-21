@@ -70,7 +70,7 @@ function severalNamed(named: EmailAgentSubmission[]): WorkflowResult {
   const references = named.map((row) => `#${submissionReference(row.id)}`).join(', ')
   const reason = `patient named ${named.length} requests: ${references}`
   return {
-    ...toJason(reason),
+    ...replyOnly('queued_review'),
     queue: {
       kind: 'REVIEW',
       submissionId: named[0].id,
@@ -99,8 +99,16 @@ export async function runNoteStatus(
 ): Promise<WorkflowResult> {
   const verification = await verifySender(email, extracted, deps, 'note_status')
   if (!verification.verified) return verification.result
-
   const { submission } = verification
+  return { ...(await answerStatus(email, submission, deps, mode)), submissionId: submission.id }
+}
+
+async function answerStatus(
+  email: InboundEmail,
+  submission: EmailAgentSubmission,
+  deps: WorkflowDeps,
+  mode: Mode
+): Promise<WorkflowResult> {
   switch (submission.status) {
     case SubmissionStatus.APPROVED: {
       const waiting = openItem(email.snapshot)

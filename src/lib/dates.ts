@@ -98,7 +98,7 @@ export function mentionsDay(text: string, day: DateOnly): boolean {
   const written = [
     `\\b${month}\\s+${dayOfMonth}(?!\\d)`,
     `(?<!\\d)${dayOfMonth}\\s+(?:of\\s+)?${month}(?![a-z])`,
-    `(?<![\\d/])0?${formatUtc(day, 'M')}/0?${formatUtc(day, 'd')}(?!\\d)`,
+    `(?<![\\d/])0?${formatUtc(day, 'M')}/0?${formatUtc(day, 'd')}(?!\\d|\\s*(?:days?|of)\\b)`,
     `(?<!\\d)${day}(?!\\d)`,
   ]
   return new RegExp(written.join('|'), 'i').test(text)

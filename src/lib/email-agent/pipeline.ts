@@ -203,6 +203,8 @@ function asksMaybeQuestion(email: InboundEmail): boolean {
 
 function awaitsAnswer(email: InboundEmail): boolean {
   if (email.caseState?.status === 'WAITING_PATIENT') return true
+  const last = (email.history ?? []).findLast((message) => message.from !== 'patient')
+  if (last?.from === 'team' && last.text.includes('?')) return true
   const requests = email.requests ?? []
   if (requests.some((request) => request.status === 'NEEDS_INFO')) return true
   const answered =
@@ -231,6 +233,7 @@ function withMaybeQuestion(email: InboundEmail): InboundEmail {
 
 function repeatsLastReply(email: InboundEmail, decided: Decided): boolean {
   if (decided.reply === null || decided.toJason !== null || decided.queue) return false
+  if (decided.actions.length > 0) return false
   const last = (email.history ?? []).findLast((message) => message.from !== 'patient')
   return last?.from === 'us' && last.text.includes(decided.reply.text)
 }
@@ -245,7 +248,8 @@ function handOff(email: InboundEmail, { asksNothing, ...given }: Decided): Outco
   const decided = withoutRepeat(email, given)
   const tag = decided.workflow?.tag ?? decided.intent?.tag ?? null
   const queue =
-    decided.queue ?? (decided.toJason ? review(email, decided.toJason.reason, tag) : null)
+    decided.queue ??
+    (decided.toJason ? review(email, decided.toJason.reason, tag, decided.submissionId) : null)
   return {
     ...decided,
     queue,
@@ -257,17 +261,24 @@ function handOff(email: InboundEmail, { asksNothing, ...given }: Decided): Outco
 
 export function bestGuessOrder(
   email: InboundEmail,
-  tag: IntentTag | null
+  tag: IntentTag | null,
+  verified?: string
 ): Pick<QueueRequest, 'submissionId' | 'proposed'> {
+  if (verified) return { submissionId: verified, proposed: {} }
   const guess = guessOrder(email.snapshot?.orders ?? [], email, tag)
   if (!guess) return { submissionId: null, proposed: {} }
   return { submissionId: guess.order.id, proposed: guess.sure ? {} : { orderGuess: true } }
 }
 
-function review(email: InboundEmail, reason: string, tag: IntentTag | null): QueueRequest {
+function review(
+  email: InboundEmail,
+  reason: string,
+  tag: IntentTag | null,
+  verified?: string
+): QueueRequest {
   return {
     kind: 'REVIEW',
-    ...bestGuessOrder(email, tag),
+    ...bestGuessOrder(email, tag, verified),
     summary: email.subject.trim() === '' ? '(no subject)' : email.subject.trim(),
     reason,
   }
@@ -360,7 +371,8 @@ async function decide(
     }
   }
 
-  if (!awaitsAnswer(email) && (await deps.acknowledgesOnly(email)) >= ACKNOWLEDGES_THRESHOLD) {
+  const bare = (email.attachments ?? []).length === 0 && !awaitsAnswer(email)
+  if (bare && (await deps.acknowledgesOnly(email)) >= ACKNOWLEDGES_THRESHOLD) {
     return { safety, ...empty, reply: null, toJason: null, asksNothing: true }
   }
 
