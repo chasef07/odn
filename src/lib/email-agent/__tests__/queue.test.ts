@@ -543,6 +543,19 @@ describe('maybe_reply', () => {
     })
   })
 
+  it.each([
+    'My employer reimburses me for the visit, and the fever started Monday.',
+    'I do not want a refund. The fever started Monday.',
+    'I know it is non-refundable. The fever started Monday.',
+  ])('passes an answer that only mentions money on to the doctor: %s', async (body) => {
+    const [outcome] = await converse(
+      'maybe_reply',
+      [{ body, details: { maybeAnswerSummary: 'Fever since Monday.' } }],
+      { rows: { email: [maybe] } }
+    )
+    expect(queued(outcome, 'queued_maybe_reply')?.kind).toBe('MAYBE_REPLY')
+  })
+
   it("queues a refund asked in reply to the doctor's question as a REFUND for Jason", async () => {
     const [outcome] = await converse(
       'maybe_reply',
@@ -811,6 +824,22 @@ describe('employer_declined', () => {
       proposed: { reason: 'not_accepted' },
       summary: 'Refund request: their employer or school did not accept the note',
     })
+  })
+
+  it('hands a reply that does not confirm the void to Jason instead of queueing the refund', async () => {
+    const outcomes = await converse('employer_declined', [
+      {
+        body: 'Work did not accept it. I just want my money back.',
+        details: { employerNextStep: 'refund', employerFeedback: 'no reason given' },
+      },
+      {
+        body: "No, I'll keep the note then.",
+        details: { employerNextStep: 'refund', employerFeedback: 'no reason given' },
+      },
+    ])
+    asks(outcomes[0], 'refund_confirm_void')
+    expect(outcomes[1].toJason).toEqual({ reason: 'refund not confirmed' })
+    expect(outcomes[1].queue?.kind).toBe('REVIEW')
   })
 
   it('asks what they said when the patient wants a refund without saying why the note was refused', async () => {

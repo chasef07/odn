@@ -325,7 +325,7 @@ function refund(request: Request): WorkflowResult {
 function maybeReply(request: Request): WorkflowResult {
   const notMaybe = requireStatus(request, SubmissionStatus.MAYBE)
   if (notMaybe) return notMaybe
-  if (ASKS_REFUND.test(request.email.bodyText)) {
+  if (asksForRefund(request.email.bodyText)) {
     return refund({
       ...request,
       details: { ...request.details, refundReason: request.details.refundReason ?? 'other' },
@@ -345,6 +345,23 @@ const MAX_ANSWER_QUOTE = 2000
 
 export const ASKS_REFUND = /\b(refund|money back|reimburse)/i
 
+const WANTS_REFUND = /\b(refund|money back)\b/i
+
+const DECLINES_REFUND =
+  /\b(no|don'?t|do not|never)\s+(want|need)?\s*(a|the|my)?\s*(refund|money back)\b|\bno refund\b/i
+
+const CONFIRMS = /\b(yes|yeah|yep|ok(ay)?|sure|confirm(ed)?|go ahead|proceed|that'?s fine)\b/i
+
+const DECLINES = /\b(no(?! problem)|nope|keep|don'?t|do not|never ?mind|cancel|wait)\b/i
+
+function asksForRefund(text: string): boolean {
+  return WANTS_REFUND.test(text) && !DECLINES_REFUND.test(text)
+}
+
+function confirms(text: string): boolean {
+  return CONFIRMS.test(text) && !DECLINES.test(text)
+}
+
 const STATES_CONDITION =
   /\b(diagnos[ie]s|condition|reason for (my|the) absence|why i was (absent|out))\b/i
 
@@ -363,6 +380,7 @@ function notAcceptedRefund(
   if (timesSent(request.email, 'refund_confirm_void') === 0) {
     return ask(request, 'refund_confirm_void')
   }
+  if (!confirms(request.email.bodyText)) return toJason('refund not confirmed')
   return refund({
     ...request,
     details: {
