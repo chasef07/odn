@@ -229,7 +229,20 @@ function withMaybeQuestion(email: InboundEmail): InboundEmail {
   return { ...email, history: [asked, ...history] }
 }
 
-function handOff(email: InboundEmail, { asksNothing, ...decided }: Decided): Outcome {
+function repeatsLastReply(email: InboundEmail, decided: Decided): boolean {
+  if (decided.reply === null || decided.toJason !== null || decided.queue) return false
+  const last = (email.history ?? []).findLast((message) => message.from !== 'patient')
+  return last?.from === 'us' && last.text.includes(decided.reply.text)
+}
+
+function withoutRepeat(email: InboundEmail, decided: Decided): Decided {
+  if (!repeatsLastReply(email, decided)) return decided
+  const reason = `would send ${decided.reply?.templateId} twice in a row`
+  return { ...decided, reply: null, toJason: { reason } }
+}
+
+function handOff(email: InboundEmail, { asksNothing, ...given }: Decided): Outcome {
+  const decided = withoutRepeat(email, given)
   const tag = decided.workflow?.tag ?? decided.intent?.tag ?? null
   const queue =
     decided.queue ?? (decided.toJason ? review(email, decided.toJason.reason, tag) : null)

@@ -1527,3 +1527,29 @@ describe('processEmail: queue and patient case', () => {
     expect(outcome.patientCase).toEqual({ status: 'OPEN' })
   })
 })
+
+describe('processEmail: never the same reply twice in a row', () => {
+  const pending = () => fakeDeps({ rows: { email: [submission({ status: 'PENDING_REVIEW' })] } })
+  const sent = renderTemplate('awaiting_review').text
+
+  it('hands off with the order instead of repeating our last reply', async () => {
+    const history = [{ from: 'us' as const, text: `${sent}\n\nOnlineDoctorNote`, sentAt: IN_HOURS }]
+    const outcome = await processEmail({ ...EMAIL, history }, pending(), dryRun)
+    expect(outcome.reply).toBeNull()
+    expect(outcome.toJason).toEqual({ reason: 'would send awaiting_review twice in a row' })
+    expect(outcome.queue).toMatchObject({ kind: 'REVIEW', reason: outcome.toJason?.reason })
+    expect(outcome.patientCase.status).toBe('WAITING_DOCTOR')
+  })
+
+  it('still sends it when another message of ours or the team came in between', async () => {
+    for (const from of ['us', 'team'] as const) {
+      const history = [
+        { from: 'us' as const, text: sent, sentAt: IN_HOURS },
+        { from, text: 'Something else entirely.', sentAt: IN_HOURS },
+      ]
+      const outcome = await processEmail({ ...EMAIL, history }, pending(), dryRun)
+      expect(outcome.reply?.templateId, from).toBe('awaiting_review')
+      expect(outcome.toJason, from).toBeNull()
+    }
+  })
+})

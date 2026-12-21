@@ -296,7 +296,7 @@ describe('importPendingEmails', () => {
     expect(JSON.stringify(models.classifyIntent.mock.calls[1])).toContain(
       'has my note been reviewed yet'
     )
-    expect(gmail.sent[1].inReplyTo).toBe('<m2@mail.example.com>')
+    expect(gmail.sent).toHaveLength(1)
   })
 
   it('hands an unauthenticated sender to the team without running the agent', async () => {
