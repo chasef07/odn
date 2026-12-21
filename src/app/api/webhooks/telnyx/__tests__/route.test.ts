@@ -138,6 +138,7 @@ describe('POST /api/webhooks/telnyx', () => {
   })
 
   afterEach(() => {
+    vi.useRealTimers()
     process.env = originalEnv
   })
 
@@ -182,14 +183,30 @@ describe('POST /api/webhooks/telnyx', () => {
     expect(mockInsertProcessingTelnyxEvent).not.toHaveBeenCalled()
   })
 
-  it('does not record unmatched finalized receipts as processed', async () => {
-    mockRecordSmsMessageFinalized.mockResolvedValue(0)
+  it('records a finalized receipt that matches on a later lookup', async () => {
+    vi.useFakeTimers()
+    mockRecordSmsMessageFinalized.mockResolvedValueOnce(0).mockResolvedValueOnce(1)
 
+    const pending = POST(buildRequest('message.finalized'))
+    await vi.runAllTimersAsync()
+    const response = await pending
+
+    expect(response.status).toBe(200)
+    expect(mockRecordSmsMessageFinalized).toHaveBeenCalledTimes(2)
+    expect(mockRecordProcessedTelnyxEvent).toHaveBeenCalledTimes(1)
+  })
+
+  it('returns 409 and logs when a finalized receipt still has no message', async () => {
+    vi.useFakeTimers()
+    mockRecordSmsMessageFinalized.mockResolvedValue(0)
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 
-    const response = await POST(buildRequest('message.finalized'))
+    const pending = POST(buildRequest('message.finalized'))
+    await vi.runAllTimersAsync()
+    const response = await pending
 
     expect(response.status).toBe(409)
+    expect(mockRecordSmsMessageFinalized).toHaveBeenCalledTimes(3)
     expect(warn).toHaveBeenCalledWith(
       'Telnyx finalized receipt has no matching SMS message:',
       expect.objectContaining({

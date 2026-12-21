@@ -56,6 +56,8 @@ type SupportRouteInput = {
 }
 
 const TELNYX_PROCESSING_TIMEOUT_MS = 15 * 60 * 1000
+const FINALIZED_LOOKUP_ATTEMPTS = 3
+const FINALIZED_LOOKUP_DELAY_MS = 750
 
 export async function POST(request: NextRequest) {
   if (!env.TELNYX_WEBHOOK_ENABLED) {
@@ -131,7 +133,7 @@ export async function POST(request: NextRequest) {
       await handleMessageSent(data.payload, data.occurred_at)
       break
     case 'message.finalized':
-      shouldRecordEvent = await handleMessageFinalized(data.payload, data.occurred_at)
+      shouldRecordEvent = await handleMessageFinalizedWithRetry(data.payload, data.occurred_at)
       break
   }
 
@@ -240,6 +242,19 @@ async function handleMessageFinalized(
     finalizedAt: parseDate(payload.completed_at) || new Date(occurredAt),
   })
   return finalizedCount > 0
+}
+
+async function handleMessageFinalizedWithRetry(
+  payload: TelnyxMessagePayload | undefined,
+  occurredAt: string
+): Promise<boolean> {
+  for (let attempt = 1; attempt <= FINALIZED_LOOKUP_ATTEMPTS; attempt++) {
+    if (await handleMessageFinalized(payload, occurredAt)) return true
+    if (attempt < FINALIZED_LOOKUP_ATTEMPTS) {
+      await new Promise((resolve) => setTimeout(resolve, FINALIZED_LOOKUP_DELAY_MS))
+    }
+  }
+  return false
 }
 
 async function isSupportMessageHandled(providerMessageId: string): Promise<boolean> {
