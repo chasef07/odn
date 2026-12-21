@@ -1,3 +1,5 @@
+import { existsSync } from 'node:fs'
+import { getPathMatch } from 'next/dist/shared/lib/router/utils/path-match'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 vi.mock('@/lib/blog', async (importOriginal) => ({
@@ -60,5 +62,28 @@ describe('sitemap', () => {
       lastModified: '2026-06-30T07:00:53.173+00:00',
     })
     expect(entries.some((entry) => entry.url === 'https://onlinedoctornote.com/blog')).toBe(true)
+  })
+})
+
+describe('apple touch icon rewrite', () => {
+  it('serves the app icon for every apple-touch-icon path that browsers probe', async () => {
+    const { default: nextConfig } = await import('../../../next.config')
+    const rewrites = (await nextConfig.rewrites?.()) as { source: string; destination: string }[]
+    const [rewrite] = rewrites
+    const matches = getPathMatch(rewrite.source)
+
+    for (const path of [
+      '/apple-touch-icon.png',
+      '/apple-touch-icon-precomposed.png',
+      '/apple-touch-icon-120x120.png',
+      '/apple-touch-icon-152x152-precomposed.png',
+    ]) {
+      expect(matches(path), path).not.toBe(false)
+    }
+    for (const path of ['/apple-touch-icon-foo.png', '/apple-touch-icon-120x120-extra.png']) {
+      expect(matches(path), path).toBe(false)
+    }
+    expect(rewrite.destination).toBe('/apple-icon.png')
+    expect(existsSync('src/app/apple-icon.png')).toBe(true)
   })
 })
