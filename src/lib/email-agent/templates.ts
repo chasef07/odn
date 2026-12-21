@@ -157,7 +157,7 @@ export const TEMPLATES = {
     status: DRAFT,
   },
   not_able_to_include: {
-    body: 'We are not able to include accommodations or restrictions as requested. Please let us know if you would still like a note or prefer a refund.',
+    body: 'We are not able to include accommodations or restrictions as requested. Please let us know if you would still like a note.',
     status: DRAFT,
   },
   note_kept: {

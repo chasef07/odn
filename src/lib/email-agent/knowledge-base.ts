@@ -37,7 +37,19 @@ const EMAIL_ONLY_ENTRIES: KnowledgeEntry[] = [
   {
     id: 'consecutive_days',
     question: 'Can my note cover days that are not in a row?',
-    answer: 'The dates on a note need to be consecutive.',
+    answer: 'No. The dates on a note always need to be consecutive.',
+  },
+  {
+    id: 'future_date',
+    question: 'Can I get a note for a future date?',
+    answer:
+      "We can't issue a note for a future date. Please email us on the day of your absence. If your absence is for a planned procedure, or you are off over the weekend and need the following Monday excused, reply with the details and our team will review it.",
+  },
+  {
+    id: 'employer_forms',
+    question: 'My employer sent me forms. Which ones do you fill out?',
+    answer:
+      "We complete the Own Health Condition form, and that's the form we ask you to send us. We generally don't fill out the Leave as an Accommodation form, which is for disabilities. The authorization to obtain and disclose information form should be filled out by you, not by us. A Return to Work (RTW) form isn't needed: all of its information is on the Own Health Condition form. If you only have the RTW form, please send us the Own Health Condition form instead.",
   },
   {
     id: 'return_date',

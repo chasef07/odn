@@ -32,7 +32,7 @@ describe('KNOWLEDGE_BASE', () => {
     expect(byId.how_far_back).toBe(
       'Our guidelines do not permit us to authorize a note more than 7 days in the past.'
     )
-    expect(byId.consecutive_days).toBe('The dates on a note need to be consecutive.')
+    expect(byId.consecutive_days).toBe('No. The dates on a note always need to be consecutive.')
     expect(byId.real_company).toBe('We are a real telehealth company with real doctors.')
     expect(Object.keys(byId)).toEqual(
       expect.arrayContaining([
@@ -46,6 +46,22 @@ describe('KNOWLEDGE_BASE', () => {
         'under_18',
         'new_request',
       ])
+    )
+  })
+})
+
+describe("Jason's entries", () => {
+  const byId = Object.fromEntries(KNOWLEDGE_BASE.map((entry) => [entry.id, entry.answer]))
+
+  it('turns away a future date and sends the exceptions to our team, never approving them', () => {
+    expect(byId.future_date).toBe(
+      "We can't issue a note for a future date. Please email us on the day of your absence. If your absence is for a planned procedure, or you are off over the weekend and need the following Monday excused, reply with the details and our team will review it."
+    )
+  })
+
+  it('names the employer forms we fill out and the ones we do not', () => {
+    expect(byId.employer_forms).toBe(
+      "We complete the Own Health Condition form, and that's the form we ask you to send us. We generally don't fill out the Leave as an Accommodation form, which is for disabilities. The authorization to obtain and disclose information form should be filled out by you, not by us. A Return to Work (RTW) form isn't needed: all of its information is on the Own Health Condition form. If you only have the RTW form, please send us the Own Health Condition form instead."
     )
   })
 })
