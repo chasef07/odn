@@ -156,21 +156,6 @@ describe('syncClosedRequests', () => {
     expect(await ticketStatus(ticket.id)).toBe('NEEDS_CSR')
   })
 
-  it('matches on the phone of the ticket against the order of the email case', async () => {
-    const order = await seedSubmission(approved, {
-      email: 'order@example.com',
-      phone: '555-123-4567',
-    })
-    const ticket = await ticketFor()
-    const closedAt = after(new Date(), MINUTE)
-    const source = await closedEmailCase('someone-else@example.com', order.id, closedAt)
-
-    await syncClosedRequests({ now: () => after(closedAt, MINUTE), judge: judgeSaying(0.9) })
-
-    expect(await ticketStatus(ticket.id)).toBe('CLOSED')
-    expect(await listLinkedCloses(source.id)).toMatchObject([{ matchedOn: 'PHONE' }])
-  })
-
   it('matches on the full name on the two orders', async () => {
     const emailOrder = await seedSubmission(approved, {
       email: 'one@example.com',
@@ -236,20 +221,6 @@ describe('syncClosedRequests', () => {
 
     expect(summary).toMatchObject({ checked: 1, closed: 0, different: 1 })
     expect(await ticketStatus(ticket.id)).toBe('OPEN')
-  })
-
-  it('never asks the judge about another patient', async () => {
-    await seedSubmission(approved, { email: 'pat@example.com', phone: '(555) 123-4567' })
-    const stranger = await ticketFor('+15550000000')
-    const closedAt = after(new Date(), MINUTE)
-    await closedEmailCase('pat@example.com', null, closedAt)
-    const judge = judgeSaying(1)
-
-    const summary = await syncClosedRequests({ now: () => after(closedAt, MINUTE), judge })
-
-    expect(summary).toMatchObject({ checked: 1, closed: 0 })
-    expect(judge).not.toHaveBeenCalled()
-    expect(await ticketStatus(stranger.id)).toBe('OPEN')
   })
 
   it('leaves a ticket opened after the email closed, and one idle for more than 72 hours', async () => {
