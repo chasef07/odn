@@ -42,6 +42,7 @@ const HAND_OFF_LABELS: readonly [RegExp, string][] = [
   [/is below its threshold|by less than/, 'Unsure what the patient wants'],
   [/is switched off$/, 'Topic switched off'],
   [/^no workflow$/, 'No workflow for this request'],
+  [/^change needs owner approval$/, 'Note change needs your approval'],
   [/^unverified sender$/, 'Sender not verified'],
   [
     /^(submission not found|duplicate not on record|maybe question not on record|no active verification)$/,

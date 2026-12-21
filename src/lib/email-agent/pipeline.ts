@@ -358,7 +358,8 @@ async function decide(
   }
   if (routed.kind === 'workflow') {
     const mode = await actingMode(routed.workflow.tag, opts)
-    return { ...classified, ...(await runWorkflow(routed.workflow, email, deps, mode)) }
+    const review = opts.gate.review?.includes(routed.workflow.tag) === true
+    return { ...classified, ...(await runWorkflow(routed.workflow, email, deps, mode, review)) }
   }
   const unclear = routed.kind === 'unsure' || intent.tag === 'other'
   if (opts.gate.enabled.includes('general_question')) {
@@ -412,7 +413,8 @@ async function runWorkflow(
   workflow: Workflow,
   email: InboundEmail,
   deps: WorkflowDeps,
-  mode: Mode
+  mode: Mode,
+  review: boolean
 ): Promise<Ran> {
   const { tag } = workflow
   if (isDateTag(tag)) return runDates(tag, email, deps, workflow.by)
@@ -430,7 +432,7 @@ async function runWorkflow(
   if (isReissueTag(tag)) {
     const extracted = await deps.extract(email)
     const correction = await deps.extractCorrection(email)
-    const result = await runReissue(tag, email, extracted, correction, deps, mode)
+    const result = await runReissue(tag, email, extracted, correction, deps, mode, review)
     return { workflow, extracted: { ...extracted, ...correction }, ...result }
   }
   if (isQueueTag(tag)) {

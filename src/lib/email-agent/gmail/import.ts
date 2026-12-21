@@ -33,7 +33,7 @@ import {
 } from '@/lib/gmail'
 import { logger } from '@/lib/logger'
 import { handleCaseMessage, type CaseRefusal } from '../cases'
-import { PLAYGROUND_GATE } from '../scenarios/turn'
+import { PRODUCTION_GATE } from '../production-gate'
 import type { WorkflowDeps } from '../types'
 import { deliverAgentReply, type MailDeps } from './send'
 
@@ -190,7 +190,7 @@ async function importPatientEmail(row: SupportEmailMessage, deps: ImportDeps): P
       lastSystemEmail: null,
     },
     deps.workflow,
-    { mode: 'live', gate: PLAYGROUND_GATE, channel: 'EMAIL' }
+    { mode: 'live', gate: PRODUCTION_GATE, channel: 'EMAIL' }
   )
   if (!result.ok) {
     return handedOff(await handOff(row, caseId, refusalText(result.refusal), deps))

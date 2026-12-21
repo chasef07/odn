@@ -5,6 +5,7 @@ export type GateConfig = {
   margin: number
   enabled: readonly IntentTag[]
   families?: readonly (readonly IntentTag[])[]
+  review?: readonly IntentTag[]
 }
 
 export type GateResult =

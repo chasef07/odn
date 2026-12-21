@@ -36,7 +36,8 @@ export async function runReissue(
   extracted: NoteStatusExtraction,
   correction: CorrectionExtraction,
   deps: WorkflowDeps,
-  mode: Mode
+  mode: Mode,
+  review = false
 ): Promise<WorkflowResult> {
   const verification = await verifySender(email, extracted, deps)
   if (!verification.verified) return verification.result
@@ -48,6 +49,7 @@ export async function runReissue(
   if (!submission) return toJason('submission not found')
 
   const plan = planReissue(tag, submission, correction, todayUTC(deps.now()))
+  if (plan.ready && review) return ownerReview(tag, plan.input)
   const result = plan.ready ? await reissue(plan.input, deps, mode) : plan.result
   if (!result.toJason) return result
   return {
@@ -66,6 +68,23 @@ const SUMMARIES: Record<ReissueTag, string> = {
   change_dob: 'Patient asked to correct the date of birth on their note',
   change_purpose: 'Patient asked to change the purpose of their note',
   name_correction: 'Patient asked to correct the name on their note',
+}
+
+export const OWNER_REVIEW_REASON = 'change needs owner approval'
+
+function ownerReview(tag: ReissueTag, input: ReissueNoteInput): WorkflowResult {
+  return {
+    actions: [],
+    reply: renderTemplate('queued_review'),
+    toJason: null,
+    queue: {
+      kind: 'REVIEW',
+      submissionId: input.submissionId,
+      proposed: input.value,
+      summary: SUMMARIES[tag],
+      reason: OWNER_REVIEW_REASON,
+    },
+  }
 }
 
 function proposedFrom(correction: CorrectionExtraction): Record<string, unknown> {

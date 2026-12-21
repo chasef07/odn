@@ -11,6 +11,7 @@ import type { CorrectionExtraction } from '../extract-correction'
 import { NO_DETAILS } from '../extract-request'
 import type { CorrectionSubmission } from '../workflows/reissue'
 import { processEmail, type InboundEmail, type WorkflowDeps } from '../pipeline'
+import { PRODUCTION_GATE } from '../production-gate'
 import { noCorrection, knowledgeFakes, reissueFakes } from './reissue-fakes'
 
 const SENDER = 'pat.example@example.com'
@@ -185,6 +186,58 @@ describe('reissue workflows', () => {
     expect(outcome.reply?.templateId).toBe('note_reissued')
     expect(deps.reissueNote).not.toHaveBeenCalled()
     expect(deps.sendPatientEmail).not.toHaveBeenCalled()
+  })
+
+  it('queues DOB and purpose changes for owner approval under the production gate', async () => {
+    const cases = [
+      [
+        'change_dob' as const,
+        { newDateOfBirth: day('1991-05-15') },
+        { dateOfBirth: '1991-05-15', guardian: null },
+        'Patient asked to correct the date of birth on their note',
+      ],
+      [
+        'change_purpose' as const,
+        { newPurpose: 'school' as const },
+        { notePurpose: 'school' },
+        'Patient asked to change the purpose of their note',
+      ],
+    ] as const
+    for (const [tag, correction, proposed, summary] of cases) {
+      const deps = fakeDeps(tag, { correction })
+      const outcome = await processEmail(email('Please fix my note.'), deps, {
+        mode: 'live',
+        gate: PRODUCTION_GATE,
+      })
+
+      expect(deps.reissueNote).not.toHaveBeenCalled()
+      expect(deps.sendPatientEmail).not.toHaveBeenCalled()
+      expect(outcome.actions).toEqual([])
+      expect(outcome.reply?.templateId).toBe('queued_review')
+      expect(outcome.queue).toEqual({
+        kind: 'REVIEW',
+        submissionId: SUBMISSION_ID,
+        proposed,
+        summary,
+        reason: 'change needs owner approval',
+      })
+      expect(outcome.patientCase).toEqual({ status: 'WAITING_DOCTOR' })
+    }
+  })
+
+  it('still reissues a spelling fix automatically under the production gate', async () => {
+    const deps = fakeDeps('name_correction', {
+      correction: { correctedFirstName: 'John', correctedLastName: 'Example' },
+    })
+
+    const outcome = await processEmail(email('Please fix my name.'), deps, {
+      mode: 'live',
+      gate: PRODUCTION_GATE,
+    })
+
+    expect(deps.reissueNote).toHaveBeenCalledOnce()
+    expect(outcome.reply?.templateId).toBe('note_reissued')
+    expect(outcome.queue).toBeNull()
   })
 
   it('asks for missing values across reissue workflows and waits on the patient', async () => {
