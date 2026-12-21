@@ -1,5 +1,20 @@
 # Changelog
 
+## [7.5.0](https://github.com/chasef07/odn/compare/v7.4.0...v7.5.0) (2026-12-21)
+
+
+### Features
+
+* add Cloud Monitoring alert policies for webhooks, Cloud SQL and schedulers ([#160](https://github.com/chasef07/odn/issues/160)) ([343de4b](https://github.com/chasef07/odn/commit/343de4b535be36ef583c3f8445df7c1471450cf0))
+* **email-agent:** work out the order, attach it to hand-offs, close thank-yous quietly, never repeat ([#162](https://github.com/chasef07/odn/issues/162)) ([16cdaf0](https://github.com/chasef07/odn/commit/16cdaf035861551474797d97649417b38982c643))
+* **support:** close the matching SMS ticket or email case, plus Jason's email agent feedback ([#166](https://github.com/chasef07/odn/issues/166)) ([86ec6a1](https://github.com/chasef07/odn/commit/86ec6a1b6dc23768368226d4bc683bd8495c4dc7))
+
+
+### Bug Fixes
+
+* **email-agent:** one send gate per case, so the agent stops looping on chasers and thank-yous ([#167](https://github.com/chasef07/odn/issues/167)) ([d5b81f2](https://github.com/chasef07/odn/commit/d5b81f2ebdea9993d4f3e0e345ead4b87d20d7a1))
+* serve apple-touch-icon requests from the existing app icon ([#157](https://github.com/chasef07/odn/issues/157)) ([b92f554](https://github.com/chasef07/odn/commit/b92f55438220ff8f1d50124a98badbec7d0f8f4d))
+
 ## [7.4.0](https://github.com/chasef07/odn/compare/v7.3.0...v7.4.0) (2026-12-20)
 
 
