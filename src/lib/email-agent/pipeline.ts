@@ -73,7 +73,7 @@ export type {
 
 export const EMERGENCY_THRESHOLD = 0.2
 
-export const ACKNOWLEDGES_THRESHOLD = 0.5
+export const ACKNOWLEDGES_THRESHOLD = 0.8
 
 export const NOTE_NOT_RECEIVED =
   /\b(never|not|didn't|did not|haven't|have not|hasn't|has not)( yet)? (received|receive|gotten|got|get) (my|the|a|any)( doctor'?s)? note\b|\bnote (never|has not|hasn't|did not|didn't) (arrived?|come|came)\b/i
