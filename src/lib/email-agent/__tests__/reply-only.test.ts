@@ -181,18 +181,48 @@ describe('issue_or_eval_date', () => {
     expect(issue.reply?.templateId).toBe('cannot_modify')
     expect(issue.patientCase.status).toBe('OPEN')
     expect(issueDeps.findSubmissions).not.toHaveBeenCalled()
+  })
 
-    for (const [bodyText, templateId] of [
-      ['What is the evaluation date on my note?', 'cannot_modify'],
-      ['The dates on my note are wrong.', 'ask_correct_dates'],
+  it('answers cannot_modify when the subject or body names the issue or evaluation date', async () => {
+    const given = { firstDay: day('2026-12-02'), lastDay: day('2026-12-03') }
+    for (const [subject, bodyText, request] of [
+      ['My note', 'What is the evaluation date on my note?', {}],
+      ['Evaluation date', 'Can you change this to yesterday?', {}],
+      ['My note', 'It says I was evaluated on the 3rd, it should say the 2nd.', given],
+      ['My note', 'The note was issued on the wrong day, please date it Dec 2.', given],
     ] as const) {
-      const outcome = await processEmail(
-        { ...EMAIL, bodyText },
-        fakeDeps('issue_or_eval_date', { rows: { reference: [submission()] } }),
-        dryRun
-      )
-      expect(outcome.reply?.templateId).toBe(templateId)
+      const deps = fakeDeps('issue_or_eval_date', { request, rows: { reference: [submission()] } })
+      const outcome = await processEmail({ ...EMAIL, subject, bodyText }, deps, dryRun)
+      expect(outcome.reply?.templateId, bodyText).toBe('cannot_modify')
+      expect(outcome.queue, bodyText).toBeNull()
+      expect(outcome.workflow, bodyText).toEqual({ tag: 'issue_or_eval_date', by: 'model' })
     }
+  })
+
+  it('hands off without a date question when nothing names the issue date or new dates', async () => {
+    const outcome = await processEmail(
+      { ...EMAIL, subject: 'My note', bodyText: 'The dates on my note are wrong.' },
+      fakeDeps('issue_or_eval_date', { rows: { reference: [submission()] } }),
+      dryRun
+    )
+    expect(outcome.reply).toBeNull()
+    expect(outcome.toJason).toEqual({
+      reason: 'issue_or_eval_date, but the message names neither that date nor new dates',
+    })
+    expect(outcome.queue?.kind).toBe('REVIEW')
+  })
+
+  it('runs the date change when new excused days are given without issue-date wording', async () => {
+    const outcome = await processEmail(
+      { ...EMAIL, subject: 'My note', bodyText: 'It should be December 2 to December 4.' },
+      fakeDeps('issue_or_eval_date', {
+        request: { firstDay: day('2026-12-02'), lastDay: day('2026-12-04') },
+        rows: { reference: [submission()] },
+      }),
+      dryRun
+    )
+    expect(outcome.workflow).toEqual({ tag: 'dates_wrong', by: 'dates' })
+    expect(outcome.queue?.kind).toBe('DATES')
   })
 })
 
