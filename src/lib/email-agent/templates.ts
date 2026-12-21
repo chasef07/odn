@@ -85,11 +85,15 @@ export const TEMPLATES = {
     status: DRAFT,
   },
   employer_feedback: {
-    body: 'We are sorry to hear that. Did your employer provide feedback explaining why? Or do they need specific additional information?\nWe can certainly issue a refund, but we also want to assist you in getting your note approved, if possible.',
+    body: 'We are sorry to hear that. Did they provide feedback explaining why? Or do they need additional information? We can certainly issue a refund, but we also want to assist you in getting your note approved, if possible.',
     status: DRAFT,
   },
   school_feedback: {
-    body: 'We are sorry to hear that. Did your school provide feedback explaining why? Or do they need additional information?\nWe can certainly issue a refund, but we also want to assist you in getting your note approved, if possible.',
+    body: 'We are sorry to hear that. Did they provide feedback explaining why? Or do they need additional information? We can certainly issue a refund, but we also want to assist you in getting your note approved, if possible.',
+    status: DRAFT,
+  },
+  refund_confirm_void: {
+    body: 'We are sorry to hear that. Please note that if we issue your refund this will void the note as well and we will not be able to verify it with your employer or school. Please confirm if you would still like to proceed.',
     status: DRAFT,
   },
   queued_refund_duplicate: {

@@ -43,6 +43,7 @@ export const QUEUE_ASKS = [
   'ask_refund_reason',
   'employer_feedback',
   'school_feedback',
+  'refund_confirm_void',
   'ask_employer_change',
   'ask_form_pdf',
 ] as const satisfies readonly TemplateId[]
@@ -346,6 +347,26 @@ function patientSaid(email: InboundEmail, words: RegExp): boolean {
   return [...earlier, email.bodyText].some((text) => words.test(text))
 }
 
+function notAcceptedRefund(
+  request: Request,
+  feedback: 'employer_feedback' | 'school_feedback'
+): WorkflowResult {
+  if (request.details.employerFeedback === null && timesSent(request.email, feedback) === 0) {
+    return ask(request, feedback)
+  }
+  if (timesSent(request.email, 'refund_confirm_void') === 0) {
+    return ask(request, 'refund_confirm_void')
+  }
+  return refund({
+    ...request,
+    details: {
+      ...request.details,
+      refundReason: 'not_accepted',
+      refundDetails: request.details.employerFeedback ?? request.details.refundDetails,
+    },
+  })
+}
+
 function employerDeclined(request: Request): WorkflowResult {
   const notApproved = requireStatus(request, SubmissionStatus.APPROVED)
   if (notApproved) return notApproved
@@ -384,7 +405,7 @@ function employerDeclined(request: Request): WorkflowResult {
         employerFeedback,
       })
     case 'refund':
-      return refund(request)
+      return notAcceptedRefund(request, feedback)
     case 'other_change':
       if (requestedChange === null) return ask(request, 'ask_employer_change')
       return queue(request, 'queued_review', {

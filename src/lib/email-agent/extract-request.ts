@@ -9,6 +9,7 @@ export const REFUND_REASONS = [
   'denied_wants_changes',
   'denied_wants_money_back',
   'duplicate_charge',
+  'not_accepted',
   'other',
 ] as const
 
@@ -97,7 +98,7 @@ const requestSchema = z.object({
   refundReason: z
     .enum(['none', ...REFUND_REASONS])
     .describe(
-      'none unless the patient\'s own words say why they want a refund; "I want a refund" with no reason is none. Otherwise why the patient asks for a refund or their money back: no_longer_needed (they do not need the note any more), denied_wants_changes (we denied the request and they want something changed), denied_wants_money_back (we denied the request and they want their money back), duplicate_charge (charged twice), other (another stated reason), or none (no refund asked, or no reason given).'
+      'none unless the patient\'s own words say why they want a refund; "I want a refund" with no reason is none. Otherwise why the patient asks for a refund or their money back: no_longer_needed (they do not need the note any more), denied_wants_changes (we denied the request and they want something changed), denied_wants_money_back (we denied the request and they want their money back), duplicate_charge (charged twice), not_accepted (their employer or school did not accept the note), other (another stated reason), or none (no refund asked, or no reason given).'
     ),
   refundDetails: text('Any detail the patient gives about the refund request, in one sentence.'),
   maybeAnswerSummary: text(
