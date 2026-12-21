@@ -13,14 +13,6 @@ const nextConfig: NextConfig = {
     qualities: [75, 90],
     minimumCacheTTL: 31536000,
   },
-  async rewrites() {
-    return [
-      {
-        source: '/apple-touch-icon:variant((?:-\\d+x\\d+)?(?:-precomposed)?).png',
-        destination: '/apple-icon.png',
-      },
-    ]
-  },
   async headers() {
     return [
       {
