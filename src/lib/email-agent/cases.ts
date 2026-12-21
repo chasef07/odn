@@ -7,6 +7,7 @@ import {
   type RecordedTurn,
 } from '@/db/support-case-lifecycle'
 import { findSupportCase, listCaseChangeRequests, listCaseMessages } from '@/db/support-cases'
+import { PATIENT_WROTE_AGAIN_REASON } from '@/db/support-case-lifecycle'
 import type {
   ChangeRequest,
   JsonObject,
@@ -17,6 +18,7 @@ import type {
 import { recordKnowledgeGap } from '@/db/knowledge-gaps'
 import { isAfterHoursET, parseInstant, type Instant } from '@/lib/dates'
 import { INTENT_TAGS, type GateConfig, type IntentTag } from '@/lib/email-agent/classify'
+import { crossedOurLast } from './communicate'
 import { bestGuessOrder, processEmail } from './pipeline'
 import { REPLY_EFFECT, stepAfterReply } from './reply-effects'
 import {
@@ -130,6 +132,7 @@ export async function handleCaseMessage(
       step: request ? 'awaitDoctor' : caseStep(outcome, draft),
       draft,
       reopen: outcome.patientCase.status !== 'CLOSED',
+      answers: !crossedOurLast({ ...message, history }),
     }
   )
   if (outcome.knowledgeGap) {
@@ -195,7 +198,10 @@ export function draftsReply(
   if (!drafts) return false
   if (outcome.toJason?.reason === 'emergency') return false
   if (hold.humanReplied || existing?.status === 'NEEDS_HUMAN') return true
-  if (outcome.toJason || outcome.queue?.kind === 'REVIEW') return true
+  if (outcome.toJason) return true
+  if (outcome.queue?.kind === 'REVIEW' && outcome.queue.reason !== PATIENT_WROTE_AGAIN_REASON) {
+    return true
+  }
   if (outcome.actions.some((action) => action.executed === false)) return true
   return outcome.reply.templateId === 'clarify'
 }
@@ -218,6 +224,7 @@ export function toHistory(messages: SupportCaseMessage[]): HistoryMessage[] {
           from: isTeamSender(message.from) ? 'team' : 'us',
           text: withoutAfterHoursNotice(message.body),
           sentAt: message.sentAt.toISOString(),
+          ...(isTemplateId(message.templateId) && { templateId: message.templateId }),
         }
   )
 }

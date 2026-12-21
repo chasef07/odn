@@ -15,6 +15,7 @@ import {
   closeCase,
   closeLinkedCase,
   decideChangeRequest,
+  PATIENT_WROTE_AGAIN_REASON,
   describeRefusal,
   recordTeamReply,
   sendDraft,
@@ -361,6 +362,7 @@ describe('recordCaseTurn', () => {
       step: 'reopen',
       draft: false,
       reopen: true,
+      answers: true,
       ...change,
     }
   }
@@ -529,6 +531,46 @@ describe('recordCaseTurn', () => {
     expect(await allMessages()).toEqual([recorded.inbound])
   })
 
+  it.each(['PENDING', 'NEEDS_INFO'] as const)(
+    'keeps an open case with a %s request open when the turn does not reopen it',
+    async (status) => {
+      const opened = await caseIn('OPEN')
+      const waiting = await requestOn(opened.id, status)
+
+      const recorded = await recordCaseTurn({ caseId: opened.id }, turn({ reopen: false }))
+
+      expect(recorded).toEqual({
+        supportCase: opened,
+        inbound: inboundRow(opened.id, true),
+        reply: null,
+        drafted: false,
+        request: null,
+        move: { kind: 'held', status: 'OPEN' },
+      })
+      expect(await findSupportCase(opened.id)).toEqual(opened)
+      expect(await allRequests()).toEqual([waiting])
+    }
+  )
+
+  it('lets the doctor ask the patient on a case a thank-you left open', async () => {
+    const opened = await caseIn('OPEN')
+    const waiting = await requestOn(opened.id, 'PENDING')
+    await recordCaseTurn({ caseId: opened.id }, turn({ reopen: false }))
+
+    const decided = await decideChangeRequest(
+      'needInfo',
+      waiting.id,
+      { at, decidedBy: 'jason@example.com' },
+      { subject: 'Re: Dates', body: 'Which day?', templateId: 'decision_needs_info' }
+    )
+
+    expect(decided.ok).toBe(true)
+    expect(await findSupportCase(opened.id)).toMatchObject({
+      status: 'WAITING_PATIENT',
+      draftTemplateId: 'decision_needs_info',
+    })
+  })
+
   it('opens and closes a new case for a first message that does not reopen anything', async () => {
     const recorded = await recordCaseTurn(
       { open: { channel: 'EMAIL', patientEmail: 'new.sender@example.com', submissionId: null } },
@@ -634,6 +676,31 @@ describe('recordCaseTurn', () => {
     }
   )
 
+  it('adds one new-message item to a held case, not one per message', async () => {
+    const waiting = await caseIn('WAITING_DOCTOR')
+    const pending = await requestOn(waiting.id, 'PENDING')
+    const again = { ...dates, kind: 'REVIEW' as const, reason: PATIENT_WROTE_AGAIN_REASON }
+
+    const first = await recordCaseTurn({ caseId: waiting.id }, turn({ request: again }))
+    const second = await recordCaseTurn(
+      { caseId: waiting.id },
+      turn({ request: again, at: new Date(at.getTime() + 60_000) })
+    )
+
+    expect(first.request).toEqual(created(waiting.id, again))
+    expect(second.request).toBeNull()
+    expect(await allRequests()).toEqual([pending, first.request])
+  })
+
+  it('keeps a NEEDS_INFO request waiting when the message does not answer it', async () => {
+    const waiting = await caseIn('WAITING_PATIENT')
+    const asked = await requestOn(waiting.id, 'NEEDS_INFO')
+
+    await recordCaseTurn({ caseId: waiting.id }, turn({ answers: false }))
+
+    expect(await allRequests()).toEqual([asked])
+  })
+
   it('moves a WAITING_DOCTOR case when only another case has a pending request', async () => {
     const waiting = await caseIn('WAITING_DOCTOR')
     const other = await caseIn('WAITING_DOCTOR')
@@ -697,6 +764,7 @@ describe('drafts', () => {
     step: 'awaitPatient',
     draft: true,
     reopen: true,
+    answers: true,
   }
   const later = new Date('2026-12-01T15:30:00.000Z')
 
@@ -1061,6 +1129,7 @@ describe('draft history and decisions', () => {
     step: 'awaitPatient',
     draft: true,
     reopen: true,
+    answers: true,
   }
 
   async function draftedCase(status: SupportCaseStatus = 'OPEN') {

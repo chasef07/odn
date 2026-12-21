@@ -1,6 +1,7 @@
 import { renderToString } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChangeRequest } from '@/db/types'
+import { PATIENT_WROTE_AGAIN_REASON } from '@/db/support-case-lifecycle'
 
 const db = vi.hoisted(() => ({
   listChangeRequests: vi.fn(),
@@ -144,6 +145,38 @@ describe('Customer support issues', () => {
     expect(preview.endsWith('…')).toBe(true)
     expect(preview).toHaveLength(141)
     expect(rows[0].textContent).not.toContain('An earlier message.')
+  })
+
+  it('says how many times the patient wrote since the request was queued', async () => {
+    const later = new Date('2026-12-01T16:00:00.000Z')
+    db.listCaseMessages.mockResolvedValue([
+      { direction: 'INBOUND', body: 'Please fix my dates.', sentAt: at },
+      { direction: 'OUTBOUND', body: 'We passed it to the doctor.', sentAt: at },
+      { direction: 'INBOUND', body: 'Any update?', sentAt: later },
+      { direction: 'INBOUND', body: 'Ok, thank you.', sentAt: later },
+    ])
+
+    const rows = [...(await render()).querySelectorAll('tbody tr')]
+
+    expect(rows[0].querySelector('[data-follow-ups]')?.textContent).toBe(
+      'Patient wrote 2 more times since'
+    )
+  })
+
+  it('puts a new message from the patient at the top of the queue', async () => {
+    db.listChangeRequests.mockImplementation(async (status: string) =>
+      status === 'PENDING'
+        ? [
+            request('dates', {}),
+            request('again', { kind: 'REVIEW', reason: PATIENT_WROTE_AGAIN_REASON }),
+          ]
+        : []
+    )
+
+    const rows = [...(await render()).querySelectorAll('tbody tr')]
+
+    expect(rows[0].textContent).toContain('Needs a look: New message from the patient')
+    expect(rows[1].textContent).not.toContain('New message')
   })
 
   it('lists decided and waiting requests on Activity, without hand-offs or buttons', async () => {

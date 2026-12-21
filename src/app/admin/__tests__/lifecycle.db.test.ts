@@ -1016,6 +1016,7 @@ describe('the approval', () => {
         step: 'awaitDoctor',
         draft: false,
         reopen: true,
+        answers: true,
       }
     )
     if (!turnOne.request) throw new Error('expected request one')
@@ -1052,6 +1053,7 @@ describe('the approval', () => {
         step: 'awaitDoctor',
         draft: false,
         reopen: true,
+        answers: true,
       }
     )
     if (!turnTwo.request) throw new Error('expected request two')
@@ -1089,6 +1091,7 @@ describe('the approval', () => {
         step: 'awaitDoctor',
         draft: false,
         reopen: true,
+        answers: true,
       }
     )
     if (!turnThree.request) throw new Error('expected request three')
@@ -1141,6 +1144,7 @@ describe('the approval', () => {
         step: 'awaitDoctor',
         draft: false,
         reopen: true,
+        answers: true,
       }
     )
     if (!noteTurn.request) throw new Error('expected manual note request')
@@ -1180,6 +1184,7 @@ describe('the approval', () => {
         step: 'awaitDoctor',
         draft: false,
         reopen: true,
+        answers: true,
       }
     )
     if (!refundTurn.request) throw new Error('expected manual refund request')

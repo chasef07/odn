@@ -12,10 +12,13 @@ import {
 import type { NoteStatusExtraction } from '../extract'
 import { NO_DETAILS } from '../extract-request'
 import { AGENT_SENDER } from '../senders'
+import { PATIENT_WROTE_AGAIN_REASON } from '@/db/support-case-lifecycle'
 import { renderTemplate, wrapEmailBody } from '../templates'
 import {
   ACKNOWLEDGES_THRESHOLD,
   EMERGENCY_THRESHOLD,
+  STATUS_REPLY_HOURS,
+  ADDS_NOTHING_THRESHOLD,
   processEmail,
   type InboundEmail,
   type SubmissionQuery,
@@ -377,6 +380,13 @@ describe('processEmail: a thank-you asks for nothing', () => {
       },
     }
     quiet(await processEmail(email, deps, live))
+    quiet(
+      await processEmail(
+        { ...email, requests: [{ kind: 'REVIEW', proposed: {}, status: 'PENDING' }] },
+        deps,
+        live
+      )
+    )
   })
 
   it('sends nothing for a thank-you that starts a thread or follows a team member', async () => {
@@ -1535,7 +1545,9 @@ describe('processEmail: never the same reply twice in a row', () => {
     const history = [{ from: 'us' as const, text: `${sent}\n\nOnlineDoctorNote`, sentAt: IN_HOURS }]
     const outcome = await processEmail({ ...EMAIL, history }, pending(), dryRun)
     expect(outcome.reply).toBeNull()
-    expect(outcome.toJason).toEqual({ reason: 'would send awaiting_review twice in a row' })
+    expect(outcome.toJason).toEqual({
+      reason: 'would send awaiting_review, which the patient already has',
+    })
     expect(outcome.queue).toMatchObject({ kind: 'REVIEW', reason: outcome.toJason?.reason })
     expect(outcome.patientCase.status).toBe('WAITING_DOCTOR')
   })
@@ -1551,28 +1563,18 @@ describe('processEmail: never the same reply twice in a row', () => {
     expect(again.toJason).toBeNull()
   })
 
-  it('still sends it when another message of ours or the team came in between', async () => {
+  it('hands off a reply the patient already got earlier in the thread, not only last', async () => {
     for (const from of ['us', 'team'] as const) {
       const history = [
         { from: 'us' as const, text: sent, sentAt: IN_HOURS },
         { from, text: 'Something else entirely.', sentAt: IN_HOURS },
       ]
       const outcome = await processEmail({ ...EMAIL, history }, pending(), dryRun)
-      expect(outcome.reply?.templateId, from).toBe('awaiting_review')
-      expect(outcome.toJason, from).toBeNull()
+      expect(outcome.reply, from).toBeNull()
+      expect(outcome.toJason, from).toEqual({
+        reason: 'would send awaiting_review, which the patient already has',
+      })
     }
-  })
-})
-
-describe('processEmail: review follow-ups', () => {
-  it('attaches the order the workflow verified, not a fresh guess, to its hand-off', async () => {
-    const denied = submission({ id: '22222222-0000-4000-8000-000000000002', status: 'DENIED' })
-    const deps = fakeDeps({ intent: verdict('extension'), rows: { email: [denied] } })
-    deps.loadSnapshot.mockResolvedValue({ email: SENDER, orders: [], openCases: [] })
-    const opts = { ...dryRun, gate: { ...GATE, enabled: ['extension' as const] } }
-    const outcome = await processEmail({ ...EMAIL, subject: 'Extension' }, deps, opts)
-    expect(outcome.toJason).toEqual({ reason: 'extension on a DENIED submission' })
-    expect(outcome.queue).toMatchObject({ kind: 'REVIEW', submissionId: denied.id, proposed: {} })
   })
 
   it('reads a short answer to a question a team member asked, instead of closing quietly', async () => {
@@ -1592,5 +1594,174 @@ describe('processEmail: review follow-ups', () => {
     const outcome = await processEmail(email, deps, dryRun)
     expect(deps.acknowledgesOnly).not.toHaveBeenCalled()
     expect(outcome.patientCase.status).not.toBe('CLOSED')
+  })
+})
+
+describe('processEmail: status chasers while a request waits on the doctor', () => {
+  const pending = [{ kind: 'MAYBE_REPLY' as const, proposed: {}, status: 'PENDING' as const }]
+  const waiting = {
+    status: 'WAITING_DOCTOR' as const,
+    tag: null,
+    lastReply: 'info_received' as const,
+    clarified: true,
+  }
+  const status = renderTemplate('request_pending').text
+  const chaser: InboundEmail = {
+    ...EMAIL,
+    subject: 'Re: Your request',
+    bodyText: 'Any update on this?',
+    requests: pending,
+    caseState: waiting,
+  }
+
+  function sentHoursBefore(hours: number) {
+    const sentAt = new Date(at(IN_HOURS).getTime() - hours * 3_600_000).toISOString()
+    return [{ from: 'us' as const, text: status, sentAt }]
+  }
+
+  it('says it is still with the doctor and that nothing more is needed', async () => {
+    const outcome = await processEmail(
+      chaser,
+      fakeDeps({ intent: verdict('note_status', 0.5) }),
+      live
+    )
+    expect(outcome.reply?.templateId).toBe('request_pending')
+    expect(outcome.toJason).toBeNull()
+    expect(outcome.patientCase.status).toBe('WAITING_DOCTOR')
+  })
+
+  it('sends nothing and flags nothing when the status reply went out in the last 4 hours', async () => {
+    for (const intent of [verdict('note_status', 0.5), verdict('maybe_reply'), verdict('other')]) {
+      const outcome = await processEmail(
+        { ...chaser, history: sentHoursBefore(STATUS_REPLY_HOURS - 0.1) },
+        fakeDeps({ intent }),
+        live
+      )
+      expect(outcome.reply, intent.tag).toBeNull()
+      expect(outcome.toJason, intent.tag).toBeNull()
+      expect(outcome.queue, intent.tag).toBeNull()
+      expect(outcome.patientCase.status, intent.tag).toBe('CLOSED')
+    }
+  })
+
+  it('passes a message that adds something to Jason and tells the patient, even in the window', async () => {
+    const deps = fakeDeps({ intent: verdict('other', 0.5) })
+    deps.addsNothing.mockResolvedValue(ADDS_NOTHING_THRESHOLD - 0.01)
+    const outcome = await processEmail(
+      {
+        ...chaser,
+        bodyText: 'Is this a scam? I paid for a note from a doctor in my own state.',
+        history: sentHoursBefore(0.3),
+      },
+      deps,
+      live
+    )
+    expect(outcome.reply?.templateId).toBe('queued_while_reviewing')
+    expect(outcome.toJason).toBeNull()
+    expect(outcome.queue).toMatchObject({ kind: 'REVIEW', reason: PATIENT_WROTE_AGAIN_REASON })
+    expect(outcome.patientCase.status).toBe('WAITING_DOCTOR')
+  })
+
+  it('passes a second message that adds something to Jason without another email in the window', async () => {
+    const deps = fakeDeps({ intent: verdict('other', 0.5) })
+    deps.addsNothing.mockResolvedValue(ADDS_NOTHING_THRESHOLD - 0.01)
+    const sentAt = new Date(at(IN_HOURS).getTime() - 3_600_000).toISOString()
+    const acknowledged = renderTemplate('queued_while_reviewing').text
+    const outcome = await processEmail(
+      {
+        ...chaser,
+        bodyText: 'Also, my employer needs it by Friday.',
+        history: [{ from: 'us' as const, text: acknowledged, sentAt }],
+      },
+      deps,
+      live
+    )
+    expect(outcome.reply).toBeNull()
+    expect(outcome.toJason).toBeNull()
+    expect(outcome.queue).toMatchObject({ kind: 'REVIEW', reason: PATIENT_WROTE_AGAIN_REASON })
+    expect(outcome.patientCase.status).toBe('WAITING_DOCTOR')
+  })
+
+  it('reads a reply to our own question as its answer even while a hand-off is pending', async () => {
+    const outcome = await processEmail(
+      {
+        ...EMAIL,
+        bodyText: 'Monday to Wednesday, please.',
+        requests: [{ kind: 'REVIEW', proposed: {}, status: 'PENDING' }],
+        caseState: {
+          status: 'WAITING_PATIENT',
+          tag: 'extension',
+          lastReply: 'ask_extension_day',
+          clarified: true,
+        },
+      },
+      fakeDeps({ intent: verdict('extension'), rows: { email: [submission()] } }),
+      dryRun
+    )
+    expect(outcome.reply?.templateId).not.toBe('request_pending')
+    expect(outcome.workflow).toEqual({ tag: 'extension', by: 'case' })
+  })
+
+  it('does not answer a new question with request_pending when only a hand-off is pending', async () => {
+    const outcome = await processEmail(
+      {
+        ...EMAIL,
+        requests: [{ kind: 'REVIEW', proposed: {}, status: 'PENDING' }],
+        caseState: { ...waiting, lastReply: null },
+      },
+      fakeDeps({ intent: verdict('note_status'), rows: { email: [submission()] } }),
+      dryRun
+    )
+    expect(outcome.reply?.templateId).not.toBe('request_pending')
+    expect(outcome.workflow).toEqual({ tag: 'note_status', by: 'model' })
+  })
+
+  it('sends the status reply again once 4 hours have passed', async () => {
+    const outcome = await processEmail(
+      { ...chaser, history: sentHoursBefore(STATUS_REPLY_HOURS) },
+      fakeDeps({ intent: verdict('note_status') }),
+      live
+    )
+    expect(outcome.reply?.templateId).toBe('request_pending')
+    expect(outcome.toJason).toBeNull()
+  })
+
+  it('reads a thank-you written before our question reached the patient as a thank-you', async () => {
+    const deps = fakeDeps()
+    deps.acknowledgesOnly.mockResolvedValue(ACKNOWLEDGES_THRESHOLD)
+    const later = new Date(at(IN_HOURS).getTime() + 400).toISOString()
+    const outcome = await processEmail(
+      {
+        ...chaser,
+        bodyText: 'Ok, thank you.',
+        requests: [{ kind: 'MAYBE_REPLY', proposed: {}, status: 'NEEDS_INFO' }],
+        caseState: { ...waiting, status: 'WAITING_PATIENT' },
+        history: [{ from: 'us', text: 'Did you see a doctor in person?', sentAt: later }],
+      },
+      deps,
+      live
+    )
+    expect(deps.acknowledgesOnly).toHaveBeenCalledOnce()
+    expect(outcome.reply).toBeNull()
+    expect(outcome.patientCase.status).toBe('CLOSED')
+  })
+
+  it('still reads a reply written after our question as the answer', async () => {
+    const deps = fakeDeps()
+    deps.acknowledgesOnly.mockResolvedValue(ACKNOWLEDGES_THRESHOLD)
+    const earlier = new Date(at(IN_HOURS).getTime() - 60_000).toISOString()
+    const outcome = await processEmail(
+      {
+        ...chaser,
+        bodyText: 'No, thank you.',
+        requests: [{ kind: 'MAYBE_REPLY', proposed: {}, status: 'NEEDS_INFO' }],
+        caseState: { ...waiting, status: 'WAITING_PATIENT' },
+        history: [{ from: 'us', text: 'Did you see a doctor in person?', sentAt: earlier }],
+      },
+      deps,
+      live
+    )
+    expect(deps.acknowledgesOnly).not.toHaveBeenCalled()
+    expect(outcome.reply?.templateId).toBe('info_received')
   })
 })

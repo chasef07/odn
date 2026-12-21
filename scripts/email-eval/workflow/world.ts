@@ -117,6 +117,7 @@ export function buildWorld(scenario: Scenario): World {
       statesRefundReason: async () => 1,
       emptyReply: async () => 1,
       acknowledgesOnly: async () => 0,
+      addsNothing: async () => 1,
       knowledgeEntries: async () => KNOWLEDGE_BASE,
       judgeKnowledge: async () => {
         throw new Error(`${scenario.id}: the workflow eval models note_status only`)

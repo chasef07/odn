@@ -20,7 +20,12 @@ import type { KnowledgeEntry } from './knowledge-base'
 import type { Reply, TemplateId } from './templates'
 import type { CorrectionSubmission } from './workflows/reissue'
 
-export type HistoryMessage = { from: 'patient' | 'us' | 'team'; text: string; sentAt: string }
+export type HistoryMessage = {
+  from: 'patient' | 'us' | 'team'
+  text: string
+  sentAt: string
+  templateId?: TemplateId
+}
 
 export type CaseRequest = {
   kind: QueueRequest['kind']
@@ -109,6 +114,7 @@ export type WorkflowDeps = {
   loadSnapshot: (email: string) => Promise<PatientSnapshot>
   emptyReply: (email: InboundEmail) => Promise<number>
   acknowledgesOnly: (email: InboundEmail) => Promise<number>
+  addsNothing: (email: InboundEmail) => Promise<number>
   statesRefundReason: (email: InboundEmail) => Promise<number>
   judgeKnowledge: (
     email: InboundEmail,

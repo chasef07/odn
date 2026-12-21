@@ -18,13 +18,15 @@ describe('reply effects', () => {
     expect(stepAfterReply('diagnosis_privacy')).toBe('awaitPatient')
     expect(stepAfterReply('queued_dates')).toBe('awaitDoctor')
     expect(stepAfterReply('emergency')).toBe('awaitDoctor')
+    expect(stepAfterReply('request_pending')).toBe('awaitDoctor')
   })
 
   it('is the pipeline’s list of replies that ask the patient', () => {
     expect(ASKS_PATIENT).toEqual(repliesThat('asks'))
     expect(
       repliesThat('queues').every(
-        (id) => id === 'emergency' || id === 'info_received' || id.startsWith('queued_')
+        (id) =>
+          ['emergency', 'info_received', 'request_pending'].includes(id) || id.startsWith('queued_')
       )
     ).toBe(true)
   })

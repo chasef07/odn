@@ -13,6 +13,7 @@ import {
   classifyIntent,
   gate,
   judgeAcknowledgement,
+  judgeAddsNothing,
   judgeEmptyReply,
   judgeKnowledge,
   judgeRefundReason,
@@ -23,12 +24,14 @@ import {
 } from '@/lib/email-agent/classify'
 import { listEnabledKnowledgeEntries } from '@/db/knowledge-entries'
 import { findSubmissionById } from '@/db/submissions'
+import { PATIENT_WROTE_AGAIN_REASON } from '@/db/support-case-lifecycle'
 import { reissueNote } from './actions/reissue-note'
 import { resendNote } from './actions/resend-note'
 import { extractCorrection } from './extract-correction'
 import { extractNoteStatus } from './extract'
 import { extractRequestDetails } from './extract-request'
 import { extractReplyDetails } from './extract-reply'
+import { communicate, crossedOurLast, hasSent, sentRecently, type WaitingOn } from './communicate'
 import { answerFromKnowledge, clarifyingQuestion, refuseQuestion } from './knowledge'
 import { withAddedEntries } from './knowledge-base'
 import { renderTemplate, type TemplateId } from './templates'
@@ -75,6 +78,10 @@ export const EMERGENCY_THRESHOLD = 0.2
 
 export const ACKNOWLEDGES_THRESHOLD = 0.8
 
+export const ADDS_NOTHING_THRESHOLD = 0.8
+
+export { STATUS_REPLY_HOURS } from './communicate'
+
 export const NOTE_NOT_RECEIVED =
   /\b(never|not|didn't|did not|haven't|have not|hasn't|has not)( yet)? (received|receive|gotten|got|get) (my|the|a|any)( doctor'?s)? note\b|\bnote (never|has not|hasn't|did not|didn't) (arrived?|come|came)\b/i
 
@@ -92,6 +99,7 @@ export function liveDeps({
     loadSnapshot: loadPatientSnapshot,
     emptyReply: (email) => judgeEmptyReply(classifyInput(email)),
     acknowledgesOnly: (email) => judgeAcknowledgement(classifyInput(email)),
+    addsNothing: (email) => judgeAddsNothing(classifyInput(email)),
     statesRefundReason: (email) => judgeRefundReason(classifyInput(email)),
     judgeKnowledge: (email, sources) => judgeKnowledge(classifyInput(email), sources),
     knowledgeEntries: async () => withAddedEntries(await listEnabledKnowledgeEntries()),
@@ -126,9 +134,10 @@ function findSubmissionsFor(query: SubmissionQuery) {
 export function classifyInput(email: InboundEmail): ClassifyInput {
   return {
     messages: [
-      ...(email.history ?? []).map((message) => ({
-        ...message,
-        from: message.from === 'patient' ? ('patient' as const) : ('us' as const),
+      ...(email.history ?? []).map(({ from, text, sentAt }) => ({
+        from: from === 'patient' ? ('patient' as const) : ('us' as const),
+        text,
+        sentAt,
       })),
       {
         from: 'patient',
@@ -169,7 +178,7 @@ const NO_RESTRICTIONS_TAGS: readonly IntentTag[] = [
 type Decided = Omit<Outcome, 'queue' | 'patientCase' | 'knowledgeGap' | 'snapshot'> & {
   queue?: QueueRequest | null
   knowledgeGap?: KnowledgeGap | null
-  asksNothing?: boolean
+  quiet?: boolean
 }
 
 export type ProcessOptions = {
@@ -202,12 +211,14 @@ function asksMaybeQuestion(email: InboundEmail): boolean {
 }
 
 function awaitsAnswer(email: InboundEmail): boolean {
+  if (crossedOurLast(email)) return false
   if (email.caseState?.status === 'WAITING_PATIENT') return true
   const last = (email.history ?? []).findLast((message) => message.from !== 'patient')
   if (last?.from === 'team' && last.text.includes('?')) return true
   const requests = email.requests ?? []
   if (requests.some((request) => request.status === 'NEEDS_INFO')) return true
   const answered =
+    hasSent(email, 'queued_maybe_reply') ||
     requests.some((request) => request.kind === 'MAYBE_REPLY' && request.status === 'PENDING') ||
     (email.snapshot?.openCases ?? []).some((open) =>
       open.openRequests.some((request) => request.kind === 'MAYBE_REPLY')
@@ -231,21 +242,15 @@ function withMaybeQuestion(email: InboundEmail): InboundEmail {
   return { ...email, history: [asked, ...history] }
 }
 
-function repeatsLastReply(email: InboundEmail, decided: Decided): boolean {
-  if (decided.reply === null || decided.toJason !== null || decided.queue) return false
-  if (decided.actions.length > 0) return false
-  const last = (email.history ?? []).findLast((message) => message.from !== 'patient')
-  return last?.from === 'us' && last.text.includes(decided.reply.text)
+function waitingOn(email: InboundEmail): WaitingOn {
+  if (awaitsAnswer(email)) return 'patient'
+  if ((email.requests ?? []).some((request) => request.status === 'PENDING')) return 'doctor'
+  return 'nobody'
 }
 
-function withoutRepeat(email: InboundEmail, decided: Decided): Decided {
-  if (!repeatsLastReply(email, decided)) return decided
-  const reason = `would send ${decided.reply?.templateId} twice in a row`
-  return { ...decided, reply: null, toJason: { reason } }
-}
-
-function handOff(email: InboundEmail, { asksNothing, ...given }: Decided): Outcome {
-  const decided = withoutRepeat(email, given)
+function handOff(email: InboundEmail, { quiet: asksNothing, ...given }: Decided): Outcome {
+  const { quiet, ...sent } = communicate(email, given, waitingOn(email))
+  const decided = { ...given, ...sent }
   const tag = decided.workflow?.tag ?? decided.intent?.tag ?? null
   const queue =
     decided.queue ??
@@ -255,7 +260,7 @@ function handOff(email: InboundEmail, { asksNothing, ...given }: Decided): Outco
     queue,
     knowledgeGap: decided.knowledgeGap ?? null,
     snapshot: email.snapshot ?? null,
-    patientCase: { status: asksNothing ? 'CLOSED' : caseStatus(decided, queue) },
+    patientCase: { status: asksNothing || quiet ? 'CLOSED' : caseStatus(decided, queue) },
   }
 }
 
@@ -294,7 +299,7 @@ function caseStatus(decided: Decided, queue: QueueRequest | null): PatientCaseSt
 
 type Route =
   | { kind: 'workflow'; workflow: Workflow }
-  | { kind: 'pending'; workflow: Workflow }
+  | { kind: 'pending'; workflow: Workflow | null }
   | { kind: 'answered'; workflow: Workflow | null }
   | { kind: 'unsure'; reason: string }
   | { kind: 'off'; reason: string }
@@ -306,16 +311,21 @@ function changesNote(tag: IntentTag): boolean {
 export function route(email: InboundEmail, gated: GateResult): Route {
   const state = email.caseState
   const caseTag = state?.tag ?? null
-  if ((email.requests ?? []).some((r) => r.status === 'NEEDS_INFO')) {
-    return { kind: 'answered', workflow: caseTag === null ? null : { tag: caseTag, by: 'case' } }
+  const byCase: Workflow | null = caseTag === null ? null : { tag: caseTag, by: 'case' }
+  const requests = email.requests ?? []
+  if (requests.some((r) => r.status === 'NEEDS_INFO') && !crossedOurLast(email)) {
+    return { kind: 'answered', workflow: byCase }
   }
-  if (caseTag !== null && (email.requests ?? []).some((r) => r.status === 'PENDING')) {
+  const pending = requests.some(
+    (r) => r.status === 'PENDING' && (caseTag !== null || r.kind !== 'REVIEW')
+  )
+  if (pending && state?.status !== 'WAITING_PATIENT') {
     if (
       !gated.pass ||
       FOLLOW_UP_TAGS.includes(gated.tag) ||
-      (gated.tag === caseTag && changesNote(caseTag))
+      (gated.tag === caseTag && changesNote(gated.tag))
     ) {
-      return { kind: 'pending', workflow: { tag: caseTag, by: 'case' } }
+      return { kind: 'pending', workflow: byCase }
     }
   }
   if (
@@ -371,9 +381,9 @@ async function decide(
     }
   }
 
-  const bare = (email.attachments ?? []).length === 0 && !awaitsAnswer(email)
+  const bare = (email.attachments ?? []).length === 0 && waitingOn(email) !== 'patient'
   if (bare && (await deps.acknowledgesOnly(email)) >= ACKNOWLEDGES_THRESHOLD) {
-    return { safety, ...empty, reply: null, toJason: null, asksNothing: true }
+    return { safety, ...empty, reply: null, toJason: null, quiet: true }
   }
 
   const intent = await deps.classifyIntent(input)
@@ -392,13 +402,18 @@ async function decide(
     }
   }
   if (routed.kind === 'pending') {
+    const pending = { ...classified, workflow: routed.workflow, extracted: null, actions: [] }
+    if ((await deps.addsNothing(email)) >= ADDS_NOTHING_THRESHOLD) {
+      return { ...pending, reply: renderTemplate('request_pending'), toJason: null }
+    }
+    const tag = routed.workflow?.tag ?? intent.tag
     return {
-      ...classified,
-      workflow: routed.workflow,
-      extracted: null,
-      actions: [],
-      reply: renderTemplate('request_pending'),
+      ...pending,
+      reply: sentRecently(email, ['queued_while_reviewing'])
+        ? null
+        : renderTemplate('queued_while_reviewing'),
       toJason: null,
+      queue: review(email, PATIENT_WROTE_AGAIN_REASON, tag),
     }
   }
   if (routed.kind === 'workflow') {

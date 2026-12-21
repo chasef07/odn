@@ -21,7 +21,7 @@ import {
   type SubmissionQuery,
   type WorkflowDeps,
 } from '../pipeline'
-import { QUEUE_TAGS, type QueueTag } from '../workflows/queue'
+import { DOCTOR_WAITS_REASON, QUEUE_TAGS, type QueueTag } from '../workflows/queue'
 import { renderTemplate } from '../templates'
 import { BANNED_PROMISES } from '../banned-promises'
 import { knowledgeFakes, reissueFakes } from './reissue-fakes'
@@ -121,6 +121,7 @@ function deps(tag: QueueTag, turn: Turn, world: World) {
     statesRefundReason: vi.fn(async () => world.statesRefundReason ?? 0.9),
     emptyReply: vi.fn(async () => turn.empty ?? 0.1),
     acknowledgesOnly: vi.fn(async () => 0.1),
+    addsNothing: vi.fn(async () => 0.9),
     knowledgeEntries: vi.fn(async () => KNOWLEDGE_BASE),
     ...reissueFakes(),
   } satisfies WorkflowDeps
@@ -1030,6 +1031,28 @@ describe('requests already on the case', () => {
       { requests: [{ kind: 'EXTENSION', proposed: {}, status: 'DECLINED' }] }
     )
     expect(outcome.reply?.templateId).toBe('request_declined')
+  })
+
+  it('hands a follow-up that crossed the doctor question to Jason, never a status reply', async () => {
+    const asked = renderTemplate('decision_needs_info', { question: 'Which days?' })
+    const later = '2026-12-07T15:01:00.000Z'
+    const email: InboundEmail = {
+      gmailMessageId: 'msg_crossed',
+      threadId: 'thread_1',
+      from: `Sam Sample <${SENDER}>`,
+      subject: 'About my note',
+      bodyText: 'Any update on extending my note?',
+      receivedAt: NOW,
+      lastSystemEmail: 'approval',
+      history: [{ from: 'us', text: asked.text, sentAt: later, templateId: asked.templateId }],
+      requests: [{ kind: 'EXTENSION', proposed: {}, status: 'NEEDS_INFO' }],
+    }
+    const outcome = await processEmail(email, deps('extension', { body: email.bodyText }, {}), {
+      mode: 'dry-run',
+      gate: GATE,
+    })
+    expect(outcome.reply).toBeNull()
+    expect(outcome.toJason).toEqual({ reason: DOCTOR_WAITS_REASON })
   })
 
   it('queues a new request when the values differ', async () => {

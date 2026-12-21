@@ -326,16 +326,40 @@ export function dmarcVerdict(headers: Record<string, string>, fromAddress: strin
   return verdict === 'fail' ? 'fail' : 'none'
 }
 
+const QUOTE_HEADER_START = /^(On|El)\s/
+const QUOTE_HEADER_END = /\b(wrote|escribi[oó]):$/i
+const ORIGINAL_MESSAGE = /^-+\s*(Original Message|Mensaje original)\s*-+$/i
+const OUTLOOK_FROM = /^(From|De): /
+const OUTLOOK_NEXT = /^(Sent|Date|Enviado|Fecha): /
+const OUTLOOK_RULE = /^_{8,}$/
+const HEADER_LINES = 6
+
+function headerStart(lines: string[], end: number): number {
+  for (let start = end; start > end - HEADER_LINES && start >= 0; start -= 1) {
+    if (!QUOTE_HEADER_START.test(lines[start])) continue
+    return /\d/.test(lines.slice(start, end + 1).join(' ')) ? start : -1
+  }
+  return -1
+}
+
+function quoteStart(lines: string[]): number {
+  for (const [index, line] of lines.entries()) {
+    const start = QUOTE_HEADER_END.test(line) ? headerStart(lines, index) : -1
+    if (start !== -1) return start
+    if (ORIGINAL_MESSAGE.test(line)) return index
+    if (
+      OUTLOOK_FROM.test(line) &&
+      lines.slice(index + 1, index + 4).some((next) => OUTLOOK_NEXT.test(next))
+    ) {
+      return OUTLOOK_RULE.test(lines[index - 1] ?? '') ? index - 1 : index
+    }
+  }
+  return -1
+}
+
 export function withoutQuotedReply(body: string): string {
-  const lines = body.split('\n')
-  const cut = lines.findIndex(
-    (line, index) =>
-      /^On .+wrote:\s*$/.test(line.trim()) ||
-      (/^On .+/.test(line.trim()) && /wrote:\s*$/.test(lines[index + 1]?.trim() ?? '')) ||
-      /^-+\s*Original Message\s*-+$/i.test(line.trim()) ||
-      (/^From: .+/.test(line.trim()) &&
-        lines.slice(index + 1, index + 4).some((next) => /^(Sent|Date): /.test(next.trim())))
-  )
+  const lines = body.replace(/\r\n?/g, '\n').split('\n')
+  const cut = quoteStart(lines.map((line) => line.trim()))
   const kept = (cut === -1 ? lines : lines.slice(0, cut)).filter((line) => !line.startsWith('>'))
   const text = kept.join('\n').trim()
   return text === '' ? body.trim() : text

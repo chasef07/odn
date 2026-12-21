@@ -298,6 +298,7 @@ export type CaseTurn = Stamped & {
   readonly step: CaseTransition
   readonly draft: boolean
   readonly reopen: boolean
+  readonly answers: boolean
 }
 
 export type StatusMove =
@@ -318,6 +319,8 @@ export type SeenCase = Pick<SupportCase, 'status' | 'updatedAt'>
 
 export type TurnTarget =
   { readonly caseId: string; readonly seen?: SeenCase } | { readonly open: NewCase }
+
+export const PATIENT_WROTE_AGAIN_REASON = 'patient wrote again while the request waits'
 
 export const UNSENT_DECISION_REASON = 'patient wrote while a decision email is unsent'
 export const CASE_CHANGED_REASON = 'the case changed while the agent read it'
@@ -410,7 +413,7 @@ export async function recordCaseTurn(target: TurnTarget, turn: CaseTurn): Promis
         writtenBy: null,
       })
       const quiet = { inbound, reply: null, drafted: false, request: null }
-      if (found.status !== SUPPORT_CASE_STATUS.OPEN) {
+      if (found.status !== SUPPORT_CASE_STATUS.OPEN || (await hasUndecided(found.id, tx))) {
         return { ...quiet, supportCase: found, move: { kind: 'held', status: found.status } }
       }
       const closedCase = await transitionCase('close', found.id, { at: turn.at }, tx)
@@ -423,7 +426,7 @@ export async function recordCaseTurn(target: TurnTarget, turn: CaseTurn): Promis
       found.status === SUPPORT_CASE_STATUS.CLOSED ? await reopenClosed(found, turn.at, tx) : found
     const caseId = supportCase.id
     const pending = await tx.rows(
-      sql`SELECT ${select(changeRequests, ['id'])} FROM change_requests WHERE case_id = ${caseId} AND status = ${CHANGE_REQUEST_STATUS.PENDING}`
+      sql`SELECT ${select(changeRequests, ['id', 'reason'])} FROM change_requests WHERE case_id = ${caseId} AND status = ${CHANGE_REQUEST_STATUS.PENDING}`
     )
     const held =
       supportCase.status === SUPPORT_CASE_STATUS.NEEDS_HUMAN ||
@@ -439,9 +442,11 @@ export async function recordCaseTurn(target: TurnTarget, turn: CaseTurn): Promis
       outcome: sent ? null : turn.outcome,
       writtenBy: null,
     })
-    await tx.affected(
-      sql`UPDATE change_requests SET ${set<ChangeRequest>(changeRequests, answered(turn))} WHERE ${and(sql`case_id = ${caseId}`, admitting(requests.answered))}`
-    )
+    if (turn.answers) {
+      await tx.affected(
+        sql`UPDATE change_requests SET ${set<ChangeRequest>(changeRequests, answered(turn))} WHERE ${and(sql`case_id = ${caseId}`, admitting(requests.answered))}`
+      )
+    }
     const reply = sent
       ? await addCaseMessage({
           ...sent,
@@ -463,10 +468,15 @@ export async function recordCaseTurn(target: TurnTarget, turn: CaseTurn): Promis
             })
           : supportCase
 
+    const wroteAgain =
+      turn.request?.reason === PATIENT_WROTE_AGAIN_REASON &&
+      !pending.some((request) => request.reason === PATIENT_WROTE_AGAIN_REASON)
     const wanted = held
-      ? pending.length > 0
-        ? null
-        : heldReview(turn, supportCase.status)
+      ? pending.length === 0
+        ? heldReview(turn, supportCase.status)
+        : wroteAgain
+          ? turn.request
+          : null
       : turn.request
     const request = wanted
       ? await tx.one(
