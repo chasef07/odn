@@ -575,6 +575,8 @@ export async function closeCase(
 
 export type LinkedCloseRefusal = Refusal<SupportCaseStatus> | { readonly reason: 'waiting' }
 
+const LINKED_CLOSE_FROM = [SUPPORT_CASE_STATUS.OPEN, SUPPORT_CASE_STATUS.WAITING_PATIENT]
+
 export async function closeLinkedCase(
   caseId: string,
   input: Stamped & { readonly by: string }
@@ -588,7 +590,11 @@ export async function closeLinkedCase(
     if (!cases.close.from.some((status) => status === live.status)) {
       return { ok: false, refusal: { reason: 'status', status: live.status } }
     }
-    if (holdsDecisionReply(live) || (await hasUndecided(caseId, tx))) {
+    if (
+      !LINKED_CLOSE_FROM.some((status) => status === live.status) ||
+      holdsDecisionReply(live) ||
+      (await hasUndecided(caseId, tx))
+    ) {
       return { ok: false, refusal: { reason: 'waiting' } }
     }
     await replaceDraft(caseId, null, { at: input.at, reason: 'CLOSED', by: input.by, tx })

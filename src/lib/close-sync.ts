@@ -31,12 +31,13 @@ export type Conversation = { readonly topic: string | null; readonly messages: r
 export type SameRequestJudge = (pair: {
   readonly sms: Conversation
   readonly email: Conversation
+  readonly matchedOn: 'email' | 'phone' | 'name'
 }) => Promise<number>
 
 export const SAME_REQUEST_QUESTION: NoulQuestion = {
   type: 'noul',
   instructions:
-    'The state holds two support conversations from the same patient of OnlineDoctorNote, a telehealth service where a doctor issues notes for work and school. state.sms is a text-message support ticket: its topic is the menu category the patient picked and our summary, and its messages are what the patient texted, oldest first; a message may be only a menu number. state.email is an email support case: its messages are what the patient emailed, oldest first, followed by the requests we recorded from them. Are both conversations about the same request, so that answering one answers the other? Count these as the same request: the same question about the status or delivery of their note, the same refund, the same change of dates or extension, the same form, the same correction to the note such as name, date of birth or purpose, or the same diagnosis question. Answer no if they ask for different things, if one asks for something the other does not mention, or if either is too vague to tell.',
+    'The state holds two support conversations that look like they come from the same patient of OnlineDoctorNote, a telehealth service where a doctor issues notes for work and school. state.sms is a text-message support ticket: its topic is the menu category the patient picked and our summary, and its messages are what the patient texted, oldest first; a message may be only a menu number. state.email is an email support case: its messages are what the patient emailed, oldest first, followed by the requests we recorded from them. Are both conversations about the same request, so that answering one answers the other? Count these as the same request: the same question about the status or delivery of their note, the same refund, the same change of dates or extension, the same form, the same correction to the note such as name, date of birth or purpose, or the same diagnosis question. Answer no if they ask for different things, if one asks for something the other does not mention, or if either is too vague to tell. state.matchedOn says what tied the two to one patient: email, phone or name. A name alone can belong to two different people: when state.matchedOn is name, answer yes only if the conversations themselves show the same order, dates or details.',
 }
 
 export const judgeSameRequest: SameRequestJudge = async (pair) => {
@@ -122,7 +123,13 @@ function summaryFor(source: ClosedRequest, match: CloseMatch, sameRequest: numbe
   return `Closed automatically: email case ${source.id} was closed and is about the same request (matched on ${match.toLowerCase()}, ${sameRequest}% sure). Return it to CSR if this is wrong.`
 }
 
-type Judged = { candidate: OpenRequest; match: CloseMatch; sameRequest: number }
+const CLOSE_MATCH_WORD = {
+  [CLOSE_MATCH.EMAIL]: 'email',
+  [CLOSE_MATCH.PHONE]: 'phone',
+  [CLOSE_MATCH.NAME]: 'name',
+} as const
+
+type Judged = { candidate: OpenRequest; match: CloseMatch; sameRequest: number; same: boolean }
 
 async function judgeMatches(source: ClosedRequest, judge: SameRequestJudge): Promise<Judged[]> {
   const window = {
@@ -144,12 +151,18 @@ async function judgeMatches(source: ClosedRequest, judge: SameRequestJudge): Pro
   const judged: Judged[] = []
   for (const { candidate, match } of matched) {
     const other = await conversation(candidate)
+    const matchedOn = CLOSE_MATCH_WORD[match]
     const pair =
       source.channel === CLOSE_CHANNEL.SMS
-        ? { sms: sourceConversation, email: other }
-        : { sms: other, email: sourceConversation }
+        ? { sms: sourceConversation, email: other, matchedOn }
+        : { sms: other, email: sourceConversation, matchedOn }
     const probability = await judge(pair)
-    judged.push({ candidate, match, sameRequest: Math.round(probability * 100) })
+    judged.push({
+      candidate,
+      match,
+      sameRequest: Math.round(probability * 100),
+      same: probability >= SAME_REQUEST_THRESHOLD,
+    })
   }
   return judged
 }
@@ -177,8 +190,8 @@ async function syncOne(
     )
     return
   }
-  for (const { candidate, match, sameRequest } of judged) {
-    if (sameRequest < SAME_REQUEST_THRESHOLD * 100) {
+  for (const { candidate, match, sameRequest, same } of judged) {
+    if (!same) {
       await recordCloseCheck(
         source,
         {

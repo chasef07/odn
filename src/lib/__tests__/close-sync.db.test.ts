@@ -11,7 +11,7 @@ import { findSupportCase } from '@/db/support-cases'
 import { closeCase, openSupportCase, recordCaseTurn } from '@/db/support-case-lifecycle'
 import { SubmissionStatus } from '@/db/types'
 import { SMS_SUPPORT_STATUS } from '@/lib/sms-support-types'
-import { syncClosedRequests, type SameRequestJudge } from '../close-sync'
+import { SAME_REQUEST_QUESTION, syncClosedRequests, type SameRequestJudge } from '../close-sync'
 
 const PHONE = '+15551234567'
 const MINUTE = 60 * 1000
@@ -60,6 +60,14 @@ function judgeSaying(probability: number) {
   return vi.fn<SameRequestJudge>(async () => probability)
 }
 
+describe('SAME_REQUEST_QUESTION', () => {
+  it('warns the judge that a name alone can belong to two people', () => {
+    expect(SAME_REQUEST_QUESTION.instructions).toContain(
+      'A name alone can belong to two different people: when state.matchedOn is name, answer yes only if the conversations themselves show the same order, dates or details.'
+    )
+  })
+})
+
 describe('syncClosedRequests', () => {
   it('closes the open SMS ticket on the phone of the closed email case order, and records why on both sides', async () => {
     const order = await seedSubmission(approved, {
@@ -79,6 +87,7 @@ describe('syncClosedRequests', () => {
     expect(judge).toHaveBeenCalledWith({
       sms: { topic: null, messages: ['Where is my note?'] },
       email: { topic: null, messages: [] },
+      matchedOn: 'phone',
     })
     expect(await findSupportTicketDetail(ticket.id)).toMatchObject({
       status: 'CLOSED',
@@ -129,8 +138,11 @@ describe('syncClosedRequests', () => {
     const ticket = await ticketFor('+15557770000', smsOrder.id)
     const closedAt = after(new Date(), MINUTE)
     const source = await closedEmailCase('one@example.com', emailOrder.id, closedAt)
+    const judge = judgeSaying(0.9)
 
-    await syncClosedRequests({ now: () => after(closedAt, MINUTE), judge: judgeSaying(0.9) })
+    await syncClosedRequests({ now: () => after(closedAt, MINUTE), judge })
+
+    expect(judge).toHaveBeenCalledWith(expect.objectContaining({ matchedOn: 'name' }))
 
     expect(await ticketStatus(ticket.id)).toBe('CLOSED')
     expect(await listLinkedCloses(source.id)).toMatchObject([{ matchedOn: 'NAME' }])
@@ -168,7 +180,7 @@ describe('syncClosedRequests', () => {
 
     const summary = await syncClosedRequests({
       now: () => after(closedAt, MINUTE),
-      judge: judgeSaying(0.79),
+      judge: judgeSaying(0.795),
     })
 
     expect(summary).toMatchObject({ checked: 1, closed: 0, different: 1 })
@@ -258,6 +270,7 @@ describe('syncClosedRequests', () => {
     expect(judge).toHaveBeenCalledWith({
       sms: { topic: null, messages: [] },
       email: { topic: null, messages: ['Refund please', 'Request: Refund'] },
+      matchedOn: 'email',
     })
   })
 

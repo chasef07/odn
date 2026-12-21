@@ -1243,7 +1243,20 @@ describe('draft history and decisions', () => {
       expect(await findSupportCase(bystander.id)).toEqual(bystander)
     })
 
-    it.each(['OPEN', 'WAITING_PATIENT', 'WAITING_DOCTOR', 'NEEDS_HUMAN'] as const)(
+    it.each(['WAITING_DOCTOR', 'NEEDS_HUMAN'] as const)(
+      'leaves a %s case open for the person handling it',
+      async (status) => {
+        const opened = await caseIn(status)
+
+        expect(await closeLinkedCase(opened.id, { at: later, by: 'sms-sync' })).toEqual({
+          ok: false,
+          refusal: { reason: 'waiting' },
+        })
+        expect(await findSupportCase(opened.id)).toEqual(opened)
+      }
+    )
+
+    it.each(['OPEN', 'WAITING_PATIENT'] as const)(
       'closes a %s case with no undecided request',
       async (status) => {
         const opened = await caseIn(status)
@@ -1260,7 +1273,7 @@ describe('draft history and decisions', () => {
     it.each(['PENDING', 'NEEDS_INFO'] as const)(
       'leaves a case open while a request is %s',
       async (status) => {
-        const opened = await caseIn('WAITING_DOCTOR')
+        const opened = await caseIn('WAITING_PATIENT')
         const other = await caseIn('OPEN')
         await requestFor(opened.id, status)
         await requestFor(other.id, status)
@@ -1284,7 +1297,7 @@ describe('draft history and decisions', () => {
     })
 
     it('leaves a case open while it holds an unsent decision reply', async () => {
-      const opened = await caseIn('WAITING_DOCTOR')
+      const opened = await caseIn('WAITING_PATIENT')
       await db.affected(
         sql`UPDATE support_cases SET ${set(supportCases, { draftSubject: 'Re: Refund', draftBody: 'Refunded.', draftedAt: openedAt, draftTemplateId: 'decision_refund_issued' })} WHERE id = ${opened.id}`
       )
