@@ -215,7 +215,7 @@ export const resolveIssue = adminAction(
       tag: null,
       step: null,
     })
-    if (parsed.data === 'approve' && kind === 'refund' && order) {
+    if (effect.refunded && order) {
       await settleOrderSupportCases(order.id, 'denied', admin.email, now())
     }
     revalidateIssue(request.caseId, request.submissionId)
@@ -333,9 +333,12 @@ async function runEffect(
       followUp: null,
     }
   }
-  if (action !== 'approve') return NO_EFFECT
+  if (action === 'refund' && order?.status !== SubmissionStatus.MAYBE) {
+    return { ok: false, error: 'Only a Maybe order can be refunded here. Reload the page' }
+  }
+  if (action !== 'approve' && action !== 'refund') return NO_EFFECT
 
-  if (kind === 'refund') {
+  if (action === 'refund' || kind === 'refund') {
     if (!request.submissionId) return { ok: false, error: 'No order is linked to this request' }
     if (!order?.paymentAmount) return { ok: false, error: 'No payment is linked to this request' }
     const state = refundState(order.stripeRefundId)
@@ -355,7 +358,12 @@ async function runEffect(
           'A refund for this order was started but its outcome is unknown. Settle it on the order page, then decide here.',
       }
     }
-    const refunded = await refundForCustomer(request.submissionId, admin.doctorId, now())
+    const refunded = await refundForCustomer(
+      request.submissionId,
+      admin.doctorId,
+      now(),
+      action === 'refund' ? 'deny' : 'overrideDeny'
+    )
     if (!refunded.success) return { ok: false, error: refunded.error ?? 'The refund failed' }
     return {
       ok: true,

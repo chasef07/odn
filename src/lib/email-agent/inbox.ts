@@ -213,3 +213,7 @@ export function requestChanges(
   if (diagnosis) changes.push({ label: 'Diagnosis', before: 'not on the note', after: diagnosis })
   return changes
 }
+
+export function guessedOrder(proposed: unknown): boolean {
+  return record(proposed)?.orderGuess === true
+}

@@ -12,7 +12,7 @@ import type { ChangeRequest, Submission } from '@/db/types'
 import { requireAdminSession } from '@/lib/admin-session'
 import { formatInstantET, instantOf } from '@/lib/dates'
 import { isDoctorDecision } from '@/lib/email-agent/decisions'
-import { handOffLabel } from '@/lib/email-agent/inbox'
+import { guessedOrder, handOffLabel } from '@/lib/email-agent/inbox'
 import { REQUEST_KIND_LABELS } from '@/lib/email-agent/labels'
 
 export const dynamic = 'force-dynamic'
@@ -105,16 +105,6 @@ function TabLink({
 
 const HEAD = 'px-4 py-3 text-left text-xs font-medium tracking-wider text-gray-500 uppercase'
 
-function guessedOrder(issue: ChangeRequest): boolean {
-  const proposed = issue.proposed
-  return (
-    typeof proposed === 'object' &&
-    proposed !== null &&
-    !Array.isArray(proposed) &&
-    proposed.orderGuess === true
-  )
-}
-
 function IssueTable({
   issues,
   notes,
@@ -175,7 +165,7 @@ function IssueTable({
                 <td className="px-4 py-4 text-sm">
                   <p>
                     {order
-                      ? `${order.patientFirstName} ${order.patientLastName}${guessedOrder(issue) ? ' (best-guess order)' : ''}`
+                      ? `${order.patientFirstName} ${order.patientLastName}${guessedOrder(issue.proposed) ? ' (best-guess order)' : ''}`
                       : 'No order linked'}
                   </p>
                   {writer?.patientEmail && (

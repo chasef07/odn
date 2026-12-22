@@ -4,7 +4,7 @@ import type { InlineNoteEdits } from '@/app/admin/changes/actions'
 import { MaybeReasonNote, type MaybeReview } from '@/components/admin/inbox/MaybeReasonNote'
 import { SupportIssueButtons } from '@/components/admin/SupportIssueButtons'
 import { refundState, type RefundState } from '@/db/submission-lifecycle'
-import type { ChangeRequest, Submission } from '@/db/types'
+import { SubmissionStatus, type ChangeRequest, type Submission } from '@/db/types'
 import {
   dateOnlyFromUtcDate,
   formatDateOnlyRange,
@@ -21,7 +21,7 @@ import {
   issueKind,
   type IssueKind,
 } from '@/lib/email-agent/decisions'
-import { handOffLabel, requestChanges } from '@/lib/email-agent/inbox'
+import { guessedOrder, handOffLabel, requestChanges } from '@/lib/email-agent/inbox'
 import { refundReasonLabel } from '@/lib/email-agent/labels'
 
 export type IssueOrder = Pick<
@@ -141,7 +141,8 @@ export function ChangeRequestCallout({
       lastDayOff: dateOnlyFromUtcDate(note.lastDayOff),
     }
   )
-  const refund = kind === 'refund' ? refundLabel(note) : null
+  const refund =
+    kind === 'refund' || note?.status === SubmissionStatus.MAYBE ? refundLabel(note) : null
   const initialNoteEdits = buildInitialNoteEdits(request, note)
 
   return (
@@ -227,6 +228,7 @@ export function ChangeRequestCallout({
           orderStatus={note?.status ?? null}
           initialNoteEdits={initialNoteEdits}
           refundLabel={refund}
+          orderGuessed={guessedOrder(request.proposed)}
           canAskForInfo={request.status === 'PENDING'}
           askText={askForInfo(request.kind, request.proposed)}
           declineText={defaultDeclineText(request.kind)}

@@ -1,7 +1,7 @@
 import type { ChangeRequestKind } from '@/db/types'
 import { TEMPLATES, renderTemplate, wrapEmailBody, type Reply, type TemplateId } from './templates'
 
-export const ISSUE_ACTIONS = ['approve', 'deny', 'askInfo', 'handled'] as const
+export const ISSUE_ACTIONS = ['approve', 'deny', 'askInfo', 'handled', 'refund'] as const
 
 export type IssueAction = (typeof ISSUE_ACTIONS)[number]
 
@@ -36,6 +36,7 @@ export function isDoctorDecision(kind: ChangeRequestKind): boolean {
 }
 
 export function allowsAction(kind: ChangeRequestKind, action: IssueAction): boolean {
+  if (action === 'refund') return issueKind(kind) !== 'refund'
   return isDoctorDecision(kind)
     ? action !== 'handled'
     : action === 'handled' || action === 'approve'
@@ -92,6 +93,7 @@ export type IssueTransition = 'approve' | 'decline' | 'needInfo'
 export function issueTransition(action: IssueAction): IssueTransition {
   switch (action) {
     case 'deny':
+    case 'refund':
       return 'decline'
     case 'askInfo':
       return 'needInfo'
@@ -117,12 +119,12 @@ export function issueReply(
   hasOrder = true
 ): Reply | null {
   const issue = issueKind(kind)
+  if (action === 'refund' || (action === 'approve' && issue === 'refund')) {
+    if (refundAmount === null) throw new Error('A refund reply needs the amount')
+    return renderTemplate('decision_refund_issued', { amount: refundAmount })
+  }
   switch (action) {
     case 'approve':
-      if (issue === 'refund') {
-        if (refundAmount === null) throw new Error('A refund reply needs the amount')
-        return renderTemplate('decision_refund_issued', { amount: refundAmount })
-      }
       if (issue === 'dates' || (issue === 'note' && hasOrder)) return null
       return renderTemplate('decision_doctor_answer', { answer: text })
     case 'deny': {
