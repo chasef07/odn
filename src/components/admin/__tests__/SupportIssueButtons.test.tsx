@@ -2,7 +2,7 @@ import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { SupportIssueButtons } from '../SupportIssueButtons'
-import { ChangeRequestCallout } from '../inbox/ChangeRequestCallout'
+import { ChangeRequestCallout, type IssueOrder } from '../inbox/ChangeRequestCallout'
 import { SubmissionStatus, type ChangeRequest } from '@/db/types'
 
 const resolveIssue = vi.hoisted(() => vi.fn())
@@ -36,6 +36,46 @@ function request(id: string, change: Partial<ChangeRequest> = {}): ChangeRequest
 }
 
 describe('SupportIssueButtons', () => {
+  it('offers a confirmed refund on any issue only while its order is Maybe with a refundable payment', async () => {
+    const user = userEvent.setup()
+    const order = {
+      id: 'sub_1',
+      patientFirstName: 'Pat',
+      patientLastName: 'Example',
+      status: SubmissionStatus.MAYBE,
+      firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
+      lastDayOff: new Date('2026-12-02T00:00:00.000Z'),
+      paymentAmount: 2495,
+      stripeRefundId: null,
+    }
+    const callout = (kind: ChangeRequest['kind'], change: Partial<IssueOrder> = {}) => (
+      <ChangeRequestCallout
+        request={request('req_1', { kind, proposed: { orderGuess: true } })}
+        note={{ ...order, ...change }}
+      />
+    )
+    const button = () => screen.queryByRole('button', { name: 'Refund $24.95' })
+    const { rerender } = render(callout('REVIEW', { status: SubmissionStatus.APPROVED }))
+    expect(button()).toBeNull()
+    for (const change of [
+      { paymentAmount: null },
+      { stripeRefundId: 'pending_sub_1' },
+      { stripeRefundId: 're_1' },
+    ]) {
+      rerender(callout('REVIEW', change))
+      expect(button()).toBeNull()
+    }
+    rerender(callout('MAYBE_REPLY'))
+    expect(button()).not.toBeNull()
+
+    rerender(callout('REVIEW'))
+    await user.click(button()!)
+    expect(resolveIssue).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert').textContent).toContain('guessed which order')
+    await user.click(screen.getByRole('button', { name: 'Yes, refund $24.95' }))
+    expect(resolveIssue).toHaveBeenCalledExactlyOnceWith('req_1', 'refund', '', undefined)
+  })
+
   it('shows the prewritten question in an editable box and sends only the edited text on Maybe', async () => {
     const user = userEvent.setup()
     render(

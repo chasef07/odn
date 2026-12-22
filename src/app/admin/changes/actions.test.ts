@@ -125,7 +125,7 @@ describe('resolveIssue', () => {
   it('refunds through the existing refund path, records the approval, emails the patient once and closes the case', async () => {
     expect(await resolveIssue('req_1', 'approve')).toEqual({ ok: true, warning: null })
 
-    expect(m.refund).toHaveBeenCalledWith('sub_1', 'doctor_123', expect.any(Date))
+    expect(m.refund).toHaveBeenCalledWith('sub_1', 'doctor_123', expect.any(Date), 'overrideDeny')
     const [transition, id, decision, draft] = m.decide.mock.calls[0]
     expect([transition, id, decision.decidedBy]).toEqual([
       'approve',
@@ -153,6 +153,29 @@ describe('resolveIssue', () => {
       expect.any(Date)
     )
     expect(m.revalidate).toHaveBeenCalledWith('/admin/changes')
+  })
+
+  it('refunds a Maybe order once from any issue, settles the issue and sends the refund email', async () => {
+    m.findRequest.mockResolvedValue(request({ kind: 'REVIEW' }))
+    expect(await resolveIssue('req_1', 'refund')).toMatchObject({ ok: false })
+    expect(m.refund).not.toHaveBeenCalled()
+
+    m.findSubmission.mockResolvedValue(order({ status: SubmissionStatus.MAYBE }))
+    expect(await resolveIssue('req_1', 'refund')).toEqual({ ok: true, warning: null })
+    m.findRequest.mockResolvedValue(request({ kind: 'REVIEW', status: 'DECLINED' }))
+    expect(await resolveIssue('req_1', 'refund')).toMatchObject({ ok: false })
+
+    expect(m.refund).toHaveBeenCalledExactlyOnceWith(
+      'sub_1',
+      'doctor_123',
+      expect.any(Date),
+      'deny'
+    )
+    expect(m.decide).toHaveBeenCalledOnce()
+    expect(m.decide.mock.calls[0][0]).toBe('decline')
+    expect(m.decide.mock.calls[0][3]).toMatchObject({ templateId: 'decision_refund_issued' })
+    expect(m.mail).toHaveBeenCalledOnce()
+    expect(m.settleCases).toHaveBeenCalledOnce()
   })
 
   it('records nothing and sends nothing when the refund fails', async () => {

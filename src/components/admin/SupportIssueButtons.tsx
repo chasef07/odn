@@ -2,7 +2,7 @@
 
 import { useState, useTransition, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
-import { Check, HelpCircle, X } from 'lucide-react'
+import { Check, HelpCircle, Undo2, X } from 'lucide-react'
 import type { MaybeSubmissionInput } from '@/app/admin/_actions/maybe'
 import {
   resolveIssue,
@@ -30,6 +30,14 @@ const STANDARD_DENY_STATUSES: ReadonlySet<SubmissionStatus> = new Set([
   SubmissionStatus.MANUAL,
 ])
 
+function refundChoice(label: string, kind: IssueKind): Choice {
+  const voids = kind === 'refund' ? ', voids the note,' : ''
+  return {
+    label,
+    explains: `Refunds the payment through Stripe${voids} and sends the patient one email in their thread. ${CLOSES}`,
+  }
+}
+
 function approveChoice(
   kind: IssueKind,
   refundLabel: string | null,
@@ -37,12 +45,7 @@ function approveChoice(
 ): Choice | null {
   switch (kind) {
     case 'refund':
-      return refundLabel
-        ? {
-            label: refundLabel,
-            explains: `Refunds the payment through Stripe, voids the note, and sends the patient one email in their thread. ${CLOSES}`,
-          }
-        : null
+      return refundLabel ? refundChoice(refundLabel, kind) : null
     case 'dates':
     case 'note':
       if (orderStatus === SubmissionStatus.APPROVED) {
@@ -124,6 +127,7 @@ export function SupportIssueButtons({
   orderStatus = null,
   initialNoteEdits = null,
   refundLabel,
+  orderGuessed = false,
   canAskForInfo,
   askText,
   declineText = '',
@@ -134,6 +138,7 @@ export function SupportIssueButtons({
   orderStatus?: SubmissionStatus | null
   initialNoteEdits?: InlineNoteEdits | null
   refundLabel: string | null
+  orderGuessed?: boolean
   canAskForInfo: boolean
   askText: string
   declineText?: string
@@ -223,6 +228,49 @@ export function SupportIssueButtons({
     )
   }
 
+  const refund = refundLabel ? refundChoice(refundLabel, kind) : null
+
+  if (open === 'confirmRefund' && refund) {
+    return (
+      <div className="flex flex-col gap-2 rounded-md border border-red-200 bg-red-50 p-3">
+        <p className="text-sm font-medium">{refund.label}?</p>
+        <p className="text-sm">{refund.explains} It cannot be undone.</p>
+        {orderGuessed && (
+          <p role="alert" className="text-sm font-medium">
+            The agent guessed which order this email is about. Check that this is the right order
+            before you refund it.
+          </p>
+        )}
+        <div className="flex gap-2">
+          <Button
+            variant="destructive"
+            disabled={pending}
+            onClick={() => run(kind === 'refund' ? 'approve' : 'refund')}
+          >
+            Yes, {kind === 'refund' ? refund.label : refund.label.replace('Refund', 'refund')}
+          </Button>
+          <Button variant="outline" disabled={pending} onClick={() => setOpen(null)}>
+            Cancel
+          </Button>
+        </div>
+        {failure}
+      </div>
+    )
+  }
+
+  const maybeRefund = refund && kind !== 'refund' && (
+    <ChoiceRow
+      choice={refund}
+      icon={<Undo2 className="h-4 w-4" />}
+      className="border border-red-600 bg-white text-red-700 hover:bg-red-50"
+      disabled={pending}
+      onClick={() => {
+        setError(null)
+        setOpen('confirmRefund')
+      }}
+    />
+  )
+
   if (kind === 'handOff' && open !== 'approve') {
     return (
       <div className="flex flex-col gap-2">
@@ -237,6 +285,7 @@ export function SupportIssueButtons({
         <p className="text-muted-foreground text-xs">
           Mark as handled sends nothing to the patient.
         </p>
+        {maybeRefund && <ul>{maybeRefund}</ul>}
         {failure}
       </div>
     )
@@ -245,24 +294,6 @@ export function SupportIssueButtons({
   const approve = approveChoice(kind, refundLabel, orderStatus)
   const deny = denyChoice(kind === 'handOff' ? 'question' : kind, usesStandardDeny)
   const maybe = maybeChoice(usesStandardMaybe)
-
-  if (open === 'confirmRefund' && approve) {
-    return (
-      <div className="flex flex-col gap-2 rounded-md border border-red-200 bg-red-50 p-3">
-        <p className="text-sm font-medium">{approve.label}?</p>
-        <p className="text-sm">{approve.explains} It cannot be undone.</p>
-        <div className="flex gap-2">
-          <Button variant="destructive" disabled={pending} onClick={() => run('approve')}>
-            Yes, {approve.label}
-          </Button>
-          <Button variant="outline" disabled={pending} onClick={() => setOpen(null)}>
-            Cancel
-          </Button>
-        </div>
-        {failure}
-      </div>
-    )
-  }
 
   if (open === 'askInfo' || open === 'approve' || open === 'deny') {
     const labelMap: Record<
@@ -510,6 +541,7 @@ export function SupportIssueButtons({
             onClick={chooseMaybe}
           />
         )}
+        {maybeRefund}
       </ul>
       {failure}
 
