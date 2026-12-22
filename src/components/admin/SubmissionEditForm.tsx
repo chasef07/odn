@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/select'
 import { AVAILABLE_STATES, ABSENCE_REASONS, NOTE_PURPOSES } from '@/lib/form-constants'
 import { updateSubmission } from '@/app/admin/_actions/edits'
+import { MaybeReasonNote } from '@/components/admin/inbox/MaybeReasonNote'
 import { approveSubmission } from '@/app/admin/_actions/approve'
 import { type FormattedSubmission } from '@/app/admin/_actions/search'
 import { DATE_LIMITS } from '@/lib/validation-constants'
@@ -199,6 +200,7 @@ export function SubmissionEditForm({ submission }: SubmissionEditFormProps) {
           </div>
 
           <PatientFlagPanel submissionId={submission.id} />
+          <MaybeReasonNote order={submission} />
 
           {error && (
             <div className="rounded-lg border border-red-200 bg-red-50 p-4">

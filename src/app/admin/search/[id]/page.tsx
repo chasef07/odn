@@ -1,6 +1,7 @@
 import { notFound } from 'next/navigation'
 import Link from 'next/link'
 import { getSubmissionById } from '@/app/admin/_actions/search'
+import { MaybeReasonNote } from '@/components/admin/inbox/MaybeReasonNote'
 import { SearchSubmissionDetail } from '@/components/admin/SearchSubmissionDetail'
 import { LogoutButton } from '@/components/admin/LogoutButton'
 import { PatientFlagPanel } from '@/components/admin/PatientFlagPanel'
@@ -68,6 +69,7 @@ export default async function AdminSearchDetailPage({ params }: PageProps) {
         </div>
 
         <PatientFlagPanel submissionId={result.submission.id} className="mb-6" />
+        <MaybeReasonNote order={result.submission} />
 
         <SearchSubmissionDetail submission={result.submission} />
       </main>
