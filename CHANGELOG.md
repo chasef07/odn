@@ -1,5 +1,19 @@
 # Changelog
 
+## [7.6.0](https://github.com/chasef07/odn/compare/v7.5.0...v7.6.0) (2026-12-22)
+
+
+### Features
+
+* **admin:** always offer a refund on issues whose order is Maybe ([#173](https://github.com/chasef07/odn/issues/173)) ([f7936a4](https://github.com/chasef07/odn/commit/f7936a4e38d5d469a41ac2499e199f13a398a4ef))
+* **admin:** show why an order was marked Maybe when it is re-reviewed ([#171](https://github.com/chasef07/odn/issues/171)) ([f92a46e](https://github.com/chasef07/odn/commit/f92a46e9e840d3854e86cb2b2a1aeace3433b0bc))
+
+
+### Bug Fixes
+
+* await the purchase confirmation SMS in the Stripe webhook ([#165](https://github.com/chasef07/odn/issues/165)) ([c7ddfd1](https://github.com/chasef07/odn/commit/c7ddfd1710db66ad9257de141ad71c9654710b33))
+* raise Telnyx send timeout to 10s and log send duration ([#164](https://github.com/chasef07/odn/issues/164)) ([23d749e](https://github.com/chasef07/odn/commit/23d749ebf550bea800cd79fdbd3941cd78001bf3))
+
 ## [7.5.0](https://github.com/chasef07/odn/compare/v7.4.0...v7.5.0) (2026-12-21)
 
 
