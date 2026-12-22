@@ -259,7 +259,7 @@ describe('POST /api/webhooks/stripe-prod3 - server-side re-validation', () => {
     })
   })
 
-  it('does not wait for purchase confirmation SMS before acknowledging Stripe', async () => {
+  it('waits for the purchase confirmation SMS before acknowledging Stripe', async () => {
     mockWebhookConstructEvent.mockReturnValue(buildEvent())
     let resolveSms: () => void = () => {}
     mockSendTransactionalSmsForSubmission.mockReturnValue(
@@ -283,12 +283,19 @@ describe('POST /api/webhooks/stripe-prod3 - server-side re-validation', () => {
       inserted: true,
     })
 
-    const response = await POST(buildRequest())
+    const pending = POST(buildRequest())
+    const early = await Promise.race([
+      pending.then(() => 'acknowledged'),
+      new Promise((resolve) => setTimeout(() => resolve('waiting'), 50)),
+    ])
 
-    expect(response.status).toBe(200)
+    expect(early).toBe('waiting')
     expect(mockSendTransactionalSmsForSubmission).toHaveBeenCalled()
 
     resolveSms()
+    const response = await pending
+
+    expect(response.status).toBe(200)
   })
 
   it('does not send purchase confirmation SMS when opted out', async () => {

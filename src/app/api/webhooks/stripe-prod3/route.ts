@@ -246,7 +246,7 @@ export async function POST(request: NextRequest) {
       }
 
       if (submission.smsOptIn) {
-        sendTransactionalSmsForSubmission({
+        await sendTransactionalSmsForSubmission({
           submission,
           type: 'PURCHASE_CONFIRMATION',
           body: purchaseConfirmationSms(submission.id),
