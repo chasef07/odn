@@ -4,20 +4,30 @@ import type { PanelOrder, PatientPanel as Panel } from '@/db/patient-panel'
 import { dateOnlyFromUtcDate, formatDateOnlyRange, formatInstantET, instantOf } from '@/lib/dates'
 import { caseStatusLabel, SMS_STATUS_LABELS } from '@/lib/email-agent/labels'
 
-export function PatientPanel({ panel, caseId }: { panel: Panel; caseId: string }) {
+export function PatientPanel({
+  panel,
+  caseId,
+  chartEmail = null,
+}: {
+  panel: Panel
+  caseId: string
+  chartEmail?: string | null
+}) {
   const otherCases = panel.openCases.filter((found) => found.id !== caseId)
   const match = panel.possibleMatch
   return (
     <section aria-label="Patient" className="flex flex-col gap-4 rounded-xl border bg-white p-4">
-      <div>
-        <h2 className="mb-1 text-sm font-semibold">Patient</h2>
-        <p className="text-sm break-all">{panel.email}</p>
-        {panel.phones.map((phone) => (
-          <p key={phone} className="text-muted-foreground text-xs">
-            Phone: {phone}
-          </p>
-        ))}
-      </div>
+      {panel.email.toLowerCase() !== chartEmail?.toLowerCase() && (
+        <div>
+          <h2 className="mb-1 text-sm font-semibold">Patient</h2>
+          <p className="text-sm break-all">{panel.email}</p>
+          {panel.phones.map((phone) => (
+            <p key={phone} className="text-muted-foreground text-xs">
+              Phone: {phone}
+            </p>
+          ))}
+        </div>
+      )}
 
       <div>
         <h3 className="mb-1 text-sm font-semibold">Orders</h3>

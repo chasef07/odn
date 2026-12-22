@@ -193,16 +193,18 @@ describe('reviewing customer support issues one at a time', () => {
     expect(page.textContent).not.toContain('no_longer_needed')
     expect(page.textContent).not.toContain('{')
     expect(page.textContent).not.toContain('Intake form')
-    expect(page.textContent).toContain('Pat Example · #ABCD1234 · APPROVED')
-    expect(page.querySelector('a[href="/admin/search/abcd1234-0000"]')?.textContent).toBe(
-      'Patient chart'
+    expect(page.querySelector('section[aria-label="Order"]')?.textContent).toBe(
+      'Pat ExampleApproved'
     )
+    expect(
+      [...page.querySelectorAll('a[href="/admin/search/abcd1234-0000"]')].map((a) => a.textContent)
+    ).toEqual(['Open full patient chart', '#ABCD1234'])
     const chart = page.querySelector('section[aria-label="Patient chart"]')
     expect(chart?.textContent).toContain('Fever, Cough')
     expect(chart?.textContent).toContain('Viral URI')
     expect(chart?.textContent).toContain('Needed for HR')
     expect([...page.querySelectorAll('article li button')].map((b) => b.textContent)).toEqual([
-      'Approve & refund $24.95',
+      'Refund',
       'Deny',
       'Maybe',
     ])

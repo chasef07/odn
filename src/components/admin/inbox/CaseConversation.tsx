@@ -36,11 +36,17 @@ export function MessageItem({ message }: { message: SupportCaseMessage }) {
   )
 }
 
-export function CaseConversation({ messages }: { messages: SupportCaseMessage[] }) {
+export function CaseConversation({
+  messages,
+  title = 'Conversation',
+}: {
+  messages: SupportCaseMessage[]
+  title?: string
+}) {
   if (messages.length === 0) return null
   return (
     <section aria-label="Conversation" className="min-w-0">
-      <h2 className="mb-2 text-lg font-semibold">Conversation</h2>
+      <h2 className="mb-2 text-lg font-semibold">{title}</h2>
       <ol className="flex flex-col gap-3">
         {messages.map((message) => (
           <MessageItem key={message.id} message={message} />

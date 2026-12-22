@@ -57,8 +57,7 @@ export default async function ReviewSupportIssuePage({
     listCaseChangeRequests(issue.caseId),
   ])
   const note = notes.get(issue.submissionId ?? '') ?? null
-  const patientMessage =
-    messages.findLast((message) => message.direction === 'INBOUND')?.body ?? null
+  const latest = messages.findLast((message) => message.direction === 'INBOUND') ?? null
   const panel = supportCase
     ? await loadPatientPanel(supportCase.patientEmail, supportCase.submissionId)
     : null
@@ -83,7 +82,7 @@ export default async function ReviewSupportIssuePage({
         <ChangeRequestCallout
           request={issue}
           note={note}
-          patientMessage={patientMessage}
+          message={latest}
           nextHref={next ? `${REVIEW_PATH}?id=${next.id}` : REVIEW_PATH}
         />
       </div>
@@ -91,11 +90,14 @@ export default async function ReviewSupportIssuePage({
       <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
         <div className="flex min-w-0 flex-col gap-6">
           {note && <PatientChartSection submission={note} />}
-          <CaseConversation messages={messages} />
+          <CaseConversation
+            title="Rest of the conversation"
+            messages={messages.filter((message) => message !== latest)}
+          />
         </div>
         {(panel || decided.length > 0) && (
           <aside className="flex flex-col gap-4">
-            {panel && <PatientPanel panel={panel} caseId={issue.caseId} />}
+            {panel && <PatientPanel panel={panel} caseId={issue.caseId} chartEmail={note?.email} />}
             {decided.length > 0 && (
               <section className="rounded-xl border bg-white p-3 text-xs">
                 <p className="mb-1 font-medium">Decided</p>

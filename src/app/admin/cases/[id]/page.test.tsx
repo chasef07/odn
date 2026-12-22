@@ -144,6 +144,7 @@ beforeEach(() => {
     id === SUBMISSION
       ? {
           id: SUBMISSION,
+          status: 'APPROVED',
           firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
           lastDayOff: new Date('2026-12-02T00:00:00.000Z'),
           stripeRefundId: null,
@@ -217,15 +218,10 @@ describe('support case page', () => {
 
     expect(decide?.textContent).toContain('Waiting on a decision (1)')
     expect(decide?.textContent).toContain('Change the dates to 2026-11-30')
-    const cells = [...(decide?.querySelectorAll('tbody td') ?? [])].map((cell) => cell.textContent)
-    expect(cells).toEqual([
-      'First day off',
-      '2026-12-01',
-      '2026-11-30',
-      'Last day off',
-      '2026-12-02',
-      '2026-12-02',
-    ])
+    expect(decide?.querySelector('input[id^="first-day"]')?.getAttribute('value')).toBe(
+      '2026-11-30'
+    )
+    expect(decide?.textContent).toContain('Was 2026-12-01')
     expect([...(decide?.querySelectorAll('li button') ?? [])].map((b) => b.textContent)).toEqual([
       'Approve',
       'Deny',
@@ -233,7 +229,9 @@ describe('support case page', () => {
     ])
     expect(decide?.querySelector('section[aria-label="Note edits"]')).not.toBeNull()
     expect(withoutDetails(decide)).not.toContain('DATES')
-    expect(decide?.querySelector(`a[href="/admin/search/${SUBMISSION}"]`)).not.toBeNull()
+    const card = decide?.querySelector('article section[aria-label="Order"]')
+    expect(card?.querySelector(`a[href="/admin/search/${SUBMISSION}"]`)).not.toBeNull()
+    expect(card?.textContent).toContain('off Dec 1-2, 2026')
     expect(db.findSubmissionById).toHaveBeenCalledExactlyOnceWith(SUBMISSION)
     expect(page.innerHTML.indexOf('aria-label="Decisions"')).toBeLessThan(
       page.innerHTML.indexOf('Reply as Jason')

@@ -147,6 +147,7 @@ export default async function SupportCasePage({ params }: { params: Promise<{ id
                 key={request.id}
                 request={request}
                 note={notes.get(request.submissionId ?? '') ?? null}
+                identifyOrder
                 actions={gapCase && request.kind === 'REVIEW' ? gapActions : undefined}
               />
             ))}
