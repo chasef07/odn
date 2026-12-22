@@ -1,13 +1,17 @@
-import Link from 'next/link'
 import type { ReactNode } from 'react'
 import type { InlineNoteEdits } from '@/app/admin/changes/actions'
+import { AgentDetails } from '@/components/admin/inbox/AgentDetails'
 import { MaybeReasonNote, type MaybeReview } from '@/components/admin/inbox/MaybeReasonNote'
+import { OrderLine, type OrderSummary } from '@/components/admin/inbox/OrderLine'
 import { SupportIssueButtons } from '@/components/admin/SupportIssueButtons'
-import { refundState, type RefundState } from '@/db/submission-lifecycle'
-import { SubmissionStatus, type ChangeRequest, type Submission } from '@/db/types'
+import {
+  SubmissionStatus,
+  type ChangeRequest,
+  type Submission,
+  type SupportCaseMessage,
+} from '@/db/types'
 import {
   dateOnlyFromUtcDate,
-  formatDateOnlyRange,
   formatInstantET,
   instantOf,
   parseDateOnly,
@@ -21,20 +25,11 @@ import {
   issueKind,
   type IssueKind,
 } from '@/lib/email-agent/decisions'
-import { guessedOrder, handOffLabel, requestChanges } from '@/lib/email-agent/inbox'
+import { guessedOrder, handOffLabel, requestChanges, storedOutcome } from '@/lib/email-agent/inbox'
 import { refundReasonLabel } from '@/lib/email-agent/labels'
 
-export type IssueOrder = Pick<
-  Submission,
-  | 'id'
-  | 'patientFirstName'
-  | 'patientLastName'
-  | 'status'
-  | 'firstDayOff'
-  | 'lastDayOff'
-  | 'paymentAmount'
-  | 'stripeRefundId'
-> &
+export type IssueOrder = OrderSummary &
+  Pick<Submission, 'firstDayOff' | 'lastDayOff'> &
   MaybeReview &
   Partial<
     Pick<
@@ -51,12 +46,6 @@ export type IssueOrder = Pick<
     >
   >
 
-const REFUND_NOTES: Record<RefundState, string> = {
-  none: '',
-  reserved: ' · refund started, outcome unknown',
-  refunded: ' · already refunded',
-}
-
 const ISSUE_TITLES: Record<IssueKind, string> = {
   refund: 'Refund request',
   dates: 'Date change request',
@@ -65,10 +54,9 @@ const ISSUE_TITLES: Record<IssueKind, string> = {
   handOff: 'Needs a look',
 }
 
-export function refundLabel(order: IssueOrder | null, kind: IssueKind): string | null {
+export function refundLabel(order: IssueOrder | null): string | null {
   if (!order || order.stripeRefundId !== null || !order.paymentAmount) return null
-  const verb = kind === 'refund' ? 'Approve & refund' : 'Refund'
-  return `${verb} ${formatDollars(order.paymentAmount)}`
+  return `Refund ${formatDollars(order.paymentAmount)}`
 }
 
 function headline(request: ChangeRequest): string {
@@ -124,13 +112,13 @@ function buildInitialNoteEdits(
 export function ChangeRequestCallout({
   request,
   note,
-  patientMessage = null,
+  message = null,
   nextHref = null,
   actions,
 }: {
   request: ChangeRequest
   note: IssueOrder | null
-  patientMessage?: string | null
+  message?: SupportCaseMessage | null
   nextHref?: string | null
   actions?: ReactNode
 }) {
@@ -143,8 +131,9 @@ export function ChangeRequestCallout({
     }
   )
   const refund =
-    kind === 'refund' || note?.status === SubmissionStatus.MAYBE ? refundLabel(note, kind) : null
-  const initialNoteEdits = buildInitialNoteEdits(request, note)
+    kind === 'refund' || note?.status === SubmissionStatus.MAYBE ? refundLabel(note) : null
+  const initialNoteEdits = actions ? null : buildInitialNoteEdits(request, note)
+  const outcome = storedOutcome(message?.outcome ?? null)
 
   return (
     <article
@@ -158,34 +147,25 @@ export function ChangeRequestCallout({
             Asked the patient for more information
           </span>
         )}
-        <span className="text-muted-foreground">
-          {formatInstantET(instantOf(request.createdAt))}
-        </span>
+        {!message && (
+          <span className="text-muted-foreground">
+            {formatInstantET(instantOf(request.createdAt))}
+          </span>
+        )}
       </div>
-      <p className="font-medium">{headline(request)}</p>
+      {note && <OrderLine order={note} />}
+      <p className="mt-2 font-medium">{headline(request)}</p>
       {kind === 'handOff' && (
         <p className="text-muted-foreground mb-2 text-sm">{handOffLabel(request.reason)}</p>
       )}
       {note && <MaybeReasonNote order={note} />}
-      {patientMessage && (
+      {message && (
         <section aria-label="Patient's message" className="my-3">
-          <p className="text-muted-foreground mb-1 text-xs">Patient&apos;s latest message</p>
-          <p className="border-l-2 pl-3 text-sm whitespace-pre-wrap">{patientMessage}</p>
-        </section>
-      )}
-      {note && (
-        <section aria-label="Order" className="my-3 text-sm">
-          <p className="text-muted-foreground mb-1 text-xs">Order</p>
-          <p>
-            {note.patientFirstName} {note.patientLastName} · #{note.id.slice(0, 8).toUpperCase()} ·{' '}
-            {note.status} ·{' '}
-            {formatDateOnlyRange(
-              dateOnlyFromUtcDate(note.firstDayOff),
-              dateOnlyFromUtcDate(note.lastDayOff)
-            )}
-            {note.paymentAmount ? ` · paid ${formatDollars(note.paymentAmount)}` : ''}
-            {REFUND_NOTES[refundState(note.stripeRefundId)]}
+          <p className="text-muted-foreground mb-1 text-xs">
+            Patient&apos;s latest message · {formatInstantET(instantOf(message.sentAt))}
           </p>
+          <p className="border-l-2 pl-3 text-sm whitespace-pre-wrap">{message.body}</p>
+          {outcome && <AgentDetails outcome={outcome} />}
         </section>
       )}
       {kind === 'refund' && !refund && (
@@ -194,7 +174,7 @@ export function ChangeRequestCallout({
           Refund from the order page if needed.
         </p>
       )}
-      {changes.length > 0 && (
+      {changes.length > 0 && !initialNoteEdits && (
         <table className="mb-3 w-full text-sm">
           <thead>
             <tr className="text-muted-foreground text-left text-xs">
@@ -214,13 +194,6 @@ export function ChangeRequestCallout({
           </tbody>
         </table>
       )}
-      {request.submissionId && (
-        <div className="mb-3 flex flex-wrap gap-4 text-sm">
-          <Link href={`/admin/search/${request.submissionId}`} className="underline">
-            Patient chart
-          </Link>
-        </div>
-      )}
       {actions ?? (
         <SupportIssueButtons
           key={request.id}
@@ -228,6 +201,7 @@ export function ChangeRequestCallout({
           kind={kind}
           orderStatus={note?.status ?? null}
           initialNoteEdits={initialNoteEdits}
+          changes={changes}
           refundLabel={refund}
           orderGuessed={guessedOrder(request.proposed)}
           canAskForInfo={request.status === 'PENDING'}

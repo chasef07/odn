@@ -39,7 +39,6 @@ describe('SupportIssueButtons', () => {
   it('offers a confirmed refund on any issue only while its order is Maybe with a refundable payment', async () => {
     const user = userEvent.setup()
     const order = {
-      id: 'sub_1',
       patientFirstName: 'Pat',
       patientLastName: 'Example',
       status: SubmissionStatus.MAYBE,
@@ -204,7 +203,6 @@ describe('SupportIssueButtons', () => {
           proposed: { diagnosis: 'Influenza' },
         })}
         note={{
-          id: 'sub_1',
           patientFirstName: 'Pat',
           patientLastName: 'Example',
           status: SubmissionStatus.APPROVED,
@@ -311,7 +309,6 @@ describe('SupportIssueButtons', () => {
       <ChangeRequestCallout
         request={request('refund', { kind: 'REFUND', submissionId: 'sub_1', proposed: {} })}
         note={{
-          id: 'abcd1234-0000',
           patientFirstName: 'Pat',
           patientLastName: 'Example',
           status: 'DENIED',

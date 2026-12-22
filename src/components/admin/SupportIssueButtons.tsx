@@ -17,7 +17,14 @@ import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
 import { SubmissionStatus, type DenialChoice } from '@/db/types'
-import { type DoctorIssueKind, type IssueAction, type IssueKind } from '@/lib/email-agent/decisions'
+import {
+  daysOff,
+  type DoctorIssueKind,
+  type IssueAction,
+  type IssueKind,
+} from '@/lib/email-agent/decisions'
+import type { BeforeAfter } from '@/lib/email-agent/inbox'
+import { inclusiveDayCount, parseDateOnly } from '@/lib/dates'
 import { ABSENCE_REASONS, NOTE_PURPOSES, SYMPTOMS_BY_REASON } from '@/lib/form-constants'
 
 type Choice = { label: string; explains: string }
@@ -126,6 +133,7 @@ export function SupportIssueButtons({
   kind,
   orderStatus = null,
   initialNoteEdits = null,
+  changes = [],
   refundLabel,
   orderGuessed = false,
   canAskForInfo,
@@ -137,6 +145,7 @@ export function SupportIssueButtons({
   kind: IssueKind
   orderStatus?: SubmissionStatus | null
   initialNoteEdits?: InlineNoteEdits | null
+  changes?: BeforeAfter[]
   refundLabel: string | null
   orderGuessed?: boolean
   canAskForInfo: boolean
@@ -247,7 +256,7 @@ export function SupportIssueButtons({
             disabled={pending}
             onClick={() => run(kind === 'refund' ? 'approve' : 'refund')}
           >
-            Yes, {kind === 'refund' ? refund.label : refund.label.replace('Refund', 'refund')}
+            Yes, {refund.label.replace('Refund', 'refund')}
           </Button>
           <Button variant="outline" disabled={pending} onClick={() => setOpen(null)}>
             Cancel
@@ -394,6 +403,16 @@ export function SupportIssueButtons({
       SYMPTOMS_BY_REASON['Feeling sick'])
     : []
 
+  const first = noteEdits && parseDateOnly(noteEdits.firstDayOff)
+  const last = noteEdits && parseDateOnly(noteEdits.lastDayOff)
+  const dayCount =
+    first && last && last >= first ? ` · ${daysOff(inclusiveDayCount(first, last))}` : ''
+
+  function was(label: string): ReactNode {
+    const change = changes.find((found) => found.label === label && found.before !== found.after)
+    return change && <p className="text-muted-foreground text-xs">Was {change.before}</p>
+  }
+
   return (
     <div className="flex flex-col gap-3">
       {hasInlineNote && noteEdits && (
@@ -402,7 +421,7 @@ export function SupportIssueButtons({
           className="flex flex-col gap-3 rounded-md border border-gray-200 bg-gray-50 p-3"
         >
           <p className="text-xs font-semibold tracking-wide text-gray-600 uppercase">
-            Note details (saved when you click Approve)
+            Note details{dayCount} (saved when you click Approve)
           </p>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
             <div className="space-y-1">
@@ -415,6 +434,7 @@ export function SupportIssueButtons({
                 disabled={pending}
                 className="bg-white"
               />
+              {was('First day off')}
             </div>
             <div className="space-y-1">
               <Label htmlFor={`last-day-${requestId}`}>Last day off</Label>
@@ -426,6 +446,7 @@ export function SupportIssueButtons({
                 disabled={pending}
                 className="bg-white"
               />
+              {was('Last day off')}
             </div>
             <div className="space-y-1">
               <Label htmlFor={`eval-date-${requestId}`}>Evaluation date</Label>
@@ -452,6 +473,7 @@ export function SupportIssueButtons({
                 disabled={pending}
                 className="bg-white"
               />
+              {was('Diagnosis')}
             </div>
             <div className="flex items-center gap-2 pb-2">
               <Switch

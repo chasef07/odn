@@ -145,3 +145,7 @@ export function issueReply(
 export function formatDollars(cents: number): string {
   return `$${(cents / 100).toFixed(2)}`
 }
+
+export function daysOff(count: number): string {
+  return `${count} ${count === 1 ? 'day' : 'days'} off`
+}
