@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import type { ReactNode } from 'react'
 import type { InlineNoteEdits } from '@/app/admin/changes/actions'
+import { MaybeReasonNote, type MaybeReview } from '@/components/admin/inbox/MaybeReasonNote'
 import { SupportIssueButtons } from '@/components/admin/SupportIssueButtons'
 import { refundState, type RefundState } from '@/db/submission-lifecycle'
 import type { ChangeRequest, Submission } from '@/db/types'
@@ -34,6 +35,7 @@ export type IssueOrder = Pick<
   | 'paymentAmount'
   | 'stripeRefundId'
 > &
+  MaybeReview &
   Partial<
     Pick<
       Submission,
@@ -162,6 +164,7 @@ export function ChangeRequestCallout({
       {kind === 'handOff' && (
         <p className="text-muted-foreground mb-2 text-sm">{handOffLabel(request.reason)}</p>
       )}
+      {note && <MaybeReasonNote order={note} />}
       {patientMessage && (
         <section aria-label="Patient's message" className="my-3">
           <p className="text-muted-foreground mb-1 text-xs">Patient&apos;s latest message</p>

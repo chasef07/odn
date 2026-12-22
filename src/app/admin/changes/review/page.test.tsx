@@ -208,6 +208,29 @@ describe('reviewing customer support issues one at a time', () => {
     ])
   })
 
+  it('shows why the order was marked Maybe, and only while it is Maybe', async () => {
+    const maybe = {
+      ...ORDER,
+      status: 'MAYBE',
+      maybeReason: 'DATES_EXCEED_ALLOWED_RANGE',
+      maybeInternalNote: 'Third note this month',
+      maybeApprovedDays: 2,
+    }
+    db.listChangeRequests.mockResolvedValue([
+      request('answer', { kind: 'MAYBE_REPLY', submissionId: ORDER.id }),
+    ])
+
+    db.findSubmissionById.mockResolvedValue(maybe)
+    const reason = (await render()).querySelector('section[aria-label="Maybe reason"]')
+    expect(reason?.textContent).toBe(
+      'Marked Maybe because: Dates exceed allowed range · can approve 2 days' +
+        'Internal note: Third note this month'
+    )
+
+    db.findSubmissionById.mockResolvedValue({ ...maybe, status: 'APPROVED' })
+    expect((await render()).querySelector('section[aria-label="Maybe reason"]')).toBeNull()
+  })
+
   it('never swaps in another patient when the chosen issue was just decided and keeps conversation inline without a Case link', async () => {
     db.findChangeRequest.mockResolvedValue(
       request('decided', { status: 'DECLINED', decidedBy: 'doctor@example.test' })
