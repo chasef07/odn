@@ -30,10 +30,11 @@ const STANDARD_DENY_STATUSES: ReadonlySet<SubmissionStatus> = new Set([
   SubmissionStatus.MANUAL,
 ])
 
-function refundChoice(label: string): Choice {
+function refundChoice(label: string, kind: IssueKind): Choice {
+  const voids = kind === 'refund' ? ', voids the note,' : ''
   return {
     label,
-    explains: `Refunds the payment through Stripe, voids the note, and sends the patient one email in their thread. ${CLOSES}`,
+    explains: `Refunds the payment through Stripe${voids} and sends the patient one email in their thread. ${CLOSES}`,
   }
 }
 
@@ -44,7 +45,7 @@ function approveChoice(
 ): Choice | null {
   switch (kind) {
     case 'refund':
-      return refundLabel ? refundChoice(refundLabel) : null
+      return refundLabel ? refundChoice(refundLabel, kind) : null
     case 'dates':
     case 'note':
       if (orderStatus === SubmissionStatus.APPROVED) {
@@ -227,7 +228,7 @@ export function SupportIssueButtons({
     )
   }
 
-  const refund = refundLabel ? refundChoice(refundLabel) : null
+  const refund = refundLabel ? refundChoice(refundLabel, kind) : null
 
   if (open === 'confirmRefund' && refund) {
     return (
@@ -246,7 +247,7 @@ export function SupportIssueButtons({
             disabled={pending}
             onClick={() => run(kind === 'refund' ? 'approve' : 'refund')}
           >
-            Yes, {refund.label}
+            Yes, {kind === 'refund' ? refund.label : refund.label.replace('Refund', 'refund')}
           </Button>
           <Button variant="outline" disabled={pending} onClick={() => setOpen(null)}>
             Cancel

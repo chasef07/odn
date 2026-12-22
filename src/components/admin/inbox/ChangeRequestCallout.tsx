@@ -65,9 +65,10 @@ const ISSUE_TITLES: Record<IssueKind, string> = {
   handOff: 'Needs a look',
 }
 
-export function refundLabel(order: IssueOrder | null): string | null {
+export function refundLabel(order: IssueOrder | null, kind: IssueKind): string | null {
   if (!order || order.stripeRefundId !== null || !order.paymentAmount) return null
-  return `Approve & refund ${formatDollars(order.paymentAmount)}`
+  const verb = kind === 'refund' ? 'Approve & refund' : 'Refund'
+  return `${verb} ${formatDollars(order.paymentAmount)}`
 }
 
 function headline(request: ChangeRequest): string {
@@ -142,7 +143,7 @@ export function ChangeRequestCallout({
     }
   )
   const refund =
-    kind === 'refund' || note?.status === SubmissionStatus.MAYBE ? refundLabel(note) : null
+    kind === 'refund' || note?.status === SubmissionStatus.MAYBE ? refundLabel(note, kind) : null
   const initialNoteEdits = buildInitialNoteEdits(request, note)
 
   return (

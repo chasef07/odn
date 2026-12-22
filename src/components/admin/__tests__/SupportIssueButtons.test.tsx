@@ -54,7 +54,7 @@ describe('SupportIssueButtons', () => {
         note={{ ...order, ...change }}
       />
     )
-    const button = () => screen.queryByRole('button', { name: 'Approve & refund $24.95' })
+    const button = () => screen.queryByRole('button', { name: 'Refund $24.95' })
     const { rerender } = render(callout('REVIEW', { status: SubmissionStatus.APPROVED }))
     expect(button()).toBeNull()
     for (const change of [
@@ -72,7 +72,7 @@ describe('SupportIssueButtons', () => {
     await user.click(button()!)
     expect(resolveIssue).not.toHaveBeenCalled()
     expect(screen.getByRole('alert').textContent).toContain('guessed which order')
-    await user.click(screen.getByRole('button', { name: 'Yes, Approve & refund $24.95' }))
+    await user.click(screen.getByRole('button', { name: 'Yes, refund $24.95' }))
     expect(resolveIssue).toHaveBeenCalledExactlyOnceWith('req_1', 'refund', '', undefined)
   })
 
