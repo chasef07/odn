@@ -194,7 +194,7 @@ describe('reviewing customer support issues one at a time', () => {
     expect(page.textContent).not.toContain('{')
     expect(page.textContent).not.toContain('Intake form')
     expect(page.querySelector('section[aria-label="Order"]')?.textContent).toBe(
-      'Pat ExampleApprovedpaid $24.95'
+      'Pat ExampleApproved'
     )
     expect(
       [...page.querySelectorAll('a[href="/admin/search/abcd1234-0000"]')].map((a) => a.textContent)
@@ -204,7 +204,7 @@ describe('reviewing customer support issues one at a time', () => {
     expect(chart?.textContent).toContain('Viral URI')
     expect(chart?.textContent).toContain('Needed for HR')
     expect([...page.querySelectorAll('article li button')].map((b) => b.textContent)).toEqual([
-      'Refund $24.95',
+      'Refund',
       'Deny',
       'Maybe',
     ])

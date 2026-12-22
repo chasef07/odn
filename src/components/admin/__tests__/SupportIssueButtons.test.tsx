@@ -53,7 +53,7 @@ describe('SupportIssueButtons', () => {
         note={{ ...order, ...change }}
       />
     )
-    const button = () => screen.queryByRole('button', { name: 'Refund $24.95' })
+    const button = () => screen.queryByRole('button', { name: 'Refund' })
     const { rerender } = render(callout('REVIEW', { status: SubmissionStatus.APPROVED }))
     expect(button()).toBeNull()
     for (const change of [
@@ -71,7 +71,7 @@ describe('SupportIssueButtons', () => {
     await user.click(button()!)
     expect(resolveIssue).not.toHaveBeenCalled()
     expect(screen.getByRole('alert').textContent).toContain('guessed which order')
-    await user.click(screen.getByRole('button', { name: 'Yes, refund $24.95' }))
+    await user.click(screen.getByRole('button', { name: 'Yes, refund' }))
     expect(resolveIssue).toHaveBeenCalledExactlyOnceWith('req_1', 'refund', '', undefined)
   })
 
@@ -82,7 +82,7 @@ describe('SupportIssueButtons', () => {
         requestId="req_1"
         kind="dates"
         orderStatus={SubmissionStatus.APPROVED}
-        refundLabel={null}
+        canRefund={false}
         canAskForInfo
         askText="Why do the dates need to change?"
       />
@@ -111,7 +111,7 @@ describe('SupportIssueButtons', () => {
       <SupportIssueButtons
         requestId="req_1"
         kind="refund"
-        refundLabel={null}
+        canRefund={false}
         canAskForInfo
         askText="Why?"
       />
@@ -152,7 +152,7 @@ describe('SupportIssueButtons', () => {
         requestId="req_1"
         kind="dates"
         orderStatus={SubmissionStatus.APPROVED}
-        refundLabel={null}
+        canRefund={false}
         canAskForInfo
         askText="Why?"
         declineText="Sorry, you have already reached the limit for note changes."
@@ -179,7 +179,7 @@ describe('SupportIssueButtons', () => {
         requestId="req_1"
         kind="dates"
         orderStatus={SubmissionStatus.APPROVED}
-        refundLabel={null}
+        canRefund={false}
         canAskForInfo
         askText="Why?"
         declineText="Sorry, you have already reached the limit."
@@ -247,7 +247,7 @@ describe('SupportIssueButtons', () => {
         requestId="req_pending"
         kind="note"
         orderStatus={SubmissionStatus.PENDING_REVIEW}
-        refundLabel={null}
+        canRefund={false}
         canAskForInfo
         askText="Need more info?"
       />
@@ -267,7 +267,7 @@ describe('SupportIssueButtons', () => {
         requestId="req_pending"
         kind="note"
         orderStatus={SubmissionStatus.PENDING_REVIEW}
-        refundLabel={null}
+        canRefund={false}
         canAskForInfo
         askText="Need more info?"
       />
@@ -286,7 +286,7 @@ describe('SupportIssueButtons', () => {
       <SupportIssueButtons
         requestId="req_1"
         kind="handOff"
-        refundLabel={null}
+        canRefund={false}
         canAskForInfo={false}
         askText=""
       />

@@ -37,22 +37,22 @@ const STANDARD_DENY_STATUSES: ReadonlySet<SubmissionStatus> = new Set([
   SubmissionStatus.MANUAL,
 ])
 
-function refundChoice(label: string, kind: IssueKind): Choice {
+function refundChoice(kind: IssueKind): Choice {
   const voids = kind === 'refund' ? ', voids the note,' : ''
   return {
-    label,
+    label: 'Refund',
     explains: `Refunds the payment through Stripe${voids} and sends the patient one email in their thread. ${CLOSES}`,
   }
 }
 
 function approveChoice(
   kind: IssueKind,
-  refundLabel: string | null,
+  canRefund: boolean,
   orderStatus: SubmissionStatus | null
 ): Choice | null {
   switch (kind) {
     case 'refund':
-      return refundLabel ? refundChoice(refundLabel, kind) : null
+      return canRefund ? refundChoice(kind) : null
     case 'dates':
     case 'note':
       if (orderStatus === SubmissionStatus.APPROVED) {
@@ -134,7 +134,7 @@ export function SupportIssueButtons({
   orderStatus = null,
   initialNoteEdits = null,
   changes = [],
-  refundLabel,
+  canRefund,
   orderGuessed = false,
   canAskForInfo,
   askText,
@@ -146,7 +146,7 @@ export function SupportIssueButtons({
   orderStatus?: SubmissionStatus | null
   initialNoteEdits?: InlineNoteEdits | null
   changes?: BeforeAfter[]
-  refundLabel: string | null
+  canRefund: boolean
   orderGuessed?: boolean
   canAskForInfo: boolean
   askText: string
@@ -237,7 +237,7 @@ export function SupportIssueButtons({
     )
   }
 
-  const refund = refundLabel ? refundChoice(refundLabel, kind) : null
+  const refund = canRefund ? refundChoice(kind) : null
 
   if (open === 'confirmRefund' && refund) {
     return (
@@ -256,7 +256,7 @@ export function SupportIssueButtons({
             disabled={pending}
             onClick={() => run(kind === 'refund' ? 'approve' : 'refund')}
           >
-            Yes, {refund.label.replace('Refund', 'refund')}
+            Yes, refund
           </Button>
           <Button variant="outline" disabled={pending} onClick={() => setOpen(null)}>
             Cancel
@@ -300,7 +300,7 @@ export function SupportIssueButtons({
     )
   }
 
-  const approve = approveChoice(kind, refundLabel, orderStatus)
+  const approve = approveChoice(kind, canRefund, orderStatus)
   const deny = denyChoice(kind === 'handOff' ? 'question' : kind, usesStandardDeny)
   const maybe = maybeChoice(usesStandardMaybe)
 

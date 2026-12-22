@@ -20,7 +20,6 @@ import {
 import {
   askForInfo,
   defaultDeclineText,
-  formatDollars,
   isNoteIssue,
   issueKind,
   type IssueKind,
@@ -29,7 +28,7 @@ import { guessedOrder, handOffLabel, requestChanges, storedOutcome } from '@/lib
 import { refundReasonLabel } from '@/lib/email-agent/labels'
 
 export type IssueOrder = OrderSummary &
-  Pick<Submission, 'firstDayOff' | 'lastDayOff'> &
+  Pick<Submission, 'firstDayOff' | 'lastDayOff' | 'paymentAmount'> &
   MaybeReview &
   Partial<
     Pick<
@@ -54,9 +53,8 @@ const ISSUE_TITLES: Record<IssueKind, string> = {
   handOff: 'Needs a look',
 }
 
-export function refundLabel(order: IssueOrder | null): string | null {
-  if (!order || order.stripeRefundId !== null || !order.paymentAmount) return null
-  return `Refund ${formatDollars(order.paymentAmount)}`
+function isRefundable(order: IssueOrder | null): boolean {
+  return Boolean(order?.paymentAmount) && order?.stripeRefundId === null
 }
 
 function headline(request: ChangeRequest): string {
@@ -130,8 +128,8 @@ export function ChangeRequestCallout({
       lastDayOff: dateOnlyFromUtcDate(note.lastDayOff),
     }
   )
-  const refund =
-    kind === 'refund' || note?.status === SubmissionStatus.MAYBE ? refundLabel(note) : null
+  const canRefund =
+    (kind === 'refund' || note?.status === SubmissionStatus.MAYBE) && isRefundable(note)
   const initialNoteEdits = actions ? null : buildInitialNoteEdits(request, note)
   const outcome = storedOutcome(message?.outcome ?? null)
 
@@ -168,7 +166,7 @@ export function ChangeRequestCallout({
           {outcome && <AgentDetails outcome={outcome} />}
         </section>
       )}
-      {kind === 'refund' && !refund && (
+      {kind === 'refund' && !canRefund && (
         <p className="text-muted-foreground mb-2 text-xs">
           No refundable payment is linked to this request, so it cannot be refunded from here.
           Refund from the order page if needed.
@@ -202,7 +200,7 @@ export function ChangeRequestCallout({
           orderStatus={note?.status ?? null}
           initialNoteEdits={initialNoteEdits}
           changes={changes}
-          refundLabel={refund}
+          canRefund={canRefund}
           orderGuessed={guessedOrder(request.proposed)}
           canAskForInfo={request.status === 'PENDING'}
           askText={askForInfo(request.kind, request.proposed)}
