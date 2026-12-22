@@ -229,7 +229,9 @@ describe('support case page', () => {
     ])
     expect(decide?.querySelector('section[aria-label="Note edits"]')).not.toBeNull()
     expect(withoutDetails(decide)).not.toContain('DATES')
-    expect(page.querySelector(`a[href="/admin/search/${SUBMISSION}"]`)).not.toBeNull()
+    const card = decide?.querySelector('article section[aria-label="Order"]')
+    expect(card?.querySelector(`a[href="/admin/search/${SUBMISSION}"]`)).not.toBeNull()
+    expect(card?.textContent).toContain('off Dec 1-2, 2026')
     expect(db.findSubmissionById).toHaveBeenCalledExactlyOnceWith(SUBMISSION)
     expect(page.innerHTML.indexOf('aria-label="Decisions"')).toBeLessThan(
       page.innerHTML.indexOf('Reply as Jason')

@@ -28,7 +28,7 @@ import { guessedOrder, handOffLabel, requestChanges, storedOutcome } from '@/lib
 import { refundReasonLabel } from '@/lib/email-agent/labels'
 
 export type IssueOrder = OrderSummary &
-  Pick<Submission, 'firstDayOff' | 'lastDayOff' | 'paymentAmount'> &
+  Pick<Submission, 'paymentAmount'> &
   MaybeReview &
   Partial<
     Pick<
@@ -112,12 +112,14 @@ export function ChangeRequestCallout({
   note,
   message = null,
   nextHref = null,
+  identifyOrder = false,
   actions,
 }: {
   request: ChangeRequest
   note: IssueOrder | null
   message?: SupportCaseMessage | null
   nextHref?: string | null
+  identifyOrder?: boolean
   actions?: ReactNode
 }) {
   const kind = issueKind(request.kind)
@@ -132,6 +134,8 @@ export function ChangeRequestCallout({
     (kind === 'refund' || note?.status === SubmissionStatus.MAYBE) && isRefundable(note)
   const initialNoteEdits = actions ? null : buildInitialNoteEdits(request, note)
   const outcome = storedOutcome(message?.outcome ?? null)
+  const subject = message?.subject.trim() ?? ''
+  const newSubject = subject !== '' && !/^re:/i.test(subject)
 
   return (
     <article
@@ -151,7 +155,7 @@ export function ChangeRequestCallout({
           </span>
         )}
       </div>
-      {note && <OrderLine order={note} />}
+      {note && <OrderLine order={note} identify={identifyOrder} />}
       <p className="mt-2 font-medium">{headline(request)}</p>
       {kind === 'handOff' && (
         <p className="text-muted-foreground mb-2 text-sm">{handOffLabel(request.reason)}</p>
@@ -161,6 +165,7 @@ export function ChangeRequestCallout({
         <section aria-label="Patient's message" className="my-3">
           <p className="text-muted-foreground mb-1 text-xs">
             Patient&apos;s latest message · {formatInstantET(instantOf(message.sentAt))}
+            {newSubject && ` · Subject: ${subject}`}
           </p>
           <p className="border-l-2 pl-3 text-sm whitespace-pre-wrap">{message.body}</p>
           {outcome && <AgentDetails outcome={outcome} />}
