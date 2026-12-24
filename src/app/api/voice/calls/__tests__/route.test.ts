@@ -125,6 +125,12 @@ describe('POST /api/voice/calls', () => {
     ['a missing phone', call({ callerPhone: undefined }), ['callerPhone']],
     ['a phone that is not E.164', call({ callerPhone: 'anonymous' }), ['callerPhone']],
     ['a start without a zone', call({ startedAt: '2026-12-01T15:00:00' }), ['startedAt']],
+    [
+      'a start Postgres could not read back',
+      call({ startedAt: '0001-01-01T00:00:00+05:00' }),
+      ['startedAt'],
+    ],
+    ['an end past year 9999 in UTC', call({ endedAt: '9999-12-31T23:59:59-05:00' }), ['endedAt']],
     ['an end before the start', call({ endedAt: '2026-12-01T14:00:00Z' }), ['endedAt']],
     ['a missing transcript', call({ transcript: undefined }), ['transcript']],
     [
