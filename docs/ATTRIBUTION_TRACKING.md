@@ -5,7 +5,7 @@ Google Ads or Reddit report.
 
 ## How it works
 
-1. `AttributionCapture` (root layout) runs on every full page load and records the
+1. `AttributionCapture` (public site layout) runs on every full page load and records the
    visit in a first-party cookie `odn_attr` (90 days):
    - **first** touch: the first visit we saw
    - **last** touch: the most recent visit that was not direct

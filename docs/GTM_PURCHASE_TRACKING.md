@@ -3,10 +3,15 @@
 How purchase conversions reach Google Ads and Reddit, and the GTM setup that
 container `GTM-PJPQQ5V4` needs to use it.
 
+The container loads from `src/app/(site)/layout.tsx`, the root layout of the public
+site. `/admin` has its own root layout without it, because admin pages show patient
+data. Moving between the two is a full page load, so a container that a public page
+loaded does not stay in memory on an admin page.
+
 ## What the site sends
 
 After `/api/verify-payment` confirms a PaymentIntent is `succeeded`, the success
-page (`src/app/payment/success/page.tsx`, also served at `/es/payment/success`)
+page (`src/app/(site)/payment/success/page.tsx`, also served at `/es/payment/success`)
 pushes **one** event per PaymentIntent:
 
 ```js

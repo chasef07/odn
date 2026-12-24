@@ -1,10 +1,10 @@
 import { render, screen } from '@testing-library/react'
 import type { ReactNode } from 'react'
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
-import BasicInfoPage from '@/app/basic-info/page'
-import ContactInfoPage from '@/app/contact-info/page'
-import GetStartedPage from '@/app/get-started/page'
-import GuardianInfoPage from '@/app/guardian-info/page'
+import BasicInfoPage from '@/app/(site)/basic-info/page'
+import ContactInfoPage from '@/app/(site)/contact-info/page'
+import GetStartedPage from '@/app/(site)/get-started/page'
+import GuardianInfoPage from '@/app/(site)/guardian-info/page'
 import { I18nProvider } from '@/components/i18n/I18nProvider'
 
 vi.mock('next/navigation', () => ({

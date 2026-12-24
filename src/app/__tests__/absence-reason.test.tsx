@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
-import AbsenceReasonPage from '@/app/absence-reason/page'
+import AbsenceReasonPage from '@/app/(site)/absence-reason/page'
 import { I18nProvider } from '@/components/i18n/I18nProvider'
 
 const navigation = vi.hoisted(() => ({ pathname: '/absence-reason', push: vi.fn() }))
