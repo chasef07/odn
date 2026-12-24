@@ -592,3 +592,13 @@ export type CloseLink = {
   sameRequest: number | null
   createdAt: Date
 }
+
+export type VoiceCall = {
+  id: string
+  sessionId: string
+  callerPhone: string | null
+  startedAt: Date
+  endedAt: Date
+  transcript: JsonValue
+  createdAt: Date
+}

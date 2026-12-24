@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
   addDays,
+  formatClockDuration,
   formatElapsed,
+  formatTimeET,
+  formatTimeWithSecondsET,
   formatSeconds,
   atHourET,
   currentYearET,
@@ -246,6 +249,25 @@ describe('formatElapsed', () => {
 
   it('formats a count of seconds the same way', () => {
     expect(formatSeconds(3 * 3600 + 120)).toBe('3h 2m')
+  })
+})
+
+describe('formatClockDuration', () => {
+  it.each([
+    ['2026-12-07T14:00:00.900Z', '0:00'],
+    ['2026-12-07T14:04:07Z', '4:07'],
+    ['2026-12-07T15:02:09Z', '1:02:09'],
+    ['2026-12-07T13:59:00Z', '0:00'],
+  ])('counts from 14:00 to %s as %s', (end, expected) => {
+    expect(formatClockDuration(new Date('2026-12-07T14:00:00Z'), new Date(end))).toBe(expected)
+  })
+})
+
+describe('ET clock times', () => {
+  it('follows daylight saving time', () => {
+    expect(formatTimeET(instantOf(new Date('2026-12-07T14:05:09Z')))).toBe('9:05 AM EST')
+    expect(formatTimeET(instantOf(new Date('2026-07-07T14:05:09Z')))).toBe('10:05 AM EDT')
+    expect(formatTimeWithSecondsET(instantOf(new Date('2026-12-07T14:05:09Z')))).toBe('9:05:09 AM')
   })
 })
 

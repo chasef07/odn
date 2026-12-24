@@ -42,6 +42,15 @@ describe('runAnalyticsQuery', () => {
     )
   })
 
+  it('cannot reach voice calls, which hold phone numbers and transcripts', async () => {
+    await expect(runAnalyticsQuery('select * from public.voice_calls')).rejects.toThrow(
+      'permission denied for table voice_calls'
+    )
+    await expect(runAnalyticsQuery('select * from voice_calls')).rejects.toThrow(
+      'relation "voice_calls" does not exist'
+    )
+  })
+
   it('rejects writes and leaves the rows in place', async () => {
     await seedSubmission({ status: SubmissionStatus.APPROVED, refund: 'none' })
 
@@ -239,6 +248,8 @@ describe('describeAnalyticsSchema', () => {
       'from',
       'symptoms',
       'admin_summary',
+      'caller_phone',
+      'transcript',
     ]) {
       expect(names).not.toContain(identifier)
     }
