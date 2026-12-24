@@ -214,7 +214,7 @@ describe('SupportIssueButtons', () => {
           stripeRefundId: null,
           approvalDiagnosis: 'Viral URI',
           approvalWithRestrictions: false,
-          symptoms: ['Fever or chills'],
+          symptoms: ['Fever'],
           absenceReason: 'Feeling sick',
         }}
       />
@@ -224,7 +224,7 @@ describe('SupportIssueButtons', () => {
     expect(diagnosisInput).toHaveValue('Influenza')
     await user.clear(diagnosisInput)
     await user.type(diagnosisInput, 'Acute bronchitis')
-    await user.click(screen.getByLabelText('Cough or chest congestion'))
+    await user.click(screen.getByLabelText('Cough'))
     await user.click(screen.getByRole('button', { name: 'Approve' }))
 
     expect(resolveIssue).toHaveBeenCalledWith(
@@ -236,9 +236,48 @@ describe('SupportIssueButtons', () => {
           firstDayOff: '2026-12-01',
           lastDayOff: '2026-12-02',
           diagnosis: 'Acute bronchitis',
-          symptoms: ['Fever or chills', 'Cough or chest congestion'],
+          symptoms: ['Fever', 'Cough'],
         }),
       })
+    )
+  })
+
+  it('lets an admin replace a symptom label the form no longer offers', async () => {
+    const user = userEvent.setup()
+    render(
+      <ChangeRequestCallout
+        request={request('diag', {
+          kind: 'DIAGNOSIS',
+          submissionId: 'sub_1',
+          proposed: { diagnosis: 'Influenza' },
+        })}
+        note={{
+          id: 'sub_1',
+          patientFirstName: 'Pat',
+          patientLastName: 'Example',
+          status: SubmissionStatus.APPROVED,
+          firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
+          lastDayOff: new Date('2026-12-02T00:00:00.000Z'),
+          paymentAmount: 2999,
+          stripeRefundId: null,
+          approvalDiagnosis: 'Viral URI',
+          approvalWithRestrictions: false,
+          symptoms: ['Fever or chills'],
+          absenceReason: 'Feeling sick',
+        }}
+      />
+    )
+
+    expect(screen.getByLabelText('Fever or chills')).toBeChecked()
+    await user.click(screen.getByLabelText('Fever or chills'))
+    await user.click(screen.getByLabelText('Chills'))
+    await user.click(screen.getByRole('button', { name: 'Approve' }))
+
+    expect(resolveIssue).toHaveBeenCalledWith(
+      'diag',
+      'approve',
+      '',
+      expect.objectContaining({ noteEdits: expect.objectContaining({ symptoms: ['Chills'] }) })
     )
   })
 

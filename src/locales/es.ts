@@ -142,8 +142,11 @@ export const spanishTranslations: Record<string, string> = {
   'Board-certified doctor reviewing medical documentation':
     'Médico certificado revisando documentación médica',
   'Board-Certified Doctors': 'Médicos certificados',
-  'Body or muscle aches': 'Dolores corporales o musculares',
+  'Body aches': 'Dolores corporales',
   'Both Work & School': 'Trabajo y escuela',
+  'Broken bone': 'Hueso roto',
+  Bruising: 'Moretones',
+  Burn: 'Quemadura',
   'Business Transfers.': 'Transferencias de negocios.',
   'By checking this box, you agree to receive transactional SMS Healthcare Alerts about your note from OnlineDoctorNote at the phone number provided. Message frequency may vary. Message and data rates may apply. STOP to opt out. View our Terms of Service and Privacy Policy. We will not share mobile information with third parties for promotional or marketing purposes.':
     'Al marcar esta casilla, acepta recibir de OnlineDoctorNote alertas médicas transaccionales por SMS sobre su nota en el número de teléfono proporcionado. La frecuencia de los mensajes puede variar. Pueden aplicarse tarifas de mensajes y datos. Responda STOP para dejar de recibir mensajes. Consulte nuestros Términos de servicio y la Política de privacidad. No compartiremos información móvil con terceros con fines promocionales o de mercadotecnia.',
@@ -158,7 +161,9 @@ export const spanishTranslations: Record<string, string> = {
   'Can I get a note for past absences?': '¿Puedo obtener una nota para ausencias pasadas?',
   Cancel: 'Cancelar',
   'Certifying Physician': 'Médico certificante',
+  'Chest congestion': 'Congestión torácica',
   Child: 'Hijo/a',
+  Chills: 'Escalofríos',
   'Choose another reason': 'Elegir otro motivo',
   'Circumvent, disable, or otherwise interfere with security-related features of the Services.':
     'Circunstancia, deshabilitación o interfieren de otro modo con las características de seguridad de los Servicios.',
@@ -170,9 +175,10 @@ export const spanishTranslations: Record<string, string> = {
   'Complete everything from your couch, your bed, or wherever you are. 100% online.':
     'Complete todo desde el sofá, la cama o dondequiera que esté. El proceso es 100 % en línea.',
   'Complete the form': 'Complete el formulario',
-  'Congestion or runny nose': 'Congestión o secreción nasal',
+  Concussion: 'Conmoción cerebral',
   'Congratulations!': '¡Felicidades!',
   Connecticut: 'Connecticut',
+  Constipation: 'Estreñimiento',
   'Contact Information': 'Información de contacto',
   'contact or authentication data': 'datos de contacto o autenticación',
   'contact preferences': 'preferencias de contacto',
@@ -183,8 +189,8 @@ export const spanishTranslations: Record<string, string> = {
   'Controls for Do-Not-Track Features': 'Controles para Do-No-Track Características',
   'Cookies and similar technologies': 'Cookies y tecnologías similares',
   Corrections: 'Correcciones',
-  'Cough or chest congestion': 'Tos o congestión torácica',
-  'Cut or scrapes': 'Cortadas o raspaduras',
+  Cough: 'Tos',
+  Cuts: 'Cortadas',
   'Data Buddies': 'Compañeros de datos',
   'Date of Birth': 'Fecha de nacimiento',
   'Date of birth cannot be in the future': 'La fecha de nacimiento no puede ser en el futuro',
@@ -197,7 +203,7 @@ export const spanishTranslations: Record<string, string> = {
   'Depending on where you are located geographically, the applicable privacy law may mean you have certain rights regarding your personal information.':
     'Dependiendo de dónde se encuentra geográficamente, la ley de privacidad aplicable puede significar que tiene ciertos derechos respecto a su información personal.',
   'Device Data.': 'Datos del dispositivo.',
-  'Diarrhea or constipation': 'Diarrea o estreñimiento',
+  Diarrhea: 'Diarrea',
   Disclaimer: 'Descargo',
   'Discount applied': 'Descuento aplicado',
   Discover: 'Descubre',
@@ -230,6 +236,12 @@ export const spanishTranslations: Record<string, string> = {
     'Verificación de documentos | Platinum Health Clinic',
   'download or print a copy of any portion of the Content to which you have properly gained access':
     'descargar o imprimir una copia de cualquier parte del Contenido al que haya obtenido acceso correctamente',
+  Fever: 'Fiebre',
+  Fracture: 'Fractura',
+  'Head injury': 'Lesión en la cabeza',
+  Headache: 'Dolor de cabeza',
+  'Itchy eyes': 'Picazón en los ojos',
+  Migraine: 'Migraña',
   'Most notes are delivered within 30 minutes to 2 hours. Some may take a little longer, but we always aim to be as quick as possible.':
     'La mayoría de las notas se entregan en 30 minutos a 2 horas. Algunas pueden tardar un poco más, pero siempre buscamos ser lo más rápido posible.',
   Earache: 'Dolor de oído',
@@ -269,7 +281,6 @@ export const spanishTranslations: Record<string, string> = {
   'FAQ - Frequently Asked Questions': 'Preguntas frecuentes | OnlineDoctorNote',
   Fatigue: 'Fatiga',
   'Feeling sick': 'Malestar o enfermedad',
-  'Fever or chills': 'Fiebre o escalofríos',
   "Final step - just $24.95 for your official doctor's note.":
     'Último paso: solo $24.95 por su nota médica oficial.',
   'financial data': 'datos financieros',
@@ -288,7 +299,6 @@ export const spanishTranslations: Record<string, string> = {
   'Form data is incomplete. Please go back and complete the form.':
     'Falta información en el formulario. Regrese y complételo.',
   'Form data is required': 'Los datos del formulario son necesarios',
-  'Fracture or broken bone': 'Fractura o hueso roto',
   'Frequently Asked Questions': 'Preguntas frecuentes',
   Friend: 'Amigo/a',
   'From the Comfort of Your Home': 'Desde la comodidad de su hogar',
@@ -330,8 +340,6 @@ export const spanishTranslations: Record<string, string> = {
   'Guardian must be 18 years or older': 'El tutor debe tener 18 años o más',
   'Guidelines for Reviews': 'Directrices para los exámenes',
   Hawaii: 'Hawaii',
-  'Head injury or concussion': 'Lesión en la cabeza o conmoción cerebral',
-  'Headache or migraine': 'Dolor de cabeza o migraña',
   'health data': 'datos sobre salud',
   'Healthcare documentation, simplified': 'Documentación sanitaria simplificada',
   "Helpful articles about doctor's notes, telehealth, HIPAA compliance, and navigating medical documentation for work and school absences.":
@@ -453,6 +461,9 @@ export const spanishTranslations: Record<string, string> = {
   'Money back guarantee': 'Garantía de reembolso',
   'Money-back guarantee': 'Garantía de reembolso',
   'Mobile menu': 'Menú móvil',
+  'Muscle aches': 'Dolores musculares',
+  'Nasal congestion': 'Congestión nasal',
+  Nausea: 'Náuseas',
   'Questions? Call us': '¿Tiene preguntas? Llámenos',
   'Money-Back Guarantee': 'Garantía de reembolso',
   Montana: 'Montana',
@@ -465,7 +476,6 @@ export const spanishTranslations: Record<string, string> = {
     'Mi empleador llamó para verificarla y no hubo ningún problema. El servicio de verificación me dio total tranquilidad.',
   Myself: 'Para mí',
   names: 'nombres',
-  'Nausea or vomiting': 'Náuseas o vómitos',
   Nebraska: 'Nebraska',
   "Need a quick doctor's note for work or school?":
     '¿Necesita rápidamente una nota médica para el trabajo o la escuela?',
@@ -580,6 +590,16 @@ export const spanishTranslations: Record<string, string> = {
   'Please specify the purpose': 'Sírvase especificar el propósito',
   'Please specify the reason': 'Especifique el motivo',
   'Please specify the reason...': 'Especifique el motivo...',
+  'Runny nose': 'Secreción nasal',
+  Scrapes: 'Raspaduras',
+  'Significant other': 'Pareja',
+  'Skin rash': 'Erupción cutánea',
+  Spouse: 'Cónyuge',
+  Sprain: 'Esguince',
+  Strain: 'Distensión',
+  Swelling: 'Hinchazón',
+  Vomiting: 'Vómitos',
+  'Watery eyes': 'Ojos llorosos',
   "What kind of doctor's appointment did you have?": '¿Qué tipo de cita médica tuvo?',
   'For example: eye exam, physical therapy': 'Por ejemplo: examen de la vista, fisioterapia',
   'What part of your body is affected?': '¿Qué parte de su cuerpo está afectada?',
@@ -678,8 +698,6 @@ export const spanishTranslations: Record<string, string> = {
     'Compartir con su empleador para excusar una ausencia o solicitar alojamiento.',
   'shortly.': 'en breve.',
   Sibling: 'Hermano/a',
-  'Significant Other/Spouse': 'Pareja o cónyuge',
-  'Skin rash or burn': 'Erupción cutánea o quemadura',
   'Skip the crowded waiting room. No exposure to other sick patients while you recover.':
     'Evite las salas de espera llenas y la exposición a otros pacientes enfermos mientras se recupera.',
   'Skip the waiting room. Get started now.': 'Evite la sala de espera. Comience ahora.',
@@ -696,7 +714,6 @@ export const spanishTranslations: Record<string, string> = {
   'South Carolina': 'South Carolina',
   'South Dakota': 'South Dakota',
   'Specialist consultation': 'Consulta especializada',
-  'Sprain or strain': 'Esguince o distensión',
   State: 'Estado',
   'State License': 'Licencia estatal',
   Step: 'Paso',
@@ -704,7 +721,6 @@ export const spanishTranslations: Record<string, string> = {
   'Subject to your compliance with these Legal Terms, we grant you a non-exclusive, non-transferable, revocable license to:':
     'Sujeto a su cumplimiento de estos Términos Legales, le otorgamos una licencia no exclusiva, no transferible, revocable a:',
   'Summary of Key Points': 'Resumen de los puntos clave',
-  'Swelling or bruising': 'Hinchazón o moretones',
   'Symptom description must be less than 500 characters':
     'La descripción de los síntomas debe ser inferior a 500 caracteres',
   Symptoms: 'Síntomas',
@@ -832,7 +848,6 @@ export const spanishTranslations: Record<string, string> = {
   'Visiting the Services, sending us emails, and completing online forms constitute electronic communications. You consent to receive electronic communications, and you agree that all agreements, notices, disclosures, and other communications we provide to you electronically, via email and on the Services, satisfy any legal requirement that such communication be in writing.':
     'Visitar los Servicios, enviarnos correos electrónicos y completar formularios en línea constituyen comunicaciones electrónicas. Usted acepta recibir comunicaciones electrónicas, y usted acepta que todos los acuerdos, avisos, revelaciones y otras comunicaciones que le ofrecemos electrónicamente, por correo electrónico y en los Servicios, satisfacen cualquier requisito legal que dicha comunicación sea por escrito.',
   Washington: 'Washington',
-  'Watery or itchy eyes': 'Ojos llorosos o con picazón',
   "Way easier than going to the doctor's office. My employer accepted it without any questions.":
     'Fue mucho más fácil que ir al consultorio médico. Mi empleador la aceptó sin hacer preguntas.',
   'We accept the following forms of payment:': 'Aceptamos las siguientes formas de pago:',
