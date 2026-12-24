@@ -399,8 +399,13 @@ export function SupportIssueButtons({
   }
 
   const symptomChoices = noteEdits
-    ? (SYMPTOMS_BY_REASON[noteEdits.absenceReason ?? 'Feeling sick'] ??
-      SYMPTOMS_BY_REASON['Feeling sick'])
+    ? [
+        ...new Set([
+          ...(SYMPTOMS_BY_REASON[noteEdits.absenceReason ?? 'Feeling sick'] ??
+            SYMPTOMS_BY_REASON['Feeling sick']),
+          ...(initialNoteEdits?.symptoms ?? []),
+        ]),
+      ]
     : []
 
   const first = noteEdits && parseDateOnly(noteEdits.firstDayOff)

@@ -22,6 +22,7 @@ export default function SymptomsPage() {
   const router = useRouter()
   const savedData = getFormData()
   const absenceReason = savedData.absenceReason || ''
+  const availableSymptoms = SYMPTOMS_BY_REASON[absenceReason] || []
   const nextAfterSkip = includesStep(ROUTE, savedData) ? null : nextRoute(ROUTE, savedData)
 
   const {
@@ -32,7 +33,7 @@ export default function SymptomsPage() {
   } = useForm<FormData>({
     resolver: zodResolver(symptomsSchema),
     defaultValues: {
-      symptoms: savedData.symptoms || [],
+      symptoms: (savedData.symptoms || []).filter((s) => availableSymptoms.includes(s)),
       otherSymptomText: savedData.otherSymptomText || '',
     },
   })
@@ -42,8 +43,6 @@ export default function SymptomsPage() {
   }, [nextAfterSkip, router])
 
   const symptoms = useWatch({ control, name: 'symptoms' }) || []
-
-  const availableSymptoms = SYMPTOMS_BY_REASON[absenceReason] || []
 
   const onSubmit = (data: FormData) => {
     saveFormData(data)
