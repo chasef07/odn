@@ -1,5 +1,5 @@
 import Link from 'next/link'
-import { ClipboardCheck, Inbox, MessageSquare, Search, Sparkles } from 'lucide-react'
+import { ClipboardCheck, Inbox, MessageSquare, Phone, Search, Sparkles } from 'lucide-react'
 import { AdminStats } from '@/components/admin/AdminStats'
 import { Button } from '@/components/ui/button'
 import { LogoutButton } from '@/components/admin/LogoutButton'
@@ -68,7 +68,7 @@ export default async function AdminDashboardPage() {
                 Manage and review patient doctor note submissions
               </p>
             </div>
-            <div className="flex flex-col gap-2 sm:flex-row">
+            <div className="flex flex-col gap-2 sm:flex-row sm:flex-wrap sm:justify-end">
               <Link href="/admin/search">
                 <Button variant="outline" className="w-full gap-2 sm:w-auto">
                   <Search data-icon="inline-start" />
@@ -113,6 +113,12 @@ export default async function AdminDashboardPage() {
                       {needsAdminSupportCount > 99 ? '99+' : needsAdminSupportCount}
                     </span>
                   )}
+                </Button>
+              </Link>
+              <Link href="/admin/calls">
+                <Button variant="outline" className="w-full gap-2 sm:w-auto">
+                  <Phone data-icon="inline-start" />
+                  Calls
                 </Button>
               </Link>
             </div>

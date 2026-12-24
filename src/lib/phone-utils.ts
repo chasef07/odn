@@ -28,3 +28,8 @@ export function toE164UsPhone(value: string | null | undefined): string | null {
 
   return `+${US_COUNTRY_CODE}${nationalDigits}`
 }
+
+export function formatCallerPhone(phoneE164: string | null): string {
+  if (!phoneE164) return 'Number withheld'
+  return toE164UsPhone(phoneE164) === phoneE164 ? formatPhoneNumber(phoneE164) : phoneE164
+}

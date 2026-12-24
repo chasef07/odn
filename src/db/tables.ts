@@ -36,6 +36,7 @@ import {
   type TemporarySubmission,
   type User,
   type Verification,
+  type VoiceCall,
 } from './types'
 
 export const users = defineTable<User>('users', {
@@ -465,6 +466,16 @@ export const closeLinks = defineTable<CloseLink>('close_links', {
   createdAt: col('created_at', 'timestamp'),
 })
 
+export const voiceCalls = defineTable<VoiceCall>('voice_calls', {
+  id: uuid('id'),
+  sessionId: col('session_id', 'text'),
+  callerPhone: nullable('caller_phone', 'text'),
+  startedAt: col('started_at', 'timestamp'),
+  endedAt: col('ended_at', 'timestamp'),
+  transcript: jsonCol('transcript'),
+  createdAt: col('created_at', 'timestamp'),
+})
+
 export const tables = {
   users,
   accounts,
@@ -496,4 +507,5 @@ export const tables = {
   emailAgentPause,
   replacedDrafts,
   closeLinks,
+  voiceCalls,
 }

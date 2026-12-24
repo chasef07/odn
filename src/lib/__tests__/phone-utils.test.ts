@@ -1,5 +1,10 @@
 import { describe, it, expect } from 'vitest'
-import { formatPhoneNumber, toE164UsPhone, toNationalDigits } from '../phone-utils'
+import {
+  formatCallerPhone,
+  formatPhoneNumber,
+  toE164UsPhone,
+  toNationalDigits,
+} from '../phone-utils'
 
 describe('formatPhoneNumber', () => {
   it('formats progressively across 0 to 10 digits', () => {
@@ -48,5 +53,14 @@ describe('toNationalDigits', () => {
     expect(toNationalDigits('1555123456')).toBe('1555123456')
     expect(toNationalDigits('255512345678')).toBe('255512345678')
     expect(toNationalDigits('')).toBe('')
+  })
+})
+
+describe('formatCallerPhone', () => {
+  it('formats a US number, keeps any other as sent and labels a withheld one', () => {
+    expect(formatCallerPhone('+15551234567')).toBe('(555) 123-4567')
+    expect(formatCallerPhone('+442079460958')).toBe('+442079460958')
+    expect(formatCallerPhone('+4420794609')).toBe('+4420794609')
+    expect(formatCallerPhone(null)).toBe('Number withheld')
   })
 })

@@ -166,9 +166,13 @@ variables the page says the agent is not configured and the API answers 503.
 
 ## Voice agent
 
-The phone agent calls `POST /api/voice/verify-note` with `VOICE_AGENT_SECRET`
-as its bearer token. Each environment has its own value, and a deploy fails
-until that environment's secret exists and its service account can read it:
+The phone agent calls `POST /api/voice/verify-note` during a call and
+`POST /api/voice/calls` after it, with `VOICE_AGENT_SECRET` as its bearer token.
+The second stores the finished call, with the caller's number and the
+transcript, for the Calls page at `/admin/calls`. `finishedCallSchema` in
+`src/lib/voice-calls.ts` is its request body. Each environment has its own
+secret value, and a deploy fails until that environment's secret exists and its
+service account can read it:
 
 ```bash
 ENV=staging

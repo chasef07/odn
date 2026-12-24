@@ -149,6 +149,14 @@ export function formatInstantET(
   )
 }
 
+export function formatTimeET(at: Instant): string {
+  return formatInTimeZone(at, BUSINESS_TIME_ZONE, 'h:mm a zzz')
+}
+
+export function formatTimeWithSecondsET(at: Instant): string {
+  return formatInTimeZone(at, BUSINESS_TIME_ZONE, 'h:mm:ss a')
+}
+
 export function formatInstantETStamp(at: Instant): string {
   return formatInTimeZone(at, BUSINESS_TIME_ZONE, "MM/dd/yyyy '|' h:mm a 'ET'")
 }
@@ -195,6 +203,15 @@ export function formatElapsed(from: Date, to: Date): string {
   const hours = Math.floor(minutes / 60)
   if (hours < 24) return `${hours}h ${minutes % 60}m`
   return `${Math.floor(hours / 24)}d ${hours % 24}h`
+}
+
+export function formatClockDuration(from: Date, to: Date): string {
+  const total = Math.max(0, Math.floor((to.getTime() - from.getTime()) / 1000))
+  const hours = Math.floor(total / 3600)
+  const minutes = Math.floor((total % 3600) / 60)
+  const seconds = String(total % 60).padStart(2, '0')
+  if (hours === 0) return `${minutes}:${seconds}`
+  return `${hours}:${String(minutes).padStart(2, '0')}:${seconds}`
 }
 
 export function formatSeconds(seconds: number): string {
