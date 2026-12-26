@@ -143,12 +143,12 @@ const refundSchema = z.object({
   refundRequest: z
     .enum(['none', ...REFUND_REQUESTS])
     .describe(
-      'First read the last patient message. If it takes the refund back, or asks to keep the note or not to cancel or void it, the answer is not_asking, whatever earlier messages say. Otherwise go by the newest message that speaks of a refund, a cancellation or money back: asks (they ask for one, even politely, as a question, or together with a complaint), insists (they ask for one and make clear they want only that and no help with the note, such as "just give me my money back" or "I do not want another note", or they ask again after we offered to help with the note), not_asking (they say they are not asking for one or no longer want one, or want one only if we cannot give them the note), none (no patient message speaks of one). A refund in our messages is not the patient asking.'
+      'First read the last patient message. If it takes the refund back, or asks to keep the note or not to cancel or void it, the answer is not_asking, whatever earlier messages say. Otherwise go by the newest message that speaks of a refund, a cancellation or money back: asks (they ask for one, even politely, as a question, or together with a complaint), insists (they ask for one and make clear they want only that and no help with the note, such as "just give me my money back" or "I do not want another note", or they ask again after we offered to help with the note), not_asking (they say they are not asking for one or no longer want one, or want one only if we cannot give them the note), none (no patient message speaks of one). Asking to cancel, even just "please cancel", is asks. A dispute or chargeback with their bank is not asks unless they also ask us for the money. A question about a fee or our rules is none. A refund in our messages is not the patient asking.'
     ),
   newestAsksRefund: z
     .boolean()
     .describe(
-      'true if the last patient message itself asks for a refund, a cancellation or money back, picks the refund when we offered a choice, or says we charged them twice, even without asking for money back. false if only an earlier message asked.'
+      'true if the last patient message itself asks us for a refund, a cancellation (even just "please cancel") or money back, picks the refund when we offered a choice, or says we charged them twice, even without asking for money back. false if only an earlier message asked.'
     ),
   refundForAnotherOrder: z
     .boolean()
