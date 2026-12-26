@@ -87,17 +87,20 @@ function surelyRefund({ intent, gate }: Settled): boolean {
   return intent?.tag === 'refund' && gate?.pass === true
 }
 
-function refundOpen({ requests, snapshot }: InboundEmail, { submissionId }: Settled): boolean {
-  const here = (requests ?? []).some(
+function refundWaitsHere({ requests }: InboundEmail, submissionId?: string | null): boolean {
+  return (requests ?? []).some(
     (made) =>
       made.kind === 'REFUND' &&
       (made.status === 'PENDING' || made.status === 'NEEDS_INFO') &&
       (!made.submissionId || !submissionId || made.submissionId === submissionId)
   )
-  const elsewhere = (snapshot?.openCases ?? []).some((open) =>
+}
+
+function refundOpen(email: InboundEmail, submissionId?: string | null): boolean {
+  const elsewhere = (email.snapshot?.openCases ?? []).some((open) =>
     open.openRequests.some((request) => request.kind === 'REFUND')
   )
-  return here || elsewhere
+  return elsewhere || refundWaitsHere(email, submissionId)
 }
 
 function answersRefundQuestion({ caseState }: InboundEmail): boolean {
@@ -138,8 +141,12 @@ export async function keepRefund(
   asReview: AsReview
 ): Promise<Settled> {
   const { queue: item } = decided
+  if (item?.kind === 'REFUND' && refundWaitsHere(email, item.submissionId)) {
+    return { ...decided, queue: null, toJason: null, reply: renderTemplate('request_pending') }
+  }
   if (item?.kind === 'REFUND' || item?.proposed.reason === 'duplicate_charge') return decided
-  if (refundOpen(email, decided) || handledByRefundWorkflow(email, decided)) return decided
+  if (refundOpen(email, decided.submissionId) || handledByRefundWorkflow(email, decided))
+    return decided
   if (item && declinesRefund(email)) {
     return { ...decided, queue: noted(item, REFUND_WITHDRAWN_NOTE) }
   }

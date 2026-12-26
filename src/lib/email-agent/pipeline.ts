@@ -471,7 +471,8 @@ async function besideEmergency(
       '[EMAIL_AGENT] Reading the request beside an emergency failed:',
       error instanceof Error ? error.name : 'unknown'
     )
-    return { queue: withNote(emergency, 'The agent could not check for other requests') }
+    const unread = withNote(emergency, 'The agent could not check for other requests')
+    return { queue: withNote(unread, mentionsRefund(email) ? 'Also mentions a refund' : null) }
   } finally {
     timer.abort()
   }

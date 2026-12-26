@@ -406,7 +406,7 @@ describe('a request inside an emergency email', () => {
       { tag: 'extension', body: 'I fainted. Extend it', details: {} },
       'Extend',
     ],
-    ['reading it fails', { failsReading: true }, 'could not check'],
+    ['reading it fails', { failsReading: true }, 'other requests. Also mentions a refund'],
   ])('still sends the emergency reply and tells Jason when %s', async (_n, extra, note) => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const given: Given = { tag: 'refund', body, emergency, details: refund }
@@ -924,6 +924,26 @@ describe('a refund the patient asks for is never lost', () => {
     })
     expect(outcome.queue?.kind).toBe('REFUND')
     expect(outcome.reply?.templateId).toBe('queued_refund')
+  })
+
+  it('keeps the waiting refund and its reason when the patient asks how long it takes', async () => {
+    const outcome = await run({
+      tag: 'general_question',
+      body: 'How long will it take for the refund to process?',
+      orders: [
+        order({
+          status: 'MAYBE',
+          maybeReason: 'DATES_EXCEED_ALLOWED_RANGE',
+          maybeApprovedDays: 3,
+          maybeEmailSentAt: new Date('2026-12-06T15:00:00.000Z'),
+        }),
+      ],
+      details: ASKS,
+      requests: [{ ...pending('REFUND'), proposed: { reason: 'not_accepted' } }],
+      caseState: { status: 'WAITING_DOCTOR', tag: 'refund', lastReply: 'queued_refund' },
+      addsNothing: 0.1,
+    })
+    expect(outcome.queue?.kind).not.toBe('REFUND')
   })
 
   it('names a refund for one order while a refund for another waits', async () => {
