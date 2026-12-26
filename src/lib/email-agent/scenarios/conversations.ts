@@ -1622,21 +1622,20 @@ export const CONVERSATIONS: Conversation[] = [
   {
     id: 'dates-new-absence',
     tag: 'dates_wrong',
-    title: 'Dates after a gap past the note end are a new absence: the new-request answer',
+    title: 'New dates after a gap past the note end go to Jason, not to a new request',
     patient: 'approved',
     turns: [
       {
-        subject: 'Sick again',
-        body: 'I got sick again. Can my note also cover {daysAgo:-3} through {daysAgo:-5}?',
+        subject: 'Change my dates',
+        body: 'I have not used the note yet. Can you change it to {daysAgo:-3} through {daysAgo:-5} instead?',
         extracted: { firstDay: '{daysAgo:-3}', lastDay: '{daysAgo:-5}' },
         classified: { tag: 'dates_wrong', probability: 0.9 },
         expect: {
-          tag: 'general_question',
+          tag: 'dates_wrong',
           actions: [],
-          reply: 'kb_answer',
-          queue: null,
-          status: 'CLOSED',
-          replyStartsWith: 'Hello,\n\nYou will need to create a new request.',
+          reply: 'queued_dates',
+          queue: 'DATES',
+          status: 'WAITING_DOCTOR',
         },
       },
     ],

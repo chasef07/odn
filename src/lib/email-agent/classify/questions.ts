@@ -45,7 +45,7 @@ export type SafetyVerdict = { emergency: number; model: string }
 
 export const INTENT_CRITERIA: Record<IntentTag, string> = {
   note_status:
-    'Asks where their own note is, when they will get the note they have already requested or paid for, how much longer it will take, whether it has been reviewed or issued, only checks in or asks for an update without naming a change, an extension, a refund or a form, says they did not receive it, or asks us to resend it or send a copy.',
+    'Asks for the note they paid for, asks where it is, when they will get the note they have already requested or paid for, how much longer it will take, whether it has been reviewed or issued, only checks in or asks for an update without naming a change, an extension, a refund or a form, says they did not receive it, or asks us to resend it or send a copy.',
   issue_or_eval_date:
     'Asks about or asks to change the date the note was issued or the evaluation date printed on it, not the days the note excuses.',
   date_over_7_days:
@@ -139,7 +139,8 @@ export const NOTE_WISH_QUESTION: ChoiceQuestion<(typeof NOTE_WISHES)[number]> = 
   instructions: `${THREAD_CONTEXT} Read only the patient's newest message, the last item in state.messages; earlier messages are context. Pick the option that best describes what it says about their doctor's note.`,
   criteria: {
     send: 'Asks for the note (also called a letter, an excuse, a certificate or a "certificado"), asks where it is, whether it is ready or when it will come, asks for an update, or says they did not get it, cannot find it or cannot open it.',
-    has_note: 'Says they already have the note, or tells us not to send it.',
+    has_note:
+      'Says they already have or received the note, even when they also say they paid, complain or ask for help, or tells us not to send it.',
     other_document:
       'Asks for a different document and not the note, such as a visit summary, a receipt or a form.',
     informs: 'Only gives us permission or information, and asks for nothing to be sent.',

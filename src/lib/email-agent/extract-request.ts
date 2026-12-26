@@ -151,7 +151,7 @@ const refundSchema = z.object({
   refundReason: z
     .enum(['none', ...REFUND_REASONS])
     .describe(
-      'Why the patient wants the refund, from any of their messages: not_accepted (their employer or school did not accept or rejected the note), duplicate_charge (charged twice), denied_wants_changes (we denied the request and they want something changed), denied_wants_money_back (we denied the request and they want their money back), no_longer_needed (they do not need the note any more), other (any other reason, such as the note took too long, they had to work anyway, or it covers too few days), or none (they ask for a refund and give no reason, or ask for none).'
+      'Why the patient wants the refund, from any of their messages: not_accepted (their employer or school did not accept or rejected the note), duplicate_charge (charged twice), denied_wants_changes (we denied the request and they want something changed), denied_wants_money_back (we denied the request and they want their money back), no_longer_needed (they do not need the note any more, or their employer or school says no note is needed), other (any other reason, such as the note took too long, they had to work anyway, or it covers too few days), or none (they ask for a refund and give no reason, or ask for none).'
     ),
   refundDetails: text(
     'The reason the patient gives for wanting the refund, in one sentence. null when they give no reason. Never only that they want a refund.'

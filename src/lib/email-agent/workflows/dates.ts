@@ -1,11 +1,9 @@
 import type { EmailAgentSubmission } from '@/db/email-agent'
-import { SubmissionStatus } from '@/db/types'
 import { formatDateOnly, inclusiveDayCount, instantOf, todayET } from '@/lib/dates'
 import type { DATE_TAGS } from '@/lib/email-agent/classify'
 import type { RequestDetails } from '../extract-request'
 import type { InboundEmail, Workflow, WorkflowDeps, WorkflowResult } from '../types'
 import { replyOnly, verifySender } from './note-status'
-import { KNOWLEDGE_BASE } from '../knowledge-base'
 import {
   handToTeam,
   noteDays,
@@ -76,14 +74,6 @@ export async function runDates(
       submissionId,
     }
   }
-  if (newAbsence(details, submission)) {
-    return {
-      ...replyOnly('kb_answer', { answer: newRequestAnswer() }),
-      workflow: { tag: 'general_question', by: 'dates' },
-      extracted,
-      submissionId,
-    }
-  }
   const dated = dateTag(tag, details, submission)
   const workflow: Workflow = { tag: dated, by: dated === tag ? by : 'dates' }
   return {
@@ -92,22 +82,6 @@ export async function runDates(
     extracted,
     submissionId,
   }
-}
-
-function newRequestAnswer(): string {
-  const entry = KNOWLEDGE_BASE.find((found) => found.id === 'new_request')
-  if (!entry) throw new Error('the knowledge base has no new_request entry')
-  return entry.answer
-}
-
-function newAbsence(
-  { firstDay, lastDay, dateChange }: Pick<RequestDetails, 'firstDay' | 'lastDay' | 'dateChange'>,
-  submission: EmailAgentSubmission
-): boolean {
-  if (dateChange === 'correction') return false
-  if (firstDay === null || submission.status !== SubmissionStatus.APPROVED) return false
-  if (lastDay !== null && inclusiveDayCount(firstDay, lastDay) < 1) return false
-  return inclusiveDayCount(noteDays(submission).last, firstDay) > 2
 }
 
 function onlyLonger(

@@ -284,16 +284,17 @@ describe('extension', () => {
 })
 
 describe('dates_wrong', () => {
-  it('answers dates after a gap past the note end as a new request, not a change', async () => {
+  it('passes dates after a gap past the note end to Jason, never "create a new request"', async () => {
     const [outcome] = await converse('dates_wrong', [
       {
         body: 'I need it for December 8 to December 10.',
         details: { firstDay: day('2026-12-08'), lastDay: day('2026-12-10') },
       },
     ])
-    expect(outcome.reply?.templateId).toBe('kb_answer')
-    expect(outcome.reply?.text).toContain('You will need to create a new request.')
-    expect(outcome.queue).toBeNull()
+    expect(queued(outcome, 'queued_dates')?.proposed).toEqual({
+      firstDay: '2026-12-08',
+      lastDay: '2026-12-10',
+    })
   })
 
   it('still queues dates that start the day after the note ends', async () => {
