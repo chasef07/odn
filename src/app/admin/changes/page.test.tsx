@@ -10,6 +10,7 @@ const db = vi.hoisted(() => ({
   listCaseMessages: vi.fn(),
   loadPatientSnapshot: vi.fn(),
   findSubmissionById: vi.fn(),
+  listActiveCases: vi.fn(),
 }))
 
 vi.mock('@/lib/admin-session', () => ({
@@ -25,6 +26,7 @@ vi.mock('@/db/support-cases', () => ({
   listCaseMessages: db.listCaseMessages,
 }))
 vi.mock('@/db/patient-snapshot', () => ({ loadPatientSnapshot: db.loadPatientSnapshot }))
+vi.mock('@/db/support-inbox', () => ({ listActiveCases: db.listActiveCases }))
 vi.mock('@/db/submissions', () => ({ findSubmissionById: db.findSubmissionById }))
 
 const { default: ChangesForReviewPage } = await import('./page')
@@ -73,6 +75,7 @@ beforeEach(() => {
     request('done', { status: 'APPROVED', decidedBy: 'doc', decidedAt: at }),
   ])
   db.findSupportCase.mockResolvedValue(null)
+  db.listActiveCases.mockResolvedValue([])
   db.findSubmissionById.mockResolvedValue(null)
   db.listCaseMessages.mockResolvedValue([
     { direction: 'INBOUND', body: 'Please fix my dates.' },
@@ -85,7 +88,7 @@ describe('Customer support issues', () => {
     const page = await render()
 
     expect(page.querySelector('h1')?.textContent).toBe('Customer support issues')
-    expect(page.textContent).toContain('2 issues waiting on the doctor')
+    expect(page.textContent).toContain('2 cases waiting on the doctor')
     expect(
       [...page.querySelectorAll('nav[aria-label="Customer support issues tabs"] a')].map(
         (a) => a.textContent
@@ -177,6 +180,54 @@ describe('Customer support issues', () => {
 
     expect(rows[0].textContent).toContain('Needs a look: New message from the patient')
     expect(rows[1].textContent).not.toContain('New message')
+  })
+
+  it('gives a case with several open requests one row, waiting since the oldest', async () => {
+    db.listChangeRequests.mockImplementation(async (status: string) =>
+      status === 'PENDING'
+        ? [
+            request('refund', { caseId: 'case_1', kind: 'REFUND' }),
+            request('other', { kind: 'REVIEW' }),
+            request('dates', {
+              caseId: 'case_1',
+              createdAt: new Date('2026-11-20T15:00:00.000Z'),
+            }),
+          ]
+        : []
+    )
+
+    const page = await render()
+
+    expect(page.textContent).toContain('2 cases waiting on the doctor')
+    const rows = [...page.querySelectorAll('tbody tr')]
+    expect(rows).toHaveLength(2)
+    expect(rows[0].textContent).toContain('refund')
+    expect(rows[0].textContent).toContain('date change')
+    expect(rows[0].textContent).toContain('Nov 20')
+    expect(rows[0].querySelector('a')?.getAttribute('href')).toBe('/admin/changes/review?id=refund')
+  })
+
+  it('lists cases whose decision email was not sent', async () => {
+    db.listActiveCases.mockResolvedValue([
+      {
+        id: 'case_unsent',
+        patientEmail: 'pat@example.com',
+        draftedAt: at,
+        draftTemplateId: 'decision_refund_issued',
+      },
+      {
+        id: 'case_draft',
+        patientEmail: 'sam@example.com',
+        draftedAt: at,
+        draftTemplateId: 'general',
+      },
+    ])
+
+    const unsent = (await render()).querySelector('section[aria-label="Emails not sent"]')
+
+    expect([...(unsent?.querySelectorAll('a') ?? [])].map((a) => a.getAttribute('href'))).toEqual([
+      '/admin/cases/case_unsent',
+    ])
   })
 
   it('lists decided and waiting requests on Activity, without hand-offs or buttons', async () => {

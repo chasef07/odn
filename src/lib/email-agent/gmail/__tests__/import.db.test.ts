@@ -6,7 +6,7 @@ import { claimGmailSend, listCaseGmailSends } from '@/db/gmail-sends'
 import { findSupportCase, listCaseChangeRequests, listCaseMessages } from '@/db/support-cases'
 import { closeCase, flagUndelivered, openSupportCase } from '@/db/support-case-lifecycle'
 import { claimPendingEmails, findSupportEmail } from '@/db/support-email'
-import { instantOf } from '@/lib/dates'
+import { addDays, type DateOnly, instantOf, todayET } from '@/lib/dates'
 import { INTENT_TAGS, type IntentTag } from '@/lib/email-agent/classify'
 import { NO_DETAILS } from '@/lib/email-agent/extract-request'
 import { GmailSendRejected, type GmailClient, type GmailEmail, type GmailReply } from '@/lib/gmail'
@@ -426,6 +426,37 @@ describe('importPendingEmails', () => {
       ['REFUND', 'PENDING'],
     ])
     expect((await findSupportCase(caseId))?.submissionId).not.toBeNull()
+  })
+
+  it('replaces the dates that wait for Jason when the patient corrects them', async () => {
+    const from = PLAYGROUND_PATIENTS.approved.email
+    const now = Date.now()
+    const daysAgo = (days: number) => addDays(todayET(instantOf(new Date(now))), -days)
+    const asks = async (id: string, minutes: number, lastDay: DateOnly) => {
+      models.classifyIntent.mockResolvedValueOnce(verdict('dates_wrong'))
+      if (id === 'd2') models.addsNothing.mockResolvedValueOnce(0.1)
+      models.extractRequest.mockResolvedValueOnce({
+        ...NO_DETAILS,
+        dateChange: 'correction',
+        firstDay: daysAgo(3),
+        lastDay: lastDay,
+      } as never)
+      await receive(
+        email(id, {
+          receivedAt: new Date(now + minutes * 60_000),
+          fromAddress: from,
+          bodyText: `The dates are wrong, it should be ${daysAgo(3)} to ${lastDay}.`,
+        })
+      )
+      await importPendingEmails(deps)
+    }
+    await asks('d1', 1, daysAgo(2))
+    await asks('d2', 2, daysAgo(1))
+
+    const waiting = await listCaseChangeRequests(await caseOf('d1'))
+    expect(waiting.map(({ kind, proposed }) => [kind, proposed])).toEqual([
+      ['DATES', expect.objectContaining({ firstDay: daysAgo(3), lastDay: daysAgo(1) })],
+    ])
   })
 
   it('answers a status question after a team reply, and sends an answer to Jason to him', async () => {

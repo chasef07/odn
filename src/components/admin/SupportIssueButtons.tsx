@@ -1,35 +1,49 @@
 'use client'
 
-import { useState, useTransition, type ReactNode } from 'react'
-import { useRouter } from 'next/navigation'
+import { useState, type ReactNode } from 'react'
 import { Check, HelpCircle, Undo2, X } from 'lucide-react'
 import type { MaybeSubmissionInput } from '@/app/admin/_actions/maybe'
 import {
   resolveIssue,
-  type InlineNoteEdits,
+  tellPatient,
   type ResolveIssueOptions,
+  type SeenOnScreen,
 } from '@/app/admin/changes/actions'
+import { useNotice } from '@/components/admin/inbox/DecisionNotices'
+import { useChart } from '@/components/admin/inbox/ChartEdits'
+import { useDecision } from '@/components/admin/inbox/useDecision'
 import { MaybeReasonDialog } from '@/components/admin/MaybeReasonDialog'
 import { SelectDenialDialog } from '@/components/admin/SelectDenialDialog'
 import { Button } from '@/components/ui/button'
-import { Input } from '@/components/ui/input'
-import { Label } from '@/components/ui/label'
-import { Switch } from '@/components/ui/switch'
 import { Textarea } from '@/components/ui/textarea'
-import { SubmissionStatus, type DenialChoice } from '@/db/types'
 import {
-  daysOff,
+  SubmissionStatus,
+  type ChangeRequestKind,
+  type DenialChoice,
+  type DenialReasonChoice,
+} from '@/db/types'
+import {
+  isNoteIssue,
   type DoctorIssueKind,
   type IssueAction,
   type IssueKind,
 } from '@/lib/email-agent/decisions'
-import type { BeforeAfter } from '@/lib/email-agent/inbox'
-import { inclusiveDayCount, parseDateOnly } from '@/lib/dates'
-import { ABSENCE_REASONS, NOTE_PURPOSES, SYMPTOMS_BY_REASON } from '@/lib/form-constants'
+import { REQUEST_KIND_LABELS } from '@/lib/email-agent/labels'
+import { mentionsRefund } from '@/components/admin/inbox/refund-reason'
+import { wroteSinceText } from '@/components/admin/inbox/wrote-since'
 
 type Choice = { label: string; explains: string }
 
-const CLOSES = 'Then the case closes.'
+function listOf(kinds: ChangeRequestKind[]): string {
+  return kinds.map((kind) => REQUEST_KIND_LABELS[kind]).join(', ')
+}
+
+function afterwards(othersLeft: number, unsure = false): string {
+  if (othersLeft === 0) {
+    return unsure ? 'The case closes once nothing is left open.' : 'Then the case closes.'
+  }
+  return `${othersLeft} other ${othersLeft === 1 ? 'request' : 'requests'} on this case ${othersLeft === 1 ? 'stays' : 'stay'} open.`
+}
 
 const STANDARD_DENY_STATUSES: ReadonlySet<SubmissionStatus> = new Set([
   SubmissionStatus.PENDING_REVIEW,
@@ -37,76 +51,112 @@ const STANDARD_DENY_STATUSES: ReadonlySet<SubmissionStatus> = new Set([
   SubmissionStatus.MANUAL,
 ])
 
-function refundChoice(kind: IssueKind): Choice {
-  const voids = kind === 'refund' ? ', voids the note,' : ''
+function refundChoice(
+  voidsNote: boolean,
+  alreadyRefunded: boolean,
+  alsoSettles: ChangeRequestKind[],
+  closes: string
+): Choice {
+  const siblings =
+    alsoSettles.length > 0 ? ` Also settles on this order: ${listOf(alsoSettles)}.` : ''
+  if (alreadyRefunded) {
+    return {
+      label: 'Tell patient',
+      explains: `This order is already refunded. Refunds nothing more, and sends the patient the refund email in their thread.${siblings} ${closes}`,
+    }
+  }
+  const voids = voidsNote ? ', voids the note,' : ''
   return {
     label: 'Refund',
-    explains: `Refunds the payment through Stripe${voids} and sends the patient one email in their thread. ${CLOSES}`,
+    explains: `Refunds the payment through Stripe${voids} and sends the patient one email in their thread.${siblings} ${closes}`,
   }
 }
 
 function approveChoice(
-  kind: IssueKind,
-  canRefund: boolean,
-  orderStatus: SubmissionStatus | null
+  kind: Exclude<IssueKind, 'refund'>,
+  orderStatus: SubmissionStatus | null,
+  alsoSettles: ChangeRequestKind[],
+  closes: string
 ): Choice | null {
+  const siblings =
+    alsoSettles.length > 0
+      ? ` Also marks as done on this order, if the note now answers it: ${listOf(alsoSettles)}.`
+      : ''
   switch (kind) {
-    case 'refund':
-      return canRefund ? refundChoice(kind) : null
     case 'dates':
     case 'note':
       if (orderStatus === SubmissionStatus.APPROVED) {
         return {
           label: 'Approve',
-          explains: `Saves your note edits, issues and sends the updated note via the normal note email (no extra reply), and closes this case.`,
+          explains: `Saves the chart and sends the updated note in the normal note email.${siblings} ${closes}`,
+        }
+      }
+      if (orderStatus === SubmissionStatus.MANUAL) {
+        return {
+          label: 'Approve',
+          explains: `Saves the chart and marks the Manual order approved. Sends no note and no email. ${closes}`,
         }
       }
       if (orderStatus !== null) {
         return {
           label: 'Approve',
-          explains: `Saves your note edits, approves the order, sends the normal note email (no extra reply), and closes this case.`,
+          explains: `Saves the chart, approves the order and sends the normal note email.${siblings} ${closes}`,
         }
       }
       return {
         label: 'Approve',
-        explains: `Opens a box to write your answer and emails it in the patient's thread. ${CLOSES}`,
+        explains: `Opens a box to write your answer and emails it in the patient's thread. ${closes}`,
       }
     case 'question':
       return {
         label: 'Approve',
-        explains: `Opens a box to write your answer and emails it in the patient's thread. ${CLOSES}`,
+        explains: `Opens a box to write your answer and emails it in the patient's thread. ${closes}`,
       }
     case 'handOff':
       return {
         label: 'Answer the patient',
-        explains: `Emails your answer in the patient's thread. ${CLOSES}`,
+        explains: `Emails your answer in the patient's thread. ${closes}`,
       }
   }
 }
 
-function denyChoice(kind: DoctorIssueKind, usesStandardDeny: boolean): Choice {
+function denyChoice(
+  kind: DoctorIssueKind,
+  usesStandardDeny: boolean,
+  isManual: boolean,
+  alsoSettles: ChangeRequestKind[],
+  closes: string
+): Choice {
+  const siblings =
+    alsoSettles.length > 0 ? ` Also settles on this order: ${listOf(alsoSettles)}.` : ''
+  if (usesStandardDeny && isManual) {
+    return {
+      label: 'Deny',
+      explains: `Marks the Manual order denied, with a reason. No refund and no email.${siblings} ${closes}`,
+    }
+  }
   if (usesStandardDeny) {
     return {
       label: 'Deny',
-      explains: `Opens the standard denial reason picker, refunds the payment, sends the normal denial email (no extra reply), and closes this case.`,
+      explains: `Denies the order with a reason, refunds the payment and sends the normal denial email.${siblings} ${closes}`,
     }
   }
   switch (kind) {
     case 'refund':
       return {
         label: 'Deny',
-        explains: `No refund. Keeps the note valid. Opens an editable decline message before sending. ${CLOSES}`,
+        explains: `No refund. Keeps the note valid. Opens an editable decline message before sending. ${closes}`,
       }
     case 'dates':
     case 'note':
       return {
         label: 'Deny',
-        explains: `No refund. Keeps the current note valid. Opens an editable decline message before sending. ${CLOSES}`,
+        explains: `No refund. Keeps the current note valid. Opens an editable decline message before sending. ${closes}`,
       }
     case 'question':
       return {
         label: 'Deny',
-        explains: `Opens an editable decline message before sending. ${CLOSES}`,
+        explains: `Opens an editable decline message before sending. ${closes}`,
       }
   }
 }
@@ -132,9 +182,15 @@ export function SupportIssueButtons({
   requestId,
   kind,
   orderStatus = null,
-  initialNoteEdits = null,
-  changes = [],
+  seen,
+  sameOrder = [],
+  elsewhere = 0,
+  wroteSince = 0,
   canRefund,
+  alreadyRefunded = false,
+  refundReason = 'Refund (Customer)',
+  refundRecorded = false,
+  needsLook = false,
   orderGuessed = false,
   canAskForInfo,
   askText,
@@ -144,125 +200,165 @@ export function SupportIssueButtons({
   requestId: string
   kind: IssueKind
   orderStatus?: SubmissionStatus | null
-  initialNoteEdits?: InlineNoteEdits | null
-  changes?: BeforeAfter[]
+  seen: SeenOnScreen
+  sameOrder?: ChangeRequestKind[]
+  elsewhere?: number
+  wroteSince?: number
   canRefund: boolean
+  alreadyRefunded?: boolean
+  refundReason?: DenialReasonChoice
+  refundRecorded?: boolean
+  needsLook?: boolean
   orderGuessed?: boolean
   canAskForInfo: boolean
   askText: string
   declineText?: string
   nextHref?: string | null
 }) {
-  const router = useRouter()
-  const [pending, startTransition] = useTransition()
-  const [error, setError] = useState<string | null>(null)
+  const { router, pending, error, setError, run: decide } = useDecision()
+  const chart = useChart()
   const [open, setOpen] = useState<Open>(null)
   const [denialDialogOpen, setDenialDialogOpen] = useState(false)
   const [maybeDialogOpen, setMaybeDialogOpen] = useState(false)
   const [text, setText] = useState('')
-  const [saved, setSaved] = useState<string | null>(null)
-  const [noteEdits, setNoteEdits] = useState<InlineNoteEdits | null>(initialNoteEdits)
+  const [extra, setExtra] = useState('')
+  const [waits, setWaits] = useState(true)
+  const [promised, setPromised] = useState<'approve' | 'written' | null>(null)
+  const notify = useNotice()
 
   const usesStandardDeny =
     kind !== 'refund' && orderStatus !== null && STANDARD_DENY_STATUSES.has(orderStatus)
   const usesStandardMaybe = kind !== 'refund' && orderStatus === SubmissionStatus.PENDING_REVIEW
-  const hasInlineNote = noteEdits !== null && (kind === 'dates' || kind === 'note')
+  const noteEdits = kind === 'dates' || kind === 'note' ? (chart?.edits ?? null) : null
+  const others = sameOrder.length + elsewhere
+  const settledByNote =
+    noteEdits && orderStatus !== SubmissionStatus.MANUAL ? sameOrder.filter(isNoteIssue) : []
+  const settledByRefund = sameOrder.filter((other) => isNoteIssue(other) || other === 'REFUND')
+  const isManual = orderStatus === SubmissionStatus.MANUAL
+  const settledByDeny = !usesStandardDeny
+    ? []
+    : isManual
+      ? sameOrder.filter(isNoteIssue)
+      : settledByRefund
 
   function run(action: IssueAction, message = '', options?: ResolveIssueOptions) {
-    setError(null)
-    startTransition(async () => {
-      const result = await resolveIssue(requestId, action, message, options)
-      if (!result.ok) {
-        setError(result.error)
-        router.refresh()
-        return
+    decide(
+      () => resolveIssue(requestId, action, seen, message, options),
+      (warning) => {
+        setOpen(null)
+        setDenialDialogOpen(false)
+        setMaybeDialogOpen(false)
+        setText('')
+        if (warning !== null) notify({ text: `Decision saved. ${warning}`, nextHref })
+        else if (nextHref) router.push(nextHref)
+        else router.refresh()
       }
-      setOpen(null)
-      setDenialDialogOpen(false)
-      setMaybeDialogOpen(false)
-      setText('')
-      if (result.warning !== null) setSaved(result.warning)
-      else if (nextHref) router.push(nextHref)
-      else router.refresh()
-    })
+    )
   }
 
-  function updateEdit<K extends keyof InlineNoteEdits>(field: K, value: InlineNoteEdits[K]) {
-    setNoteEdits((current) => (current ? { ...current, [field]: value } : current))
+  function tell() {
+    decide(
+      () => tellPatient(requestId, seen, text),
+      () => {
+        setOpen(null)
+        setText('')
+        router.refresh()
+      }
+    )
   }
 
-  function toggleSymptom(symptom: string) {
-    setNoteEdits((current) => {
-      if (!current) return current
-      const existing = current.symptoms ?? []
-      const next = existing.includes(symptom)
-        ? existing.filter((item) => item !== symptom)
-        : [...existing, symptom]
-      return { ...current, symptoms: next }
-    })
+  function promisesRefund(written: string) {
+    return !refundRecorded && written !== askText && mentionsRefund(written)
   }
 
-  const failure = error && (
-    <p role="alert" className="text-destructive text-sm">
-      {error}
-    </p>
+  const approvalMessage = isManual ? '' : extra
+
+  function sendApproval() {
+    if (noteEdits) run('approve', approvalMessage, { noteEdits })
+  }
+
+  function sendWritten() {
+    if (open === 'askInfo' && !waits) tell()
+    else if (open === 'approve' || open === 'askInfo' || open === 'deny') run(open, text)
+  }
+
+  const refund = canRefund
+    ? refundChoice(
+        kind === 'refund' || orderStatus === SubmissionStatus.APPROVED,
+        alreadyRefunded,
+        settledByRefund,
+        afterwards(others - settledByRefund.length)
+      )
+    : null
+
+  const refundWarnings = (
+    <>
+      {wroteSince > 0 && (
+        <p role="alert" className="text-sm font-medium">
+          {wroteSinceText(wroteSince)}
+        </p>
+      )}
+      {orderGuessed && (
+        <p role="alert" className="text-sm font-medium">
+          The agent guessed which order this email is about. Check that this is the right order
+          before you refund it.
+        </p>
+      )}
+    </>
+  )
+  const refundDialog = refund && !alreadyRefunded && (
+    <SelectDenialDialog
+      open={open === 'confirmRefund'}
+      onOpenChange={(opened) => setOpen(opened ? 'confirmRefund' : null)}
+      onConfirm={(denial) => run(kind === 'refund' ? 'approve' : 'refund', '', { denial })}
+      isLoading={pending}
+      error={error}
+      title="Refund?"
+      description={`${refund.explains} It cannot be undone.`}
+      confirmLabel="Yes, refund"
+      defaultReason={refundReason}
+    >
+      {refundWarnings}
+    </SelectDenialDialog>
   )
 
-  if (saved !== null) {
+  if (open === 'confirmRefund' && refund && alreadyRefunded) {
     return (
-      <div
-        role="status"
-        className="flex flex-col gap-2 rounded-md border border-red-300 bg-red-50 p-3"
-      >
-        <p className="text-sm font-medium">Decision saved.</p>
-        <p className="text-sm">{saved}</p>
+      <div className="flex flex-col gap-2 rounded-md border border-red-200 bg-red-50 p-3">
+        <p className="text-sm">{refund.explains}</p>
+        {refundWarnings}
         <div className="flex gap-2">
-          {nextHref && (
-            <Button size="sm" onClick={() => router.push(nextHref)}>
-              Next issue
-            </Button>
-          )}
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              setSaved(null)
-              router.refresh()
-            }}
-          >
-            Show the case now
+          <Button disabled={pending} onClick={() => run('approve')}>
+            Yes, send it
+          </Button>
+          <Button variant="outline" disabled={pending} onClick={() => setOpen(null)}>
+            Cancel
           </Button>
         </div>
       </div>
     )
   }
 
-  const refund = canRefund ? refundChoice(kind) : null
-
-  if (open === 'confirmRefund' && refund) {
+  if (promised) {
     return (
-      <div className="flex flex-col gap-2 rounded-md border border-red-200 bg-red-50 p-3">
-        <p className="text-sm font-medium">{refund.label}?</p>
-        <p className="text-sm">{refund.explains} It cannot be undone.</p>
-        {orderGuessed && (
-          <p role="alert" className="text-sm font-medium">
-            The agent guessed which order this email is about. Check that this is the right order
-            before you refund it.
-          </p>
-        )}
+      <div className="flex flex-col gap-2 rounded-md border border-amber-300 bg-amber-50 p-3">
+        <p role="alert" className="text-sm font-medium">
+          Your message mentions a refund, but no refund is recorded here. Sending this refunds
+          nothing.{refund && ' To refund, go back and choose Refund.'}
+        </p>
         <div className="flex gap-2">
           <Button
-            variant="destructive"
-            disabled={pending}
-            onClick={() => run(kind === 'refund' ? 'approve' : 'refund')}
+            variant="outline"
+            onClick={() => {
+              setPromised(null)
+              if (promised === 'approve') sendApproval()
+              else sendWritten()
+            }}
           >
-            Yes, refund
+            Send without refunding
           </Button>
-          <Button variant="outline" disabled={pending} onClick={() => setOpen(null)}>
-            Cancel
-          </Button>
+          <Button onClick={() => setPromised(null)}>Go back</Button>
         </div>
-        {failure}
       </div>
     )
   }
@@ -295,13 +391,27 @@ export function SupportIssueButtons({
           Mark as handled sends nothing to the patient.
         </p>
         {maybeRefund && <ul>{maybeRefund}</ul>}
-        {failure}
+        {refundDialog}
       </div>
     )
   }
 
-  const approve = approveChoice(kind, canRefund, orderStatus)
-  const deny = denyChoice(kind === 'handOff' ? 'question' : kind, usesStandardDeny)
+  const approve =
+    kind === 'refund'
+      ? refund
+      : approveChoice(
+          kind,
+          orderStatus,
+          settledByNote,
+          afterwards(others - settledByNote.length, settledByNote.length > 0)
+        )
+  const deny = denyChoice(
+    kind === 'handOff' ? 'question' : kind,
+    usesStandardDeny,
+    isManual,
+    settledByDeny,
+    afterwards(others - settledByDeny.length)
+  )
   const maybe = maybeChoice(usesStandardMaybe)
 
   if (open === 'askInfo' || open === 'approve' || open === 'deny') {
@@ -329,6 +439,26 @@ export function SupportIssueButtons({
     return (
       <div className="flex flex-col gap-2">
         <p className="text-sm">{dialog.info}</p>
+        {open === 'askInfo' && (
+          <fieldset className="flex flex-col gap-1 text-sm">
+            <legend className="sr-only">What happens after this message</legend>
+            <label className="flex items-center gap-2">
+              <input type="radio" checked={waits} onChange={() => setWaits(true)} />
+              Wait for their answer
+            </label>
+            <label className="flex items-center gap-2">
+              <input
+                type="radio"
+                checked={!waits}
+                disabled={needsLook}
+                onChange={() => setWaits(false)}
+              />
+              {needsLook
+                ? 'No answer needed: decide the "Needs a look" item on this case first'
+                : 'No answer needed: this request stays here for you to decide'}
+            </label>
+          </fieldset>
+        )}
         <Textarea
           aria-label={dialog.aria}
           value={text}
@@ -340,7 +470,11 @@ export function SupportIssueButtons({
           <Button
             disabled={pending || !text.trim()}
             variant={open === 'deny' ? 'destructive' : 'default'}
-            onClick={() => run(open, text)}
+            onClick={() => {
+              if (!(open === 'deny' && kind === 'refund') && promisesRefund(text)) {
+                setPromised('written')
+              } else sendWritten()
+            }}
           >
             {dialog.submit}
           </Button>
@@ -348,7 +482,6 @@ export function SupportIssueButtons({
             Cancel
           </Button>
         </div>
-        {failure}
       </div>
     )
   }
@@ -358,8 +491,9 @@ export function SupportIssueButtons({
       setOpen('confirmRefund')
       return
     }
-    if (hasInlineNote && noteEdits) {
-      run('approve', '', { noteEdits })
+    if (noteEdits) {
+      if (promisesRefund(approvalMessage)) setPromised('approve')
+      else sendApproval()
       return
     }
     if (kind === 'question' || (kind === 'note' && orderStatus === null)) {
@@ -387,6 +521,7 @@ export function SupportIssueButtons({
       return
     }
     setText(askText)
+    setWaits(true)
     setOpen('askInfo')
   }
 
@@ -398,150 +533,8 @@ export function SupportIssueButtons({
     run('askInfo', '', { maybe: maybeInput })
   }
 
-  const symptomChoices = noteEdits
-    ? [
-        ...new Set([
-          ...(SYMPTOMS_BY_REASON[noteEdits.absenceReason ?? 'Feeling sick'] ??
-            SYMPTOMS_BY_REASON['Feeling sick']),
-          ...(initialNoteEdits?.symptoms ?? []),
-        ]),
-      ]
-    : []
-
-  const first = noteEdits && parseDateOnly(noteEdits.firstDayOff)
-  const last = noteEdits && parseDateOnly(noteEdits.lastDayOff)
-  const dayCount =
-    first && last && last >= first ? ` · ${daysOff(inclusiveDayCount(first, last))}` : ''
-
-  function was(label: string): ReactNode {
-    const change = changes.find((found) => found.label === label && found.before !== found.after)
-    return change && <p className="text-muted-foreground text-xs">Was {change.before}</p>
-  }
-
   return (
     <div className="flex flex-col gap-3">
-      {hasInlineNote && noteEdits && (
-        <section
-          aria-label="Note edits"
-          className="flex flex-col gap-3 rounded-md border border-gray-200 bg-gray-50 p-3"
-        >
-          <p className="text-xs font-semibold tracking-wide text-gray-600 uppercase">
-            Note details{dayCount} (saved when you click Approve)
-          </p>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-            <div className="space-y-1">
-              <Label htmlFor={`first-day-${requestId}`}>First day off</Label>
-              <Input
-                id={`first-day-${requestId}`}
-                type="date"
-                value={noteEdits.firstDayOff}
-                onChange={(event) => updateEdit('firstDayOff', event.target.value)}
-                disabled={pending}
-                className="bg-white"
-              />
-              {was('First day off')}
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor={`last-day-${requestId}`}>Last day off</Label>
-              <Input
-                id={`last-day-${requestId}`}
-                type="date"
-                value={noteEdits.lastDayOff}
-                onChange={(event) => updateEdit('lastDayOff', event.target.value)}
-                disabled={pending}
-                className="bg-white"
-              />
-              {was('Last day off')}
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor={`eval-date-${requestId}`}>Evaluation date</Label>
-              <Input
-                id={`eval-date-${requestId}`}
-                type="date"
-                value={noteEdits.evaluationDate}
-                onChange={(event) => updateEdit('evaluationDate', event.target.value)}
-                disabled={pending}
-                className="bg-white"
-              />
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 sm:items-end">
-            <div className="space-y-1">
-              <Label htmlFor={`diagnosis-${requestId}`}>Diagnosis</Label>
-              <Input
-                id={`diagnosis-${requestId}`}
-                type="text"
-                value={noteEdits.diagnosis}
-                onChange={(event) => updateEdit('diagnosis', event.target.value)}
-                placeholder="Optional diagnosis on the note"
-                disabled={pending}
-                className="bg-white"
-              />
-              {was('Diagnosis')}
-            </div>
-            <div className="flex items-center gap-2 pb-2">
-              <Switch
-                id={`restrictions-${requestId}`}
-                checked={noteEdits.withRestrictions}
-                onCheckedChange={(checked) => updateEdit('withRestrictions', checked)}
-                disabled={pending}
-              />
-              <Label htmlFor={`restrictions-${requestId}`}>Include restrictions</Label>
-            </div>
-          </div>
-
-          {kind === 'note' ? (
-            <SymptomFields
-              requestId={requestId}
-              noteEdits={noteEdits}
-              symptomChoices={symptomChoices}
-              pending={pending}
-              toggleSymptom={toggleSymptom}
-              updateEdit={updateEdit}
-            />
-          ) : (
-            <details className="text-sm">
-              <summary className="cursor-pointer font-medium text-gray-700">
-                Edit symptoms &amp; patient details
-              </summary>
-              <div className="mt-3 flex flex-col gap-3">
-                <SymptomFields
-                  requestId={requestId}
-                  noteEdits={noteEdits}
-                  symptomChoices={symptomChoices}
-                  pending={pending}
-                  toggleSymptom={toggleSymptom}
-                  updateEdit={updateEdit}
-                />
-                <PatientDetailFields
-                  requestId={requestId}
-                  noteEdits={noteEdits}
-                  pending={pending}
-                  updateEdit={updateEdit}
-                />
-              </div>
-            </details>
-          )}
-
-          {kind === 'note' && (
-            <details className="text-sm">
-              <summary className="cursor-pointer font-medium text-gray-700">
-                Edit patient &amp; note details
-              </summary>
-              <div className="mt-3">
-                <PatientDetailFields
-                  requestId={requestId}
-                  noteEdits={noteEdits}
-                  pending={pending}
-                  updateEdit={updateEdit}
-                />
-              </div>
-            </details>
-          )}
-        </section>
-      )}
-
       <ul className="flex flex-col gap-3">
         {approve && (
           <ChoiceRow
@@ -552,13 +545,37 @@ export function SupportIssueButtons({
             onClick={chooseApprove}
           />
         )}
-        <ChoiceRow
-          choice={deny}
-          icon={<X className="h-4 w-4" />}
-          className="bg-red-600 text-white hover:bg-red-700"
-          disabled={pending}
-          onClick={chooseDeny}
-        />
+        {noteEdits && !isManual && (
+          <li>
+            <details>
+              <summary className="cursor-pointer text-sm">
+                {extra.trim()
+                  ? 'Your message goes out with Approve'
+                  : 'Add a message to the patient (optional)'}
+              </summary>
+              <Textarea
+                aria-label="Message with the approval"
+                value={extra}
+                onChange={(event) => setExtra(event.target.value)}
+                disabled={pending}
+                rows={3}
+                className="mt-2 bg-white"
+              />
+              <p className="text-muted-foreground mt-1 text-xs">
+                Approve sends this in their email thread, right after the note email.
+              </p>
+            </details>
+          </li>
+        )}
+        {!alreadyRefunded && (
+          <ChoiceRow
+            choice={deny}
+            icon={<X className="h-4 w-4" />}
+            className="bg-red-600 text-white hover:bg-red-700"
+            disabled={pending}
+            onClick={chooseDeny}
+          />
+        )}
         {canAskForInfo && (
           <ChoiceRow
             choice={maybe}
@@ -570,7 +587,8 @@ export function SupportIssueButtons({
         )}
         {maybeRefund}
       </ul>
-      {failure}
+
+      {refundDialog}
 
       {usesStandardDeny && (
         <SelectDenialDialog
@@ -579,9 +597,9 @@ export function SupportIssueButtons({
           onConfirm={handleDenialConfirm}
           isLoading={pending}
           error={error}
-          title="Deny & Refund Submission"
-          description="Select the denial reason. This will issue a refund, send the normal denial email, and close this support case."
-          confirmLabel="Deny & Refund"
+          title={isManual ? 'Deny Manual order' : 'Deny & Refund Submission'}
+          description={`Select the denial reason. ${deny.explains}`}
+          confirmLabel={isManual ? 'Deny' : 'Deny & Refund'}
         />
       )}
 
@@ -594,151 +612,6 @@ export function SupportIssueButtons({
           error={error}
         />
       )}
-    </div>
-  )
-}
-
-function SymptomFields({
-  requestId,
-  noteEdits,
-  symptomChoices,
-  pending,
-  toggleSymptom,
-  updateEdit,
-}: {
-  requestId: string
-  noteEdits: InlineNoteEdits
-  symptomChoices: string[]
-  pending: boolean
-  toggleSymptom: (symptom: string) => void
-  updateEdit: <K extends keyof InlineNoteEdits>(field: K, value: InlineNoteEdits[K]) => void
-}) {
-  const selected = noteEdits.symptoms ?? []
-  return (
-    <div className="flex flex-col gap-3">
-      <div className="space-y-1">
-        <Label>Symptoms</Label>
-        <div className="flex flex-wrap gap-2">
-          {symptomChoices.map((symptom) => {
-            const active = selected.includes(symptom)
-            return (
-              <label
-                key={symptom}
-                className={`inline-flex cursor-pointer items-center gap-1.5 rounded border px-2 py-1 text-xs ${
-                  active
-                    ? 'border-blue-600 bg-blue-50 text-blue-900'
-                    : 'border-gray-300 bg-white text-gray-700'
-                }`}
-              >
-                <input
-                  type="checkbox"
-                  checked={active}
-                  onChange={() => toggleSymptom(symptom)}
-                  disabled={pending}
-                />
-                {symptom}
-              </label>
-            )
-          })}
-        </div>
-      </div>
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <div className="space-y-1">
-          <Label htmlFor={`other-symptom-${requestId}`}>Other symptom</Label>
-          <Input
-            id={`other-symptom-${requestId}`}
-            type="text"
-            value={noteEdits.otherSymptomText ?? ''}
-            onChange={(event) => updateEdit('otherSymptomText', event.target.value)}
-            placeholder="Optional custom symptom"
-            disabled={pending}
-            className="bg-white"
-          />
-        </div>
-        <div className="space-y-1">
-          <Label htmlFor={`additional-info-${requestId}`}>Additional information</Label>
-          <Input
-            id={`additional-info-${requestId}`}
-            type="text"
-            value={noteEdits.additionalInformation ?? ''}
-            onChange={(event) => updateEdit('additionalInformation', event.target.value)}
-            placeholder="Optional note details"
-            disabled={pending}
-            className="bg-white"
-          />
-        </div>
-      </div>
-    </div>
-  )
-}
-
-function PatientDetailFields({
-  requestId,
-  noteEdits,
-  pending,
-  updateEdit,
-}: {
-  requestId: string
-  noteEdits: InlineNoteEdits
-  pending: boolean
-  updateEdit: <K extends keyof InlineNoteEdits>(field: K, value: InlineNoteEdits[K]) => void
-}) {
-  return (
-    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-      <div className="space-y-1">
-        <Label htmlFor={`first-name-${requestId}`}>Patient first name</Label>
-        <Input
-          id={`first-name-${requestId}`}
-          type="text"
-          value={noteEdits.patientFirstName ?? ''}
-          onChange={(event) => updateEdit('patientFirstName', event.target.value)}
-          disabled={pending}
-          className="bg-white"
-        />
-      </div>
-      <div className="space-y-1">
-        <Label htmlFor={`last-name-${requestId}`}>Patient last name</Label>
-        <Input
-          id={`last-name-${requestId}`}
-          type="text"
-          value={noteEdits.patientLastName ?? ''}
-          onChange={(event) => updateEdit('patientLastName', event.target.value)}
-          disabled={pending}
-          className="bg-white"
-        />
-      </div>
-      <div className="space-y-1">
-        <Label htmlFor={`note-purpose-${requestId}`}>Note purpose</Label>
-        <select
-          id={`note-purpose-${requestId}`}
-          value={noteEdits.notePurpose ?? 'work'}
-          onChange={(event) => updateEdit('notePurpose', event.target.value)}
-          disabled={pending}
-          className="h-9 w-full rounded-md border border-gray-300 bg-white px-2 text-sm"
-        >
-          {Object.entries(NOTE_PURPOSES).map(([key, info]) => (
-            <option key={key} value={key}>
-              {info.label}
-            </option>
-          ))}
-        </select>
-      </div>
-      <div className="space-y-1">
-        <Label htmlFor={`absence-reason-${requestId}`}>Absence reason</Label>
-        <select
-          id={`absence-reason-${requestId}`}
-          value={noteEdits.absenceReason ?? 'Feeling sick'}
-          onChange={(event) => updateEdit('absenceReason', event.target.value)}
-          disabled={pending}
-          className="h-9 w-full rounded-md border border-gray-300 bg-white px-2 text-sm"
-        >
-          {ABSENCE_REASONS.map((reason) => (
-            <option key={reason} value={reason}>
-              {reason}
-            </option>
-          ))}
-        </select>
-      </div>
     </div>
   )
 }
@@ -759,7 +632,7 @@ function ChoiceRow({
   return (
     <li className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
       <Button
-        className={`shrink-0 gap-1 sm:w-72 ${className}`}
+        className={`shrink-0 gap-1 sm:w-28 ${className}`}
         disabled={disabled}
         onClick={onClick}
       >

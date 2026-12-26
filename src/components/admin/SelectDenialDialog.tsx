@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import {
   Dialog,
@@ -31,6 +31,8 @@ interface SelectDenialDialogProps {
   title: string
   description: string
   confirmLabel: string
+  defaultReason?: DenialReasonChoice | null
+  children?: ReactNode
 }
 
 export function SelectDenialDialog({
@@ -42,17 +44,19 @@ export function SelectDenialDialog({
   title,
   description,
   confirmLabel,
+  defaultReason = null,
+  children,
 }: SelectDenialDialogProps) {
-  const [denialReason, setDenialReason] = useState<DenialReasonChoice | null>(null)
+  const [denialReason, setDenialReason] = useState<DenialReasonChoice | null>(defaultReason)
   const [otherReason, setOtherReason] = useState('')
   const missingNote = denialReason === 'Other' && !otherReason.trim()
 
   useEffect(() => {
     if (open) {
-      setDenialReason(null)
+      setDenialReason(defaultReason)
       setOtherReason('')
     }
-  }, [open])
+  }, [open, defaultReason])
 
   const handleConfirm = () => {
     if (!denialReason || missingNote) return
@@ -72,6 +76,8 @@ export function SelectDenialDialog({
             <strong>Error:</strong> {error}
           </div>
         )}
+
+        {children}
 
         <div className="space-y-4 py-4">
           <div className="space-y-2">

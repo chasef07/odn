@@ -622,21 +622,32 @@ describe('a request like one already made', () => {
     })
   })
 
-  it('queues the same refund for a second order', async () => {
-    const made: CaseRequest = {
-      kind: 'REFUND',
-      submissionId: 'c0ffee00-0000-4000-8000-000000000009',
-      proposed: { reason: 'no_longer_needed', details: null },
-      status: 'APPROVED',
+  it.each(['APPROVED', 'PENDING'] as const)(
+    'queues the same refund for a second order while the first is %s',
+    async (status) => {
+      const made: CaseRequest = {
+        kind: 'REFUND',
+        submissionId: 'c0ffee00-0000-4000-8000-000000000009',
+        proposed: { reason: 'no_longer_needed', details: null },
+        status,
+      }
+      const outcome = await run({
+        tag: 'refund',
+        body: 'Please refund this one too, I do not need it.',
+        details: { refundRequest: 'asks', refundReason: 'no_longer_needed' },
+        requests: [made],
+        ...(status === 'PENDING' && {
+          caseState: {
+            status: 'WAITING_DOCTOR' as const,
+            tag: 'refund' as const,
+            lastReply: 'queued_refund' as const,
+          },
+          addsNothing: 0.1,
+        }),
+      })
+      expect(outcome.queue).toMatchObject({ kind: 'REFUND', submissionId: ORDER_ID })
     }
-    const outcome = await run({
-      tag: 'refund',
-      body: 'Please refund this one too, I do not need it.',
-      details: { refundRequest: 'asks', refundReason: 'no_longer_needed' },
-      requests: [made],
-    })
-    expect(outcome.queue).toMatchObject({ kind: 'REFUND', submissionId: ORDER_ID })
-  })
+  )
 })
 
 describe('where is my note', () => {

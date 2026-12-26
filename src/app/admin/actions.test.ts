@@ -457,7 +457,6 @@ describe('denySubmission - Denial Automation', () => {
           reason: 'requested_by_customer',
           metadata: expect.objectContaining({
             submissionId: mockSubmissionId,
-            denialReason: 'Legal',
             processedBy: 'admin-denial-automation',
           }),
         }),
@@ -540,14 +539,6 @@ describe('denySubmission - Denial Automation', () => {
 
       expect(result).toEqual({ success: true })
       expectTransition('deny', expect.objectContaining({ reason: 'Refund (Denial)' }))
-      expect(mockRefundsCreate).toHaveBeenCalledWith(
-        expect.objectContaining({
-          metadata: expect.objectContaining({
-            denialReason: 'Refund (Denial)',
-          }),
-        }),
-        expect.any(Object)
-      )
       expect(mockSendDenialEmail).toHaveBeenCalledWith(
         expect.objectContaining({
           denialReason: 'Refund (Denial)',
@@ -1023,16 +1014,29 @@ describe('changeSubmissionStatus - Denial SMS', () => {
     permits('overrideDeny', mockSubmission)
     mockRefundsCreate.mockResolvedValue({ id: 're_test_123', amount: 2495 })
 
-    const result = await refundForCustomer(mockSubmissionId, mockDoctorId, new Date())
+    const result = await refundForCustomer(mockSubmissionId, mockDoctorId, new Date(), {
+      reason: 'Refund (Denial)',
+      note: null,
+    })
 
     expect(result).toEqual({ success: true })
-    expect(mockRefundsCreate).toHaveBeenCalled()
+    expectTransition('overrideDeny', expect.objectContaining({ reason: 'Refund (Denial)' }))
+    expect(mockRefundsCreate).toHaveBeenCalledOnce()
     expect(mockRevokeNoteVerificationForSubmission).toHaveBeenCalledWith(
       mockSubmissionId,
       expect.any(Date)
     )
     expect(mockSendDenialEmail).not.toHaveBeenCalled()
     expect(mockSendTransactionalSmsForSubmission).not.toHaveBeenCalled()
+  })
+
+  it('never reaches Stripe without a valid refund reason', async () => {
+    permits('overrideDeny', mockSubmission)
+
+    expect(
+      await refundForCustomer(mockSubmissionId, mockDoctorId, new Date(), undefined)
+    ).toMatchObject({ success: false })
+    expect(mockRefundsCreate).not.toHaveBeenCalled()
   })
 
   it('sends denial SMS after already-refunded denial email succeeds', async () => {

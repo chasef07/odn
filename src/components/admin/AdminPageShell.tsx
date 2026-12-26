@@ -5,10 +5,12 @@ import { LogoutButton } from '@/components/admin/LogoutButton'
 export function AdminPageShell({
   email,
   back,
+  wide = false,
   children,
 }: {
   email: string
   back: { href: string; label: string }
+  wide?: boolean
   children: ReactNode
 }) {
   return (
@@ -28,7 +30,7 @@ export function AdminPageShell({
           </div>
         </div>
       </header>
-      <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
+      <main className={`mx-auto px-4 py-8 sm:px-6 lg:px-8 ${wide ? 'max-w-7xl' : 'max-w-5xl'}`}>
         <div className="mb-6">
           <Link href={back.href} className="text-sm text-gray-500 hover:text-gray-700">
             ← {back.label}

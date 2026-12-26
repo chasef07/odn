@@ -1,13 +1,17 @@
 import Link from 'next/link'
+import { redirect } from 'next/navigation'
 import { AdminPageShell } from '@/components/admin/AdminPageShell'
 import { CaseConversation } from '@/components/admin/inbox/CaseConversation'
-import { ChangeRequestCallout } from '@/components/admin/inbox/ChangeRequestCallout'
-import { listSupportIssues, notesFor } from '@/components/admin/inbox/notes'
+import { CaseDecisions } from '@/components/admin/inbox/CaseDecisions'
+import { DecidedRequests } from '@/components/admin/inbox/DecidedRequests'
+import { DecisionNotices } from '@/components/admin/inbox/DecisionNotices'
+import { listCaseIssues, notesFor, ordersOf, type CaseIssues } from '@/components/admin/inbox/notes'
 import { PatientChartSection } from '@/components/admin/inbox/PatientChartSection'
 import { PatientPanel } from '@/components/admin/inbox/PatientPanel'
 import { UnsentDecisionReply } from '@/components/admin/inbox/UnsentDecisionReply'
 import { Button } from '@/components/ui/button'
 import { loadPatientPanel } from '@/db/patient-panel'
+import { listOpenRefundRequests } from '@/db/refund-requests'
 import { isUndecided } from '@/db/support-case-lifecycle'
 import {
   findChangeRequest,
@@ -15,27 +19,53 @@ import {
   listCaseChangeRequests,
   listCaseMessages,
 } from '@/db/support-cases'
+import type { ChangeRequest } from '@/db/types'
 import { requireAdminSession } from '@/lib/admin-session'
-import { REQUEST_KIND_LABELS } from '@/lib/email-agent/labels'
 
 export const dynamic = 'force-dynamic'
 
 const REVIEW_PATH = '/admin/changes/review'
 
+function reviewHref(id: string | undefined): string {
+  return id ? `${REVIEW_PATH}?id=${id}` : REVIEW_PATH
+}
+
+function decidedText(request: ChangeRequest): string {
+  return `${request.summary}: ${request.status.toLowerCase().replace('_', ' ')}${
+    request.decidedBy ? ` by ${request.decidedBy}` : ''
+  }`
+}
+
+async function afterDecision(cases: CaseIssues[], after: string, next: string | undefined) {
+  const decided = await findChangeRequest(after)
+  const same = cases.find((found) => found.caseId === decided?.caseId)
+  const following = cases.find((found) => found.requests.some((request) => request.id === next))
+  return reviewHref((same ?? following)?.requests[0].id)
+}
+
 export default async function ReviewSupportIssuePage({
   searchParams,
 }: {
-  searchParams: Promise<{ id?: string }>
+  searchParams: Promise<{ id?: string; after?: string; next?: string }>
 }) {
   const admin = await requireAdminSession()
-  const { id } = await searchParams
-  const issues = await listSupportIssues()
-  const found = issues.findIndex((issue) => issue.id === id)
-  if (id && found === -1) return decidedIssue(id, issues[0] ?? null, admin.email)
-  const index = Math.max(0, found)
-  const issue = issues.at(index)
+  const { id, after, next: planned } = await searchParams
+  const cases = await listCaseIssues()
+  if (after) redirect(await afterDecision(cases, after, planned))
+  if (!id && cases.length > 0) redirect(reviewHref(cases[0].requests[0].id))
 
-  if (!issue) {
+  const holds = (issue: string) =>
+    cases.findIndex((found) => found.requests.some((request) => request.id === issue))
+  const chosen = id && holds(id) === -1 ? await findChangeRequest(id) : null
+  const found = !id
+    ? 0
+    : holds(id) !== -1
+      ? holds(id)
+      : cases.findIndex((other) => other.caseId === chosen?.caseId)
+  if (id && found === -1) return decidedIssue(id, chosen, cases.at(0)?.requests[0].id, admin.email)
+  const current = cases.at(found)
+
+  if (!current) {
     return (
       <AdminPageShell email={admin.email} back={{ href: '/admin', label: 'Back to Dashboard' }}>
         <div className="rounded-lg border border-gray-200 bg-white py-16 text-center">
@@ -49,76 +79,86 @@ export default async function ReviewSupportIssuePage({
     )
   }
 
-  const next = issues.at(index + 1) ?? (index > 0 ? issues[0] : null)
-  const [notes, messages, supportCase, onCase] = await Promise.all([
-    notesFor([issue]),
-    listCaseMessages(issue.caseId),
-    findSupportCase(issue.caseId),
-    listCaseChangeRequests(issue.caseId),
+  const { caseId } = current
+  const nextId = (cases.at(found + 1) ?? (found > 0 ? cases[0] : null))?.requests[0].id
+  const [supportCase, onCase, messages] = await Promise.all([
+    findSupportCase(caseId),
+    listCaseChangeRequests(caseId),
+    listCaseMessages(caseId),
   ])
-  const note = notes.get(issue.submissionId ?? '') ?? null
-  const latest = messages.findLast((message) => message.direction === 'INBOUND') ?? null
-  const panel = supportCase
-    ? await loadPatientPanel(supportCase.patientEmail, supportCase.submissionId)
-    : null
-  const decided = onCase.filter((other) => !isUndecided(other.status))
+  if (!supportCase) throw new Error(`Support case ${caseId} was not found`)
+  const undecided = onCase.filter((request) => isUndecided(request.status))
+  const [orders, panel] = await Promise.all([
+    notesFor(undecided),
+    loadPatientPanel(supportCase.patientEmail, supportCase.submissionId),
+  ])
+  const [emailed, refunds] = await Promise.all([
+    ordersOf(supportCase, onCase, panel),
+    listOpenRefundRequests(supportCase.patientEmail, [...orders.keys()]),
+  ])
 
   return (
     <AdminPageShell
+      wide
       email={admin.email}
       back={{ href: '/admin/changes', label: 'Back to Customer support issues' }}
     >
-      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-2xl font-bold text-blue-600">
-          Customer support issue {index + 1} of {issues.length}
-        </h1>
-        {next && (
-          <Link href={`${REVIEW_PATH}?id=${next.id}`} className="text-sm underline">
-            Skip to next
-          </Link>
-        )}
-      </div>
-      <div className="mb-6">
-        <ChangeRequestCallout
-          request={issue}
-          note={note}
-          message={latest}
-          nextHref={next ? `${REVIEW_PATH}?id=${next.id}` : REVIEW_PATH}
-        />
-      </div>
-      {supportCase && <UnsentDecisionReply supportCase={supportCase} />}
-      <div className="grid gap-6 lg:grid-cols-[minmax(0,1fr)_20rem]">
-        <div className="flex min-w-0 flex-col gap-6">
-          {note && <PatientChartSection submission={note} />}
-          <CaseConversation
-            title="Rest of the conversation"
-            messages={messages.filter((message) => message !== latest)}
-          />
+      <DecisionNotices key={caseId}>
+        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">
+            <h1 className="text-2xl font-bold text-blue-600">
+              Case {found + 1} of {cases.length}
+            </h1>
+            <p className="text-muted-foreground text-sm break-all">
+              {supportCase.patientEmail}
+              {undecided.length > 1 && ` · ${undecided.length} requests to decide`}
+            </p>
+          </div>
+          {nextId && (
+            <Link href={reviewHref(nextId)} className="text-sm underline">
+              Skip to next case
+            </Link>
+          )}
         </div>
-        {(panel || decided.length > 0) && (
-          <aside className="flex flex-col gap-4">
-            {panel && <PatientPanel panel={panel} caseId={issue.caseId} chartEmail={note?.email} />}
-            {decided.length > 0 && (
-              <section className="rounded-xl border bg-white p-3 text-xs">
-                <p className="mb-1 font-medium">Decided</p>
-                {decided.map((request) => (
-                  <p key={request.id} className="first-letter:uppercase">
-                    {REQUEST_KIND_LABELS[request.kind]}:{' '}
-                    {request.status === 'APPROVED' ? 'approved' : 'declined'}
-                    {request.decidedBy && ` by ${request.decidedBy}`}
-                  </p>
-                ))}
-              </section>
-            )}
-          </aside>
+        {chosen && (
+          <p role="status" className="mb-4 rounded-md border bg-white p-3 text-sm">
+            {isUndecided(chosen.status) ? 'Waiting on the patient' : 'Already decided'}:{' '}
+            {decidedText(chosen)}. This case still has something open.
+          </p>
         )}
-      </div>
+        <UnsentDecisionReply supportCase={supportCase} />
+        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
+          <div className="min-w-0 lg:sticky lg:top-4">
+            <CaseConversation key={caseId} messages={messages} orders={emailed} />
+          </div>
+          <div key={caseId} className="flex min-w-0 flex-col gap-6">
+            <section aria-label="Decisions">
+              <CaseDecisions
+                requests={undecided}
+                orders={orders}
+                messages={messages}
+                panel={panel}
+                refunds={refunds}
+                nextHref={(request) =>
+                  `${REVIEW_PATH}?after=${request.id}${nextId ? `&next=${nextId}` : ''}`
+                }
+              />
+            </section>
+            <PatientPanel panel={panel} caseId={caseId} issueId={undecided[0].id} />
+            <DecidedRequests requests={onCase} />
+          </div>
+        </div>
+      </DecisionNotices>
     </AdminPageShell>
   )
 }
 
-async function decidedIssue(id: string, next: { id: string } | null, email: string) {
-  const request = await findChangeRequest(id)
+async function decidedIssue(
+  id: string,
+  request: ChangeRequest | null,
+  nextId: string | undefined,
+  email: string
+) {
   const [supportCase, onCase, messages, notes] = request
     ? await Promise.all([
         findSupportCase(request.caseId),
@@ -128,52 +168,51 @@ async function decidedIssue(id: string, next: { id: string } | null, email: stri
       ])
     : [null, [], [], new Map()]
   const note = request?.submissionId ? (notes.get(request.submissionId) ?? null) : null
-  const stillOpen = onCase.filter((other) => other.id !== id && isUndecided(other.status))
+  const waiting = onCase.filter((other) => other.id !== id && isUndecided(other.status))
   return (
     <AdminPageShell
+      wide
       email={email}
       back={{ href: '/admin/changes', label: 'Back to Customer support issues' }}
     >
-      <h1 className="mb-2 text-2xl font-bold">
-        {request ? 'This issue is decided' : 'This issue was not found'}
-      </h1>
-      {request && (
+      <DecisionNotices key={request?.caseId}>
+        <h1 className="mb-2 text-2xl font-bold">
+          {!request
+            ? 'This issue was not found'
+            : request.status === 'NEEDS_INFO'
+              ? 'Waiting on the patient'
+              : 'This issue is decided'}
+        </h1>
         <p className="text-muted-foreground mb-4 text-sm">
-          {request.summary}: {request.status.toLowerCase().replace('_', ' ')}
-          {request.decidedBy && ` by ${request.decidedBy}`}
+          {request
+            ? decidedText(request)
+            : 'If the patient corrected their request, the new one is in the list.'}
         </p>
-      )}
-      {supportCase && <UnsentDecisionReply supportCase={supportCase} />}
-      {stillOpen.length > 0 && (
-        <div
-          role="alert"
-          className="mb-4 rounded-md border border-amber-300 bg-amber-50 p-3 text-sm"
-        >
-          <p className="font-medium">Still open on this case</p>
-          <ul className="mt-1 list-disc pl-5">
-            {stillOpen.map((other) => (
-              <li key={other.id}>
-                <Link href={`${REVIEW_PATH}?id=${other.id}`} className="underline">
-                  {other.summary}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-      <div className="mb-6 flex flex-wrap gap-4 text-sm">
-        {next ? (
-          <Link href={`${REVIEW_PATH}?id=${next.id}`} className="underline">
-            Next issue
-          </Link>
-        ) : (
-          <span className="text-muted-foreground">No issues left to decide</span>
+        {supportCase && <UnsentDecisionReply supportCase={supportCase} />}
+        {waiting.length > 0 && (
+          <div className="mb-4 rounded-md border bg-white p-3 text-sm">
+            <p className="font-medium">Waiting on the patient on this case</p>
+            <ul className="mt-1 list-disc pl-5">
+              {waiting.map((other) => (
+                <li key={other.id}>{other.summary}</li>
+              ))}
+            </ul>
+          </div>
         )}
-      </div>
-      <div className="flex flex-col gap-6">
-        {note && <PatientChartSection submission={note} />}
-        <CaseConversation messages={messages} />
-      </div>
+        <div className="mb-6 flex flex-wrap gap-4 text-sm">
+          {nextId ? (
+            <Link href={reviewHref(nextId)} className="underline">
+              Next case
+            </Link>
+          ) : (
+            <span className="text-muted-foreground">No issues left to decide</span>
+          )}
+        </div>
+        <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
+          <CaseConversation messages={messages} orders={note ? [note] : []} />
+          {note && <PatientChartSection submission={note} issueId={id} />}
+        </div>
+      </DecisionNotices>
     </AdminPageShell>
   )
 }
