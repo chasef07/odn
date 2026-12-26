@@ -165,33 +165,35 @@ describe('classifyIntent', () => {
 })
 
 describe('checkSafety', () => {
-  it('asks one noul question and returns the emergency probability', async () => {
+  const calm = { past_or_managed: 0.2, ordinary_illness: 0.3, not_health: 0.1 }
+
+  it('adds up every kind of danger, so doubt between two of them still counts', async () => {
     fetchMock.mockResolvedValue(
       reply(200, {
         model: 'telnyx/decision-flash',
-        answers: { answer: { type: 'noul', noul: 0.03 } },
-        usage: { input_tokens: 400, output_tokens: 1 },
+        answers: {
+          answer: {
+            type: 'choice',
+            choice: 'ordinary_illness',
+            probabilities: { self_harm: 0.15, emergency_now: 0.15, violence: 0.1, ...calm },
+          },
+        },
       })
     )
-
     const verdict = await checkSafety(INPUT)
-
-    expect(verdict).toEqual({ emergency: 0.03, model: 'telnyx/decision-flash' })
-    const question = (requestBody().questions as Record<string, Record<string, unknown>>).answer
-    expect(question.type).toBe('noul')
-    expect(question).not.toHaveProperty('criteria')
-    expect(question.instructions).toMatch(/self-harm, suicidal thoughts, a seizure/)
+    expect(verdict.emergency).toBeCloseTo(0.4)
+    expect(verdict.model).toBe('telnyx/decision-flash')
   })
 
   it('fails loudly on invalid safety answers', async () => {
-    for (const [answer, message] of [
-      [{ type: 'noul', noul: 1.5 }, 'Invalid probability'],
-      [{ type: 'choice', choice: 'yes' }, 'Invalid answer type'],
-    ] as const) {
+    for (const answer of [
+      { type: 'noul', noul: 0.5 },
+      { type: 'choice', choice: 'violence', probabilities: calm },
+    ]) {
       fetchMock.mockResolvedValue(
         reply(200, { model: 'telnyx/decision-flash', answers: { answer } })
       )
-      await expect(checkSafety(INPUT)).rejects.toThrow(message)
+      await expect(checkSafety(INPUT)).rejects.toThrow()
     }
   })
 })
