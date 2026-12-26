@@ -16,6 +16,7 @@ const MENTIONS_REFUND: TemplateId[] = [
   'ask_refund_reason',
   'queued_refund',
   'queued_refund_duplicate',
+  'queued_refund_resent',
   'refund_already_started',
   'request_declined',
   'employer_feedback',
@@ -30,7 +31,11 @@ const CONFIDENTIAL =
 const SIGNATURE_EN = `Thank you,\nThe OnlineDoctorNote.com Team\nhello@onlinedoctornote.com\n917-300-8543\n\n${CONFIDENTIAL}`
 const SIGNATURE_ES = `Gracias,\nEl equipo de OnlineDoctorNote.com\nhello@onlinedoctornote.com\n917-300-8543\n\n${CONFIDENTIAL}`
 
-const REFUND_VOIDS_NOTE: TemplateId[] = ['queued_refund', 'queued_refund_duplicate']
+const REFUND_VOIDS_NOTE: TemplateId[] = [
+  'queued_refund',
+  'queued_refund_duplicate',
+  'queued_refund_resent',
+]
 
 function render(id: TemplateId): string {
   return renderTemplate(id, {
@@ -39,6 +44,9 @@ function render(id: TemplateId): string {
     which: 'end',
     submittedOn: 'D',
     firstDay: 'D',
+    lastDay: 'D',
+    limit: '3 days',
+    asked: '5 days',
     reason: 'R',
     answer: 'A',
     reference: '#A1B2C3D4',
@@ -69,7 +77,8 @@ describe('templates', () => {
   it('enforces refund-void notice and zero banned or unbacked claims across every template', () => {
     for (const id of Object.keys(TEMPLATES) as TemplateId[]) {
       const text = render(id)
-      if (id !== 'note_resent') expect(text, id).not.toMatch(/resent|sent you/i)
+      if (id !== 'note_resent' && id !== 'queued_refund_resent')
+        expect(text, id).not.toMatch(/resent|sent you/i)
       if (!MENTIONS_REFUND.includes(id)) expect(text, id).not.toMatch(/refund|money back/i)
       for (const phrase of BANNED_PROMISES) expect(text, id).not.toMatch(phrase)
     }

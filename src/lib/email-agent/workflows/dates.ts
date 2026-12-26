@@ -33,7 +33,8 @@ export async function runDates(
     details.aboutIssueDate === true ||
     (details.aboutIssueDate === null &&
       NAMES_ISSUE_DATE.test(`${email.subject}\n${email.bodyText}`))
-  if (issueDate && (tag === 'issue_or_eval_date' || !asked)) {
+  const namesDaysOff = details.lastDay !== null && details.lastDay !== details.firstDay
+  if (issueDate && (!asked || (tag === 'issue_or_eval_date' && !namesDaysOff))) {
     const result = await runReplyOnly('issue_or_eval_date', email, deps)
     return {
       ...result,
@@ -53,6 +54,14 @@ export async function runDates(
     const reason = 'issue_or_eval_date, but the message names neither that date nor new dates'
     const handed = handToTeam('dates_wrong', email, submission, details, reason)
     return { ...handed, workflow: { tag, by }, extracted, submissionId }
+  }
+  if (issueDate && namesNoteDays(details, submission)) {
+    return {
+      ...replyOnly('cannot_modify'),
+      workflow: { tag: 'issue_or_eval_date', by: 'dates' },
+      extracted,
+      submissionId,
+    }
   }
   const { firstDay } = details
   if (firstDay !== null && daysBeforeSubmission(firstDay, submission) > PAST_DAYS_LIMIT) {
@@ -82,6 +91,16 @@ export async function runDates(
     extracted,
     submissionId,
   }
+}
+
+function namesNoteDays(
+  { firstDay, lastDay }: Pick<RequestDetails, 'firstDay' | 'lastDay'>,
+  submission: EmailAgentSubmission
+): boolean {
+  const note = noteDays(submission)
+  return (
+    (firstDay === null || firstDay === note.first) && (lastDay === null || lastDay === note.last)
+  )
 }
 
 function onlyLonger(

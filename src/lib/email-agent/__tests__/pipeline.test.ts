@@ -1248,15 +1248,17 @@ describe('processEmail: APPROVED', () => {
     expect(outcome.reply?.templateId).toBe('note_resent')
   })
 
-  it('takes a refund for a note that never arrived down the note-status path', async () => {
+  it('resends a note that never arrived and queues the refund with the reason', async () => {
     const deps = fakeDeps({ intent: verdict('refund', 0.9), rows: { email: [submission()] } })
     deps.extractRequest.mockResolvedValue({ ...NO_DETAILS, refundReason: 'other' })
     const gate = { ...GATE, enabled: [...GATE.enabled, 'refund' as const] }
     const bodyText = "I'd like a refund. I paid but I never received my doctor's note."
     const outcome = await processEmail({ ...EMAIL, bodyText }, deps, { ...live, gate })
-    expect(outcome.workflow).toEqual({ tag: 'note_status', by: 'rule' })
-    expect(outcome.reply?.templateId).toBe('note_resent')
-    expect(outcome.queue).toBeNull()
+    expect(outcome.reply?.templateId).toBe('queued_refund_resent')
+    expect(outcome.queue).toMatchObject({
+      kind: 'REFUND',
+      proposed: { reason: 'other', details: 'The note never arrived.' },
+    })
   })
 
   it('resends with the active verification in live mode and then replies', async () => {

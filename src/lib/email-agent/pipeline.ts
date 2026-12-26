@@ -60,7 +60,7 @@ import {
 } from './workflows/note-status'
 import { runWrongEmail } from './workflows/wrong-email'
 import { REPLY_EFFECT, repliesThat } from './reply-effects'
-import { isQueueTag, runQueueRequest } from './workflows/queue'
+import { isQueueTag, mentionsRefund, runQueueRequest, wantsRefund } from './workflows/queue'
 import { NO_RESTRICTIONS, runReplyOnly, writeFromKnowledge } from './workflows/reply-only'
 import { REISSUE_TAGS, isReissueTag, runReissue } from './workflows/reissue'
 
@@ -94,6 +94,8 @@ export { ADDS_NOTHING_THRESHOLD } from './workflows/note-status'
 
 export const NOTE_NOT_RECEIVED =
   /\b(never|not|didn't|did not|haven't|have not|hasn't|has not)( yet)? (received|receive|gotten|got|get) (my|the|a|any)( doctor'?s)? note\b|\bnote (never|has not|hasn't|did not|didn't) (arrived?|come|came)\b/i
+
+const NOTE_RESENT: readonly (string | null)[] = ['note_resent', 'queued_refund_resent']
 
 const SEND_THE_NOTE = /\bsend me (my|the) (doctor'?s? )?note\b/i
 
@@ -330,6 +332,17 @@ const REFUND_OFFERS: readonly TemplateId[] = [
   'offer_note_help',
 ]
 
+async function firstRefundRequest(email: InboundEmail, deps: WorkflowDeps): Promise<boolean> {
+  const here = (email.requests ?? []).some(
+    (made) => made.kind === 'REFUND' && (made.status === 'PENDING' || made.status === 'NEEDS_INFO')
+  )
+  const elsewhere = (email.snapshot?.openCases ?? []).some((open) =>
+    open.openRequests.some((request) => request.kind === 'REFUND')
+  )
+  if (here || elsewhere || !mentionsRefund(email)) return false
+  return wantsRefund(await deps.extractRequest(email))
+}
+
 function addsNoRequest(email: InboundEmail, { kind, submissionId }: QueueRequest): boolean {
   if (kind === 'REVIEW') return true
   return (
@@ -478,6 +491,11 @@ async function decide(
     }
   }
   if (routed.kind === 'pending') {
+    if (await firstRefundRequest(email, deps)) {
+      const workflow: Workflow = { tag: 'refund', by: 'rule' }
+      const mode = await actingMode(workflow.tag, opts)
+      return { ...classified, ...(await runWorkflow(workflow, 'refund', email, deps, mode)) }
+    }
     const pending = { ...classified, workflow: routed.workflow, extracted: null, actions: [] }
     if ((await deps.addsNothing(email)) >= ADDS_NOTHING_THRESHOLD) {
       return { ...pending, reply: renderTemplate('request_pending'), toJason: null }
@@ -545,6 +563,35 @@ async function ownNewAddress(email: InboundEmail, deps: WorkflowDeps): Promise<E
   return isNew ? change : null
 }
 
+async function resendAndRefund(
+  resent: Ran,
+  workflow: Workflow,
+  email: InboundEmail,
+  identity: NoteStatusExtraction,
+  details: RequestDetails,
+  deps: WorkflowDeps
+): Promise<Ran> {
+  if (resent.workflow?.tag === 'wrong_email') return resent
+  const wanted: RequestDetails = {
+    ...details,
+    refundRequest: 'insists',
+    refundReason: details.refundReason ?? 'other',
+    refundDetails: details.refundDetails ?? 'The note never arrived.',
+  }
+  const refund = await runQueueRequest('refund', email, identity, wanted, deps)
+  const extracted = { ...identity, ...wanted }
+  if (!refund.queue || resent.reply?.templateId !== 'note_resent') {
+    return { workflow, extracted, ...refund, actions: resent.actions }
+  }
+  return {
+    workflow,
+    extracted,
+    ...refund,
+    actions: resent.actions,
+    reply: renderTemplate('queued_refund_resent', resent.reply.slots),
+  }
+}
+
 async function neverArrived(
   email: InboundEmail,
   identity: NoteStatusExtraction,
@@ -556,7 +603,8 @@ async function neverArrived(
   const eitherOne = refundRequest === 'not_asking' && SEND_THE_NOTE.test(email.bodyText)
   if (!NOTE_NOT_RECEIVED.test(email.bodyText) && !eitherOne) return false
   if (requestOpen(email.snapshot)) return false
-  if ((email.history ?? []).some((message) => message.templateId === 'note_resent')) return false
+  if ((email.history ?? []).some((message) => NOTE_RESENT.includes(message.templateId ?? null)))
+    return false
   const verification = await verifySender(email, identity, deps, 'refund')
   return verification.verified && verification.submission.status === SubmissionStatus.APPROVED
 }
@@ -668,11 +716,12 @@ async function runTag(
   if (isQueueTag(tag)) {
     const identity = await deps.extract(email)
     const details = await deps.extractRequest(email)
-    const status =
-      asksStatusInstead(email, modelTag, details) ||
-      (tag === 'refund' && (await neverArrived(email, identity, details, deps)))
-    if (status) {
-      return runStatus({ tag: 'note_status', by: 'rule' }, email, identity, deps, mode)
+    const missingNote = tag === 'refund' && (await neverArrived(email, identity, details, deps))
+    if (missingNote || asksStatusInstead(email, modelTag, details)) {
+      const status: Workflow = { tag: 'note_status', by: 'rule' }
+      const ran = await runStatus(status, email, identity, deps, mode)
+      if (!missingNote || details.refundRequest === 'not_asking') return ran
+      return resendAndRefund(ran, workflow, email, identity, details, deps)
     }
     const result = await runQueueRequest(tag, email, identity, details, deps)
     return { workflow, extracted: { ...identity, ...details }, ...result }

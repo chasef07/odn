@@ -249,8 +249,9 @@ describe('playground conversations with fake models', () => {
     expect(recorded).toHaveLength(1)
   })
 
-  it('never promises a refund in any reply of a refund scenario', async () => {
-    for (const conversation of CONVERSATIONS.filter((c) => c.tag === 'refund')) {
+  it.each(CONVERSATIONS.filter((c) => c.tag === 'refund').map((c) => [c.id, c] as const))(
+    'never promises a refund in any reply of %s',
+    async (_id, conversation) => {
       const run = await runConversation(conversation, { adminId, modelsFor: fakeModels })
       expect(run.pass).toBe(true)
       for (const turn of run.turns) {
@@ -259,7 +260,7 @@ describe('playground conversations with fake models', () => {
         for (const banned of BANNED_PROMISES) expect(text).not.toMatch(banned)
       }
     }
-  })
+  )
 
   it('records the knowledge gap on the case it was asked in', async () => {
     const conversation = CONVERSATIONS.find((c) => c.id === 'general-question-knowledge-gap')!
