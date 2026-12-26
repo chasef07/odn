@@ -20,6 +20,7 @@ import type {
   WorkflowDeps,
   WorkflowResult,
 } from './types'
+import { guessOrder } from './workflows/match-order'
 import {
   declinesRefund,
   mentionedRefundBefore,
@@ -102,8 +103,19 @@ function ordersWaiting({ requests, snapshot }: InboundEmail): (string | null)[] 
   return open.filter(({ kind }) => kind === 'REFUND').map((made) => made.submissionId ?? null)
 }
 
-function refundHandled(email: InboundEmail, { reply, submissionId }: Settled): boolean {
+function chargedTwice({ refundReason, newestAsksRefund }: RequestDetails): boolean {
+  return refundReason === 'duplicate_charge' && newestAsksRefund !== false
+}
+
+function refundHandled(
+  email: InboundEmail,
+  { reply, submissionId: matched }: Settled,
+  details: RequestDetails
+): boolean {
   if (reply?.templateId === 'refund_already_started') return true
+  const guess = matched ? null : guessOrder(email.snapshot?.orders ?? [], email, 'refund')
+  const submissionId = matched ?? (guess?.sure ? guess.order.id : null)
+  if (!submissionId && chargedTwice(details)) return ordersWaiting(email).includes(null)
   return ordersWaiting(email).some(
     (order) => order === null || !submissionId || order === submissionId
   )
@@ -214,18 +226,18 @@ export async function keepRefund(
 }
 
 function asksRefund(email: InboundEmail, decided: Settled, details: RequestDetails): boolean {
-  const { refundRequest, refundReason } = details
+  const { refundRequest } = details
   if (declinesRefund(email, details) || refundRequest === 'not_asking') return false
   if (wantsRefund(details)) return true
   if (refundRequest === null && surelyRefund(decided)) return true
-  const chargedTwice = refundReason === 'duplicate_charge' && details.newestAsksRefund !== false
-  if (refundRequest === null && !chargedTwice) return false
+  const doubleCharge = chargedTwice(details)
+  if (refundRequest === null && !doubleCharge) return false
   const answered = (email.requests ?? []).some(({ kind, proposed }) =>
     isRefund({ kind, proposed: Object(proposed) })
   )
   return (
     !answered &&
-    (chargedTwice || mentionsRefund(email) || answersRefundQuestion(email, decided.queue))
+    (doubleCharge || mentionsRefund(email) || answersRefundQuestion(email, decided.queue))
   )
 }
 
@@ -276,14 +288,14 @@ async function settle(
   repliesHeld: boolean
 ): Promise<Settled> {
   const { queue: item, reply, submissionId } = decided
-  const handled = refundHandled(email, decided)
+  if (item && declinesRefund(email, details)) {
+    return { ...decided, queue: noted(item, REFUND_WITHDRAWN_NOTE) }
+  }
+  const handled = refundHandled(email, decided, details)
   if (handled && !wantsOtherOrder(email, details, submissionId)) return decided
   if (!asksRefund(email, decided, details)) {
-    if (item && declinesRefund(email, details)) {
-      return { ...decided, queue: noted(item, REFUND_WITHDRAWN_NOTE) }
-    }
     const refused = reply !== null && REFUSALS.includes(reply.templateId)
-    const reachesPatient = !item && !refused && !repliesHeld
+    const reachesPatient = !item && !refused && !(repliesHeld && reply)
     if (handled || reachesPatient || !wantsRefundOtherwise(email, details)) return decided
     return {
       ...decided,
