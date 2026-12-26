@@ -66,6 +66,7 @@ import { changeSubmissionStatus } from '@/app/admin/_actions/change-status'
 import { denySubmission } from '@/app/admin/_actions/deny'
 import { markAsManual, maybeSubmission } from '@/app/admin/_actions/maybe'
 import {
+  finishPendingRefund,
   refundForCustomer,
   settleRefundReservation,
   type ActionResult,
@@ -282,6 +283,74 @@ describe('a failed refund restores the prior status', () => {
       success: false,
     })
     expect(mockSendApprovalEmail).not.toHaveBeenCalled()
+    expect(await reload(pending.id)).toEqual(reserved)
+  })
+
+  it.each([
+    ['went through at Stripe without sending it again', true],
+    ['never reached Stripe by sending it again', false],
+  ])('finishes a refund that %s, and voids the note', async (_case, wentThrough) => {
+    const pending = await seedPending()
+    expect(await approveSubmission(pending.id)).toEqual({ success: true })
+    mockRefundsCreate.mockImplementationOnce(async () => {
+      if (wentThrough) {
+        stripeRefunds.push({
+          id: 're_first',
+          amount: 2495,
+          status: 'succeeded',
+          payment_intent: pending.stripePaymentIntentId,
+          metadata: {},
+        })
+      }
+      throw stripeError('StripeAPIError', 'An unknown error occurred')
+    })
+    const reason = { reason: 'Refund (Customer)', note: null } as const
+    expect(await refundForCustomer(pending.id, adminId, new Date(), reason)).toMatchObject({
+      success: false,
+    })
+    expect(await activeNotes(pending.id)).toBe(1)
+
+    mockRefundsList.mockRejectedValueOnce(new Error('socket hang up'))
+    const reserved = await reload(pending.id)
+    expect(await finishPendingRefund(reserved, new Date())).toMatchObject({ success: false })
+    expect(await reload(pending.id)).toEqual(reserved)
+
+    mockRefundsCreate.mockResolvedValueOnce({ id: 're_second', amount: 2495 })
+    expect(await finishPendingRefund(reserved, new Date())).toEqual({ success: true })
+
+    expect(mockRefundsCreate).toHaveBeenCalledTimes(wentThrough ? 1 : 2)
+    if (!wentThrough) expect(mockRefundsCreate.mock.calls[1]).toHaveLength(1)
+    expect(await reload(pending.id)).toMatchObject({
+      status: SubmissionStatus.DENIED,
+      stripeRefundId: wentThrough ? 're_first' : 're_second',
+    })
+    expect(await activeNotes(pending.id)).toBe(0)
+    expect(mockSendDenialEmail).not.toHaveBeenCalled()
+  })
+})
+
+describe('finishing a refund when Stripe shows no full refund', () => {
+  it.each([
+    ['part of the payment was refunded', 500, 'succeeded'],
+    ['the refund failed', 2495, 'failed'],
+  ])('sends and records nothing when %s', async (_case, amount, status) => {
+    const pending = await seedPending()
+    mockRefundsCreate.mockRejectedValueOnce(new Error('socket hang up'))
+    await denySubmission(pending.id, { reason: 'Legal', note: null })
+    const reserved = await reload(pending.id)
+    stripeRefunds.push({
+      id: 're_other',
+      amount,
+      status,
+      payment_intent: pending.stripePaymentIntentId,
+      metadata: {},
+    })
+
+    expect(await finishPendingRefund(reserved, new Date())).toEqual({
+      success: false,
+      error: expect.stringContaining('re_other'),
+    })
+    expect(mockRefundsCreate).toHaveBeenCalledTimes(1)
     expect(await reload(pending.id)).toEqual(reserved)
   })
 })
