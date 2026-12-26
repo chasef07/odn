@@ -449,6 +449,8 @@ describe('an email that gets no such line', () => {
     await receive('m1', 'It is about my order')
     await jasonWrites('t1', 'Please wait for our email.')
     await receive('m2', 'Thank you so much!')
+    await receive('m4', 'Thank youSent from my iPhone')
+    await receive('m5', 'thank you\n\nSent from Yahoo Mail for iPhone')
     models.checkSafety.mockRejectedValue(new Error('model timeout'))
     await store('m3', 'Thanks\n\nSent from my iPhone')
     for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) await importPendingEmails(deps)

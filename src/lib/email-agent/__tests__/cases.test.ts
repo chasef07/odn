@@ -632,6 +632,12 @@ describe('handleCaseMessage: live', () => {
         ['Yes, confirmed. Thank you', true],
         ['Ok, thank you so much!', false],
         ['No problem, thanks', false],
+        ['Thank you\n\nSent from Yahoo Mail for iPhone', false],
+        ['Thank youSent from my iPhone', false],
+        ['Muchas gracias\n\nEnviado desde mi iPhone', false],
+        ['Thanks\nSent from my T-Mobile 5G Device', false],
+        ['Thank you, sent from work for four days', true],
+        ['Thanks, sent from my doctor', true],
         ['Sí, gracias', true],
         ['Ok, go ahead, thank you', true],
       ])('after a question from Jason, "%s" reaches him: %s', async (bodyText, reaches) => {
