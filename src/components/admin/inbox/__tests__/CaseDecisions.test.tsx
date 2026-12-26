@@ -269,6 +269,7 @@ describe('deciding a case beside its chart', () => {
     await user.click(screen.getByRole('button', { name: 'Yes, send it' }))
 
     expect(actions.resolveIssue.mock.calls[0].slice(0, 2)).toEqual(['refund', 'approve'])
+    await waitFor(() => expect(router.push).toHaveBeenCalledExactlyOnceWith('/next?after=refund'))
   })
 
   it('starts a different request fresh, and keeps saying why the last one was refused', async () => {
