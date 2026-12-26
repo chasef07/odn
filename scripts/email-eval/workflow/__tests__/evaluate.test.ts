@@ -193,7 +193,7 @@ describe('runScenario', () => {
       { kind: 'real', deps: fake },
       counted
     )
-    expect(counted).toEqual({ checkSafety: 1, classifyIntent: 1, extract: 1, extractRequest: 0 })
+    expect(counted).toEqual({ checkSafety: 1, classifyIntent: 1, extract: 1, extractRequest: 1 })
   })
 })
 

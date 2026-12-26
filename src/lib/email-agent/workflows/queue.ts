@@ -92,7 +92,7 @@ export async function runQueueRequest(
   return { ...runQueueRequestFor(tag, email, submission, answered), submissionId: submission.id }
 }
 
-export function withDeclinedRefund(email: InboundEmail, details: RequestDetails): RequestDetails {
+function withDeclinedRefund(email: InboundEmail, details: RequestDetails): RequestDetails {
   return declinesRefund(email) ? { ...details, refundRequest: 'not_asking' } : details
 }
 
@@ -456,8 +456,6 @@ const MAX_ANSWER_QUOTE = 2000
 export const ASKS_REFUND =
   /\b(refund|money back|reimburse|reembols|return my money|devolv\w*\s+(?:(?:mi|el)\s+)?dinero|devuelv\w*\s+(?:(?:mi|el)\s+)?dinero)/i
 
-const MAY_ASK_REFUND = /\bmy money\b|\bcancel|\bdinero\b/i
-
 const DECLINES_REFUND =
   /(?:\bnot|n['’]?t|\bnever|\bno longer)\s+(?:ask|want|need|request|look)(?:ing)?(?:\s+for)?(?:\s+(?:a|an|the|my|any))?\s+(?:refund|money back)\b|\bno\s+(?:quiero|necesito|pido|estoy pidiendo)\s+(?:(?:un|el|mi|ning[uú]n)\s+)?reembolso\b/i
 
@@ -520,22 +518,7 @@ function declinedNextStep(request: Request): ChangeStep | null {
 }
 
 export function declinesRefund(email: InboundEmail): boolean {
-  return DECLINES_REFUND.test(email.bodyText) && !mayAskRefund(email)
-}
-
-export function mayAskRefund(email: InboundEmail): boolean {
-  const firstMessage = (email.history ?? []).every((message) => message.from !== 'patient')
-  return (
-    mentionsRefund(email) ||
-    MAY_ASK_REFUND.test(email.bodyText) ||
-    (firstMessage && ASKS_REFUND.test(email.subject))
-  )
-}
-
-export function mentionedRefundBefore(email: InboundEmail): boolean {
-  return (email.history ?? []).some(
-    ({ from, text }) => from === 'patient' && ASKS_REFUND.test(text.replace(DECLINES_REFUND, ''))
-  )
+  return DECLINES_REFUND.test(email.bodyText) && !mentionsRefund(email)
 }
 
 export function mentionsRefund(email: InboundEmail): boolean {

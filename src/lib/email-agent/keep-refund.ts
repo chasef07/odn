@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises'
 import {
   PATIENT_WROTE_AGAIN_REASON,
   REFUND_ASKED_NOTE,
@@ -19,17 +20,13 @@ import type {
   WorkflowDeps,
   WorkflowResult,
 } from './types'
-import {
-  declinesRefund,
-  mayAskRefund,
-  mentionedRefundBefore,
-  mentionsRefund,
-  runQueueRequest,
-  wantsRefund,
-  withDeclinedRefund,
-} from './workflows/queue'
+import { declinesRefund, mentionsRefund, runQueueRequest, wantsRefund } from './workflows/queue'
 
 export const REFUND_ASKED_REASON = 'patient asked for a refund'
+
+const REFUND_UNREAD = 'may ask for a refund, the agent could not check'
+
+export const READ_REFUND_MS = 30_000
 
 const REFUND_TAGS: readonly IntentTag[] = ['refund', 'employer_declined']
 
@@ -79,7 +76,7 @@ export function withNote(item: QueueRequest, note: string | null): QueueRequest 
   return note === null ? item : { ...item, summary: `${item.summary}. ${note}` }
 }
 
-function isRefund({ kind, proposed }: QueueRequest): boolean {
+function isRefund({ kind, proposed }: Pick<QueueRequest, 'kind' | 'proposed'>): boolean {
   return kind === 'REFUND' || proposed.reason === 'duplicate_charge'
 }
 
@@ -91,20 +88,27 @@ function surelyRefund({ intent, gate }: Settled): boolean {
   return intent?.tag === 'refund' && gate?.pass === true
 }
 
-function refundWaitsHere({ requests }: InboundEmail, submissionId?: string | null): boolean {
-  return (requests ?? []).some(
-    (made) =>
-      made.kind === 'REFUND' &&
-      (made.status === 'PENDING' || made.status === 'NEEDS_INFO') &&
-      (!made.submissionId || !submissionId || made.submissionId === submissionId)
+function ordersWaiting({ requests, snapshot }: InboundEmail): (string | null)[] {
+  const open = [
+    ...(requests ?? []).filter(({ status }) => status === 'PENDING' || status === 'NEEDS_INFO'),
+    ...(snapshot?.openCases ?? []).flatMap((found) => found.openRequests),
+  ]
+  return open.filter(({ kind }) => kind === 'REFUND').map((made) => made.submissionId ?? null)
+}
+
+function refundHandled(email: InboundEmail, { reply, submissionId }: Settled): boolean {
+  if (reply && REFUND_DONE.includes(reply.templateId)) return true
+  const oneOrder = (email.snapshot?.orders ?? []).length <= 1
+  return ordersWaiting(email).some(
+    (order) => order === null || order === submissionId || (!submissionId && oneOrder)
   )
 }
 
-function refundOpen(email: InboundEmail, submissionId?: string | null): boolean {
-  const elsewhere = (email.snapshot?.openCases ?? []).some((open) =>
-    open.openRequests.some((request) => request.kind === 'REFUND')
+function hasOtherOrder(email: InboundEmail, submissionId?: string): boolean {
+  const waiting = ordersWaiting(email)
+  return (email.snapshot?.orders ?? []).some(
+    ({ id, refundedAt }) => id !== submissionId && refundedAt === null && !waiting.includes(id)
   )
-  return elsewhere || refundWaitsHere(email, submissionId)
 }
 
 function answersRefundQuestion({ caseState }: InboundEmail, item: QueueRequest | null): boolean {
@@ -121,8 +125,12 @@ function detailsIn(extracted: Outcome['extracted']): RequestDetails | null {
     : null
 }
 
-function handledByRefundWorkflow(email: InboundEmail, { reply, workflow }: Settled): boolean {
+function handledByRefundWorkflow(
+  email: InboundEmail,
+  { reply, workflow, submissionId }: Settled
+): boolean {
   if (!reply || !workflow || !REFUND_TAGS.includes(workflow.tag)) return false
+  if (REFUND_DONE.includes(reply.templateId)) return !hasOtherOrder(email, submissionId)
   if (workflow.tag === 'refund' && REPLY_EFFECT[reply.templateId] === 'resolves') return true
   const jasonDecides = (email.requests ?? []).some((made) => made.status === 'PENDING')
   return REPLY_EFFECT[reply.templateId] === 'asks' && !jasonDecides
@@ -141,6 +149,23 @@ export async function refundAtOnce(
   return runQueueRequest('refund', email, await deps.extract(email), asked, deps)
 }
 
+export async function within<T>(ms: number, work: Promise<T>): Promise<T> {
+  const timer = new AbortController()
+  const limit = sleep(ms, undefined, { signal: timer.signal }).then(() => {
+    throw new Error('timed out')
+  })
+  try {
+    return await Promise.race([work, limit])
+  } finally {
+    timer.abort()
+  }
+}
+
+function failed(what: string, error: unknown): null {
+  logger.error(`[EMAIL_AGENT] ${what} failed:`, error instanceof Error ? error.name : 'unknown')
+  return null
+}
+
 export async function keepRefund(
   email: InboundEmail,
   decided: Settled,
@@ -148,7 +173,7 @@ export async function keepRefund(
   asReview: AsReview
 ): Promise<Settled> {
   const { queue: item } = decided
-  if (item?.kind === 'REFUND' && refundWaitsHere(email, item.submissionId)) {
+  if (item?.kind === 'REFUND' && ordersWaiting(email).includes(item.submissionId)) {
     const answering = (email.requests ?? []).some((made) => made.status === 'NEEDS_INFO')
     return {
       ...decided,
@@ -157,54 +182,46 @@ export async function keepRefund(
       reply: answering ? null : renderTemplate('queued_while_reviewing'),
     }
   }
-  if (item && isRefund(item)) return decided
-  if (refundOpen(email, decided.submissionId) || handledByRefundWorkflow(email, decided))
-    return decided
-  if (item && declinesRefund(email)) {
-    return { ...decided, queue: noted(item, REFUND_WITHDRAWN_NOTE) }
-  }
-  const known = detailsIn(decided.extracted)
-  const mayAsk =
-    mayAskRefund(email) ||
-    (mentionedRefundBefore(email) && item !== null && known !== null) ||
-    decided.intent?.tag === 'refund' ||
-    answersRefundQuestion(email, item) ||
-    known?.newestAsksRefund === true ||
-    (item !== null && known !== null && wantsRefund(known))
-  if (!mayAsk) return decided
-  try {
-    const read = withDeclinedRefund(email, known ?? (await deps.extractRequest(email)))
-    return await settle(email, decided, read, deps, asReview)
-  } catch (error) {
-    logger.error(
-      '[EMAIL_AGENT] Checking for a refund request failed:',
-      error instanceof Error ? error.name : 'unknown'
-    )
-    const unread = item ?? asReview('may ask for a refund, the agent could not check')
-    return { ...decided, queue: noted(unread, REFUND_MENTIONED_NOTE) }
+  if ((item && isRefund(item)) || handledByRefundWorkflow(email, decided)) return decided
+  const details =
+    detailsIn(decided.extracted) ??
+    (await within(READ_REFUND_MS, deps.extractRequest(email, 'refund')).catch((error) =>
+      failed('Reading a refund request', error)
+    ))
+  if (details) return settle(email, decided, details, deps, asReview)
+  const unread = withNote(item ?? asReview(REFUND_UNREAD), 'The agent could not check for a refund')
+  return {
+    ...decided,
+    queue: mentionsRefund(email) ? noted(unread, REFUND_MENTIONED_NOTE) : unread,
   }
 }
 
-function conditionStands(email: InboundEmail, { refundRequest }: RequestDetails): boolean {
-  const decidedYet = (email.requests ?? []).length > 0
-  const helpTaken = email.caseState?.tag != null && REFUND_TAGS.includes(email.caseState.tag)
+function asksRefund(email: InboundEmail, decided: Settled, details: RequestDetails): boolean {
+  const { refundRequest, refundReason } = details
+  if (declinesRefund(email) || refundRequest === 'not_asking') return false
+  if (wantsRefund(details)) return true
+  if (refundRequest === null && surelyRefund(decided)) return true
+  const chargedTwice = refundReason === 'duplicate_charge'
+  if (refundRequest === null && !chargedTwice) return false
+  const answered = (email.requests ?? []).some(({ kind, proposed }) =>
+    isRefund({ kind, proposed: Object(proposed) })
+  )
   return (
-    refundRequest === 'not_asking' &&
-    !decidedYet &&
-    !helpTaken &&
-    !WHY_REFUND.some((id) => hasSent(email, id)) &&
-    mentionedRefundBefore(email)
+    !answered &&
+    (chargedTwice || mentionsRefund(email) || answersRefundQuestion(email, decided.queue))
   )
 }
 
-function stillUnanswered(
-  email: InboundEmail,
-  { refundRequest }: RequestDetails,
-  item: QueueRequest | null
-): boolean {
-  if (refundRequest !== 'asks' && refundRequest !== 'insists') return false
-  if ((email.requests ?? []).some((made) => made.kind === 'REFUND')) return false
-  return mentionsRefund(email) || answersRefundQuestion(email, item)
+function wantsRefundOtherwise(email: InboundEmail, { refundRequest }: RequestDetails): boolean {
+  if (mentionsRefund(email)) return true
+  const helpTaken = email.caseState?.tag != null && REFUND_TAGS.includes(email.caseState.tag)
+  return (
+    refundRequest === 'not_asking' &&
+    !declinesRefund(email) &&
+    !helpTaken &&
+    (email.requests ?? []).length === 0 &&
+    !WHY_REFUND.some((id) => hasSent(email, id))
+  )
 }
 
 function withRefund(
@@ -239,39 +256,43 @@ async function settle(
   deps: WorkflowDeps,
   asReview: AsReview
 ): Promise<Settled> {
-  const { queue: item, reply } = decided
-  const mentioned = mentionsRefund(email) || (item !== null && conditionStands(email, details))
-  const taggedRefund = surelyRefund(decided) && details.refundRequest === null
-  if (!wantsRefund(details) && !taggedRefund && !stillUnanswered(email, details, item)) {
-    if (!mentioned) return decided
+  const { queue: item, reply, submissionId } = decided
+  const handled = refundHandled(email, decided)
+  if (handled && !hasOtherOrder(email, submissionId)) return decided
+  if (!asksRefund(email, decided, details)) {
+    if (item && declinesRefund(email)) {
+      return { ...decided, queue: noted(item, REFUND_WITHDRAWN_NOTE) }
+    }
     const refused = reply !== null && REFUSALS.includes(reply.templateId)
-    if (!item && !refused) return decided
+    if (handled || (!item && !refused) || !wantsRefundOtherwise(email, details)) return decided
     return {
       ...decided,
       queue: noted(item ?? asReview('patient mentions a refund'), REFUND_MENTIONED_NOTE),
     }
   }
   const failedStatus =
-    item?.kind === 'REVIEW' &&
-    decided.workflow?.tag === 'note_status' &&
-    decided.submissionId !== undefined
+    item?.kind === 'REVIEW' && decided.workflow?.tag === 'note_status' && submissionId !== undefined
   if (item && item.reason !== PATIENT_WROTE_AGAIN_REASON && !failedStatus) {
     return { ...decided, queue: noted(item, REFUND_ASKED_NOTE) }
   }
   const orderUnclear = reply !== null && WHICH_ORDER.includes(reply.templateId)
-  if (!orderUnclear) {
-    const refund = await refundAtOnce(email, details, deps)
-    const sameOrder = !decided.submissionId || decided.submissionId === refund.submissionId
-    if (refund.queue && isRefund(refund.queue) && sameOrder) {
+  if (!handled && !orderUnclear && ordersWaiting(email).length === 0) {
+    const refund = await refundAtOnce(email, details, deps).catch((error) =>
+      failed('Queueing a refund request', error)
+    )
+    const sameOrder = !submissionId || submissionId === refund?.submissionId
+    if (refund?.queue && isRefund(refund.queue) && sameOrder) {
       const queue = failedStatus
         ? withNote(refund.queue, `Note status: ${item.reason}`)
         : refund.queue
       return withRefund(decided, details, refund, queue)
     }
-    if (refund.reply && REFUND_DONE.includes(refund.reply.templateId)) return decided
+    const done = refund?.reply && REFUND_DONE.includes(refund.reply.templateId)
+    if (done && !hasOtherOrder(email, refund.submissionId)) return decided
   }
   return {
     ...decided,
+    reply: reply && REFUND_DONE.includes(reply.templateId) ? null : reply,
     queue: noted(item ?? asReview(REFUND_ASKED_REASON), REFUND_ASKED_NOTE),
   }
 }
