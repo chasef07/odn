@@ -1,12 +1,16 @@
 import { PATIENT_WROTE_AGAIN_REASON } from '@/db/support-case-lifecycle'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { knowledgeFakes, reissueFakes } from './reissue-fakes'
+import type { SnapshotOrder } from '@/db/patient-snapshot'
+import { knowledgeFakes, noCorrection, reissueFakes } from './reissue-fakes'
 import type { SupportCase, SupportCaseMessage } from '@/db/types'
-import { instantOf, parseInstant, type Instant } from '@/lib/dates'
+import { instantOf, parseInstant, type DateOnly, type Instant } from '@/lib/dates'
 import { INTENT_TAGS, type GateConfig, type IntentTag } from '@/lib/email-agent/classify'
 import {
   AGENT_SENDER,
+  PATIENT_ANSWERED_TEAM_REASON,
   RECORDED_SENDER,
+  answersTeam,
+  asksPatient,
   caseStep,
   draftsReply,
   handleCaseMessage,
@@ -18,12 +22,14 @@ import {
 import { NO_DETAILS } from '../extract-request'
 import { renderTemplate, withAfterHoursNotice, type TemplateId } from '../templates'
 import { patientMessagesAfter, timesSent } from '../workflows/queue'
+import type { CorrectionSubmission } from '../workflows/reissue'
 import type { Outcome, WorkflowDeps } from '../types'
 
 const db = vi.hoisted(() => ({
   findSupportCase: vi.fn(),
   listCaseMessages: vi.fn(),
   listCaseChangeRequests: vi.fn(),
+  listEarlierCases: vi.fn(),
   recordCaseTurn: vi.fn(),
   recordKnowledgeGap: vi.fn(),
   agentPause: vi.fn(),
@@ -33,6 +39,7 @@ vi.mock('@/db/support-cases', () => ({
   findSupportCase: db.findSupportCase,
   listCaseMessages: db.listCaseMessages,
   listCaseChangeRequests: db.listCaseChangeRequests,
+  listEarlierCases: db.listEarlierCases,
 }))
 
 vi.mock('@/db/support-case-lifecycle', async (importOriginal) => ({
@@ -191,11 +198,42 @@ const RECORDED = {
   move: { kind: 'moved' },
 }
 
+const APPROVED_NOTE: CorrectionSubmission = {
+  id: '914645e0-0000-4000-8000-000000000001',
+  recipient: 'myself',
+  patientFirstName: 'Pat',
+  patientLastName: 'Exampell',
+  patientDateOfBirth: new Date('1990-01-01T00:00:00.000Z'),
+  guardianFirstName: null,
+  guardianLastName: null,
+  notePurpose: 'work',
+}
+
+const MAYBE_ORDER: SnapshotOrder = {
+  id: '914645e0-0000-4000-8000-000000000001',
+  email: SENDER,
+  status: 'MAYBE',
+  createdAt: at('2026-12-05T15:00:00.000Z'),
+  notePurpose: 'work',
+  state: 'CA',
+  firstDayOff: new Date('2026-12-05T00:00:00.000Z'),
+  lastDayOff: new Date('2026-12-09T00:00:00.000Z'),
+  reviewedAt: null,
+  maybeReason: 'DATES_EXCEED_ALLOWED_RANGE',
+  maybeApprovedDays: 2,
+  maybeEmailSentAt: at('2026-12-06T15:00:00.000Z'),
+  approvalEmailSentAt: null,
+  denialReason: null,
+  denialEmailSentAt: null,
+  refundedAt: null,
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   db.findSupportCase.mockResolvedValue(CASE)
   db.listCaseMessages.mockResolvedValue(EARLIER)
   db.listCaseChangeRequests.mockResolvedValue([])
+  db.listEarlierCases.mockResolvedValue([])
   db.recordCaseTurn.mockResolvedValue(RECORDED)
   db.agentPause.mockResolvedValue(null)
 })
@@ -373,6 +411,7 @@ describe('handleCaseMessage: history', () => {
         requests: [
           {
             kind: 'REFUND',
+            submissionId: null,
             proposed: { reason: 'duplicate_charge', details: null },
             status: 'APPROVED',
           },
@@ -426,6 +465,7 @@ describe('handleCaseMessage: live', () => {
         draft: false,
         reopen: true,
         answers: true,
+        submissionId: null,
       }
     )
     expect(turn).toMatchObject({ ok: true, caseId: CASE.id, recorded: RECORDED })
@@ -458,6 +498,7 @@ describe('handleCaseMessage: live', () => {
         draft: false,
         reopen: true,
         answers: true,
+        submissionId: null,
       }
     )
     expect(turn).toMatchObject({ ok: true, caseId: CASE.id })
@@ -508,29 +549,141 @@ describe('handleCaseMessage: live', () => {
       expect(db.recordCaseTurn.mock.calls.at(-1)?.[1].draft).toBe(true)
     })
 
-    it('drafts replies once the team has written or taken over the case', async () => {
-      expect(await draftFor({}, { ...CASE, status: 'NEEDS_HUMAN' })).toBe(true)
+    it('drafts replies on a case the team has taken over, and acts on nothing there', async () => {
+      const taken = { ...CASE, status: 'NEEDS_HUMAN' as const }
+      expect(await draftFor({}, taken)).toBe(true)
 
-      db.listCaseMessages.mockResolvedValue([
-        stored({
-          id: 'm0',
-          direction: 'OUTBOUND',
-          from: 'Jason (OnlineDoctorNote)',
-          body: 'Written by Jason.',
-          writtenBy: 'doc@example.com',
-        }),
-        ...EARLIER,
-      ])
-      expect(await draftFor()).toBe(true)
+      const deps = resending()
+      await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'live', gate: GATE })
+      expect(deps.resendNote).not.toHaveBeenCalled()
       expect(db.recordCaseTurn.mock.calls.at(-1)?.[1]).toMatchObject({
-        request: {
-          kind: 'REVIEW',
-          submissionId: null,
-          proposed: {},
-          summary: MESSAGE.subject,
-          reason: 'agent reply held for review',
-        },
-        step: 'awaitDoctor',
+        draft: true,
+        request: { kind: 'REVIEW', reason: 'agent reply held for review' },
+      })
+    })
+
+    describe('after a person on the team wrote', () => {
+      const MAYBE_ID = '914645e0-0000-4000-8000-000000000001'
+
+      function wrote(body: string, change: Partial<SupportCaseMessage> = {}) {
+        db.findSupportCase.mockResolvedValue({ ...CASE, status: 'OPEN' })
+        db.listCaseMessages.mockResolvedValue([
+          stored({ id: 'm1' }),
+          stored({
+            id: 'jason',
+            direction: 'OUTBOUND',
+            from: 'Jason (OnlineDoctorNote)',
+            writtenBy: 'doc@example.com',
+            sentAt: at('2026-12-07T14:30:00.000Z'),
+            body,
+            ...change,
+          }),
+        ])
+      }
+
+      async function turn(deps = resending()) {
+        await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'live', gate: GATE })
+        return db.recordCaseTurn.mock.calls.at(-1)?.[1]
+      }
+
+      it('answers a status question and resends the note when Jason asked nothing', async () => {
+        wrote('Hi, Jason here. Your note went out this morning.')
+        const deps = resending()
+
+        const recorded = await turn(deps)
+
+        expect(deps.resendNote).toHaveBeenCalledOnce()
+        expect(recorded).toMatchObject({
+          draft: false,
+          request: null,
+          submissionId: MAYBE_ID,
+          reply: { templateId: 'note_resent' },
+        })
+      })
+
+      it.each([
+        ['his own message', {}],
+        [
+          'his typed answer to a request',
+          { from: AGENT_SENDER, writtenBy: null, templateId: 'decision_doctor_answer' },
+        ],
+        ['an agent draft he edited', { from: AGENT_SENDER, templateId: 'kb_answer' }],
+      ])('holds the reply and queues the answer when %s asked something', async (_name, change) => {
+        wrote('Please send the name of your clinic.', change)
+        const deps = resending()
+
+        const recorded = await turn(deps)
+
+        expect(deps.resendNote).not.toHaveBeenCalled()
+        expect(recorded).toMatchObject({
+          draft: true,
+          reopen: true,
+          step: 'awaitDoctor',
+          request: {
+            kind: 'REVIEW',
+            submissionId: MAYBE_ID,
+            summary: MESSAGE.subject,
+            reason: PATIENT_ANSWERED_TEAM_REASON,
+          },
+        })
+      })
+
+      it.each([
+        ['Yes, confirmed. Thank you', true],
+        ['Ok, thank you so much!', false],
+        ['No problem, thanks', false],
+        ['Sí, gracias', true],
+        ['Ok, go ahead, thank you', true],
+      ])('after a question from Jason, "%s" reaches him: %s', async (bodyText, reaches) => {
+        wrote('Please confirm you want the refund.')
+        const deps = resending()
+        deps.acknowledgesOnly.mockResolvedValue(0.99)
+
+        await handleCaseMessage(CASE.id, { ...MESSAGE, bodyText }, deps, {
+          mode: 'live',
+          gate: GATE,
+        })
+        expect(db.recordCaseTurn.mock.calls.at(-1)?.[1]).toMatchObject({
+          reopen: reaches,
+          reply: null,
+          request: reaches ? { kind: 'REVIEW', reason: PATIENT_ANSWERED_TEAM_REASON } : null,
+        })
+      })
+
+      it('sends the emergency reply even when Jason asked something', async () => {
+        wrote('What are your symptoms?')
+        const deps = {
+          ...resending(),
+          checkSafety: vi.fn(async () => ({ emergency: 0.99, model: 'm' })),
+        }
+        expect(await turn(deps)).toMatchObject({ draft: false, request: { reason: 'emergency' } })
+      })
+
+      it.each([
+        ['change_dob', false],
+        ['change_purpose', false],
+        ['name_correction', true],
+      ] as const)('%s runs by itself: %s', async (tag, runs) => {
+        wrote('Hi, Jason here. Your note went out this morning.')
+        const deps = {
+          ...resending(),
+          classifyIntent: vi.fn(async () => verdict(tag)),
+          extractCorrection: vi.fn(async () => ({
+            ...noCorrection(),
+            newDateOfBirth: '1991-01-01' as DateOnly,
+            newPurpose: 'school' as const,
+            correctedLastName: 'Exampel',
+          })),
+          getSubmission: vi.fn(async () => APPROVED_NOTE),
+        }
+        await handleCaseMessage(CASE.id, MESSAGE, deps, {
+          mode: 'live',
+          gate: { ...GATE, enabled: [tag] },
+        })
+        const recorded = db.recordCaseTurn.mock.calls.at(-1)?.[1]
+        expect(deps.reissueNote).toHaveBeenCalledTimes(runs ? 1 : 0)
+        expect(recorded.draft).toBe(!runs)
+        expect(recorded.request?.kind ?? null).toBe(runs ? null : 'REVIEW')
       })
     })
 
@@ -789,7 +942,7 @@ describe('caseStep and draftsReply', () => {
   })
 
   it('sends every confident reply, and drafts only what is unsure or handed off', () => {
-    const run = { paused: false, humanReplied: false }
+    const run = { paused: false, teamAsked: false }
     expect(draftsReply(sent('queued_dates', { queue }), null, true, run)).toBe(false)
     expect(
       draftsReply(
@@ -839,16 +992,133 @@ describe('caseStep and draftsReply', () => {
     ).toBe(true)
   })
 
-  it('drafts everything while paused or after a team reply, but sends an emergency after a team reply', () => {
+  it('drafts everything while paused or when a person asked, but sends an emergency when a person asked', () => {
     const emergency = sent('emergency', { toJason: { reason: 'emergency' } })
-    const paused = { paused: true, humanReplied: false }
-    const human = { paused: false, humanReplied: true }
+    const paused = { paused: true, teamAsked: false }
+    const asked = { paused: false, teamAsked: true }
     expect(draftsReply(sent('note_resent'), null, true, paused)).toBe(true)
     expect(draftsReply(emergency, null, true, paused)).toBe(true)
-    expect(draftsReply(sent('note_resent'), null, true, human)).toBe(true)
-    expect(draftsReply(emergency, null, true, human)).toBe(false)
+    expect(draftsReply(sent('note_resent'), null, true, asked)).toBe(true)
+    expect(draftsReply(emergency, null, true, asked)).toBe(false)
     expect(draftsReply(sent('note_resent'), null, false, paused)).toBe(true)
     expect(draftsReply({ ...sent('note_resent'), reply: null }, null, true, paused)).toBe(false)
+  })
+})
+
+describe('answersTeam', () => {
+  const ask = (change: Partial<SupportCaseMessage> = {}) =>
+    stored({
+      direction: 'OUTBOUND',
+      from: 'Jason (OnlineDoctorNote)',
+      body: 'Which days do you need?',
+      sentAt: at('2026-12-07T14:30:00.000Z'),
+      ...change,
+    })
+  const received = at(MESSAGE.receivedAt)
+
+  it('is the first message after a person asked', () => {
+    expect(answersTeam([stored({}), ask()], [], received)).toBe(true)
+    expect(answersTeam([stored({}), ask(), ask({ body: 'Thank you.' })], [], received)).toBe(true)
+    expect(answersTeam([], [], received)).toBe(false)
+    expect(answersTeam([stored({})], [], received)).toBe(false)
+    expect(answersTeam(EARLIER, [], received)).toBe(false)
+  })
+
+  it('is not a message that crossed the question', () => {
+    const crossed = ask({ sentAt: at('2026-12-07T15:01:00.000Z') })
+    expect(answersTeam([stored({}), crossed], [], received)).toBe(false)
+  })
+
+  it('keeps later messages with Jason only while an item waits on him', () => {
+    const thread = [ask(), stored({ sentAt: at('2026-12-07T14:40:00.000Z') })]
+    expect(answersTeam(thread, [{ status: 'PENDING' }], received)).toBe(true)
+    expect(answersTeam(thread, [{ status: 'APPROVED' }], received)).toBe(false)
+  })
+
+  it('leaves the answer to a question the agent can follow up on to the agent', () => {
+    for (const templateId of ['decision_needs_info', 'ask_reference']) {
+      expect(answersTeam([ask({ from: AGENT_SENDER, templateId })], [], received)).toBe(false)
+    }
+  })
+})
+
+describe('asksPatient', () => {
+  it.each([
+    'Which days do you need?',
+    'Please send the form as a PDF.',
+    'We just need the name of your clinic.',
+    'Let me know which day works.',
+    'Hi Pat. Send me a copy of the letter',
+    'You will need to confirm the dates first.',
+    'Let us know if you want the refund.',
+    'Please reply with more details about your symptoms.',
+    'Let us know if you have any fever or other symptoms.',
+    'Let me know if you need anything else, and what day did symptoms start?',
+    'What dates do you want on the note',
+    'Once I have your employer name I can finish the note.',
+    'We are waiting on your date of birth.',
+    'Envíe su fecha de nacimiento.',
+  ])('reads a request, question mark or not: %s', (text) => {
+    expect(asksPatient(text)).toBe(true)
+  })
+
+  it.each([
+    'Your note was sent this morning.',
+    'We will send your note today.',
+    'Your refund went out. Please let us know if you have any other questions.',
+    'All set! Feel free to reach out if you need anything else.',
+    'Your note is attached. If you have any questions, please let us know.',
+  ])('reads a statement as no request: %s', (text) => {
+    expect(asksPatient(text)).toBe(false)
+  })
+})
+
+describe('what the agent knows about the patient', () => {
+  it('reads the Maybe email and an earlier case as history, and names the last order email', async () => {
+    const deps = fakeDeps()
+    deps.loadSnapshot.mockResolvedValue({ email: SENDER, orders: [MAYBE_ORDER], openCases: [] })
+    db.listEarlierCases.mockResolvedValue([
+      { ...CASE, id: 'case_0', status: 'CLOSED', createdAt: at('2026-12-02T15:00:00.000Z') },
+    ])
+    db.listCaseMessages.mockImplementation(async (id: string) =>
+      id === 'case_0'
+        ? [
+            stored({
+              body: 'I feel awful, order #914645E0',
+              outcome: { workflow: { tag: 'refund' }, reply: { templateId: 'queued_refund' } },
+            }),
+            stored({ direction: 'OUTBOUND', from: AGENT_SENDER, templateId: 'queued_refund' }),
+          ]
+        : EARLIER
+    )
+    db.listCaseChangeRequests.mockImplementation(async (id: string) =>
+      id === 'case_0' ? [{ kind: 'REFUND', status: 'DECLINED', proposed: {} }] : []
+    )
+
+    await handleCaseMessage(CASE.id, MESSAGE, deps, { mode: 'live', gate: GATE })
+
+    const [input] = deps.classifyIntent.mock.calls[0] as unknown as [
+      { lastSystemEmail: string | null; messages: { from: string; text: string }[] },
+    ]
+    expect(input.lastSystemEmail).toBe('maybe')
+    expect(input.messages.map(({ from, text }) => [from, text])).toEqual([
+      [
+        'us',
+        '[Our record, not a message: another email conversation with this patient, closed. Topic: Refund. Requests: refund declined. Our last reply: refund request passed to the doctor.]',
+      ],
+      ['us', expect.stringContaining('up to 2 consecutive days')],
+      ...HISTORY.map(({ from, text }) => [from, text]),
+      ['patient', `Subject: ${MESSAGE.subject}\n\n${MESSAGE.bodyText}`],
+    ])
+    expect(deps.loadSnapshot).toHaveBeenCalledOnce()
+    expect(db.listEarlierCases).toHaveBeenCalledWith({
+      patientEmail: SENDER,
+      exceptCaseId: CASE.id,
+      channel: 'EMAIL',
+      since: at('2026-11-07T15:00:00.000Z'),
+      before: at(MESSAGE.receivedAt),
+      limit: 3,
+    })
   })
 })
 

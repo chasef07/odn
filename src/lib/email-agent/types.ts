@@ -30,6 +30,7 @@ export type HistoryMessage = {
 
 export type CaseRequest = {
   kind: QueueRequest['kind']
+  submissionId?: string | null
   proposed: unknown
   status: 'PENDING' | 'NEEDS_INFO' | 'APPROVED' | 'DECLINED'
 }

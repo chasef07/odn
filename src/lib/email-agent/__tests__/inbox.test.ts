@@ -141,6 +141,20 @@ describe('handOffLabel', () => {
   it('maps hand-off reasons to human-readable labels', () => {
     const cases = [
       ['emergency', 'Emergency'],
+      [
+        'import failed 3 times: extract: No output generated.',
+        'The agent could not read this email',
+      ],
+      [
+        'the import stopped part way; check the case before replying',
+        'The agent stopped part way: check what was sent',
+      ],
+      ['unauthenticated sender: dmarc=fail', 'Sender not verified'],
+      [
+        'a@example.com wrote on a thread that belongs to another patient',
+        'Someone else wrote on this thread',
+      ],
+      ['reply not delivered: Not sent', "The agent's reply was not delivered"],
       ['knowledge gap', 'Not in knowledge base'],
       ['knowledge base cannot answer', 'Not in knowledge base'],
       [

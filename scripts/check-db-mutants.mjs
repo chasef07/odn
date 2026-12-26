@@ -71,13 +71,6 @@ const EQUIVALENT = [
   },
   {
     module: 'support-case-lifecycle',
-    function: 'requests',
-    mutation: 'add PENDING to status list: [NEEDS_INFO]',
-    reason:
-      'answered writes PENDING with decided_by and decided_at null, which a PENDING request already holds: every decision that leaves PENDING sets them, and only answered returns to PENDING.',
-  },
-  {
-    module: 'support-case-lifecycle',
     function: 'decideChangeRequest',
     mutation: 'drop WHERE: id = (SELECT case_id FROM change_requests WHERE id = ${requestId}) FOR',
     reason: CASE_LOCK_ONLY,

@@ -9,6 +9,7 @@ import {
   type ChangeRequestStatus,
   type ReplacedDraft,
   type SupportCase,
+  type SupportCaseChannel,
   type SupportCaseMessage,
 } from './types'
 
@@ -88,5 +89,24 @@ export async function listOpenCasesForSubmission(submissionId: string): Promise<
       sql`submission_id = ${submissionId}`,
       sql`status <> ${SUPPORT_CASE_STATUS.CLOSED}`
     )} ORDER BY created_at`
+  )
+}
+
+export async function listEarlierCases(input: {
+  patientEmail: string
+  exceptCaseId: string | null
+  channel: SupportCaseChannel
+  since: Date
+  before: Date
+  limit: number
+}): Promise<SupportCase[]> {
+  return db.rows(
+    sql`SELECT ${selectAll(supportCases)} FROM support_cases WHERE ${and(
+      sql`patient_email = ${input.patientEmail}`,
+      sql`id IS DISTINCT FROM ${input.exceptCaseId}`,
+      sql`channel = ${input.channel}`,
+      sql`created_at >= ${input.since}`,
+      sql`created_at < ${input.before}`
+    )} ORDER BY created_at DESC LIMIT ${input.limit}`
   )
 }
