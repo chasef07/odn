@@ -296,9 +296,8 @@ async function handOff(
       !emergency &&
       (await keepRefund(email, { ...settled, queue: item }, deps, asReview))),
   }
-  const newRefund = decided.queue?.kind === 'REFUND' && item?.kind !== 'REFUND'
-  const queue =
-    newRefund && decided.queue ? await withNewAddress(decided.queue, email, deps) : decided.queue
+  const newRefund = item?.kind !== 'REFUND' && decided.queue?.kind === 'REFUND'
+  const queue = newRefund ? await withNewAddressIfRead(decided.queue, email, deps) : decided.queue
   return {
     ...decided,
     queue,
@@ -714,6 +713,23 @@ async function runWorkflow(
   const ran = await runTag(workflow, modelTag, email, deps, mode)
   if (!ran.queue || ran.workflow?.tag === 'wrong_email') return ran
   return { ...ran, queue: await withNewAddress(ran.queue, email, deps) }
+}
+
+async function withNewAddressIfRead(
+  item: QueueRequest | null,
+  email: InboundEmail,
+  deps: WorkflowDeps
+): Promise<QueueRequest | null> {
+  if (!item) return null
+  try {
+    return await withNewAddress(item, email, deps)
+  } catch (error) {
+    logger.error(
+      '[EMAIL_AGENT] Reading a new address beside a refund failed:',
+      error instanceof Error ? error.name : 'unknown'
+    )
+    return withNote(item, 'The message names another email address, the agent could not read it')
+  }
 }
 
 async function withNewAddress(

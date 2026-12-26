@@ -6,6 +6,7 @@ import {
 } from '@/db/support-case-lifecycle'
 import { logger } from '@/lib/logger'
 import type { IntentTag } from './classify'
+import { hasSent } from './communicate'
 import { TAG_LABELS } from './labels'
 import { NO_DETAILS, type RequestDetails } from './extract-request'
 import { REPLY_EFFECT } from './reply-effects'
@@ -45,13 +46,12 @@ const WHICH_ORDER: readonly TemplateId[] = [
   'reference_not_found',
 ]
 
-const REFUND_QUESTIONS: readonly TemplateId[] = [
+const WHY_REFUND: readonly TemplateId[] = [
   'ask_refund_reason',
   'employer_feedback',
   'school_feedback',
   'offer_note_help',
   'refund_confirm_void',
-  ...WHICH_ORDER,
 ]
 
 const REFUSALS: readonly TemplateId[] = [
@@ -79,6 +79,10 @@ export function withNote(item: QueueRequest, note: string | null): QueueRequest 
   return note === null ? item : { ...item, summary: `${item.summary}. ${note}` }
 }
 
+function isRefund({ kind, proposed }: QueueRequest): boolean {
+  return kind === 'REFUND' || proposed.reason === 'duplicate_charge'
+}
+
 function noted(item: QueueRequest, note: string): QueueRequest {
   return { ...item, summary: `${item.summary}; ${note}` }
 }
@@ -103,9 +107,12 @@ function refundOpen(email: InboundEmail, submissionId?: string | null): boolean 
   return elsewhere || refundWaitsHere(email, submissionId)
 }
 
-function answersRefundQuestion({ caseState }: InboundEmail): boolean {
+function answersRefundQuestion({ caseState }: InboundEmail, item: QueueRequest | null): boolean {
   if (!caseState?.tag || !caseState.lastReply) return false
-  return REFUND_TAGS.includes(caseState.tag) && REFUND_QUESTIONS.includes(caseState.lastReply)
+  if (!REFUND_TAGS.includes(caseState.tag)) return false
+  return item
+    ? REPLY_EFFECT[caseState.lastReply] === 'asks'
+    : [...WHY_REFUND, ...WHICH_ORDER].includes(caseState.lastReply)
 }
 
 function detailsIn(extracted: Outcome['extracted']): RequestDetails | null {
@@ -144,7 +151,7 @@ export async function keepRefund(
   if (item?.kind === 'REFUND' && refundWaitsHere(email, item.submissionId)) {
     return { ...decided, queue: null, toJason: null, reply: renderTemplate('request_pending') }
   }
-  if (item?.kind === 'REFUND' || item?.proposed.reason === 'duplicate_charge') return decided
+  if (item && isRefund(item)) return decided
   if (refundOpen(email, decided.submissionId) || handledByRefundWorkflow(email, decided))
     return decided
   if (item && declinesRefund(email)) {
@@ -155,7 +162,7 @@ export async function keepRefund(
     mayAskRefund(email) ||
     (mentionedRefundBefore(email) && item !== null && known !== null) ||
     decided.intent?.tag === 'refund' ||
-    answersRefundQuestion(email) ||
+    answersRefundQuestion(email, item) ||
     known?.newestAsksRefund === true ||
     (item !== null && known !== null && wantsRefund(known))
   if (!mayAsk) return decided
@@ -175,13 +182,23 @@ export async function keepRefund(
 function conditionStands(email: InboundEmail, { refundRequest }: RequestDetails): boolean {
   const decidedYet = (email.requests ?? []).length > 0
   const helpTaken = email.caseState?.tag != null && REFUND_TAGS.includes(email.caseState.tag)
-  return refundRequest === 'not_asking' && !decidedYet && !helpTaken && mentionedRefundBefore(email)
+  return (
+    refundRequest === 'not_asking' &&
+    !decidedYet &&
+    !helpTaken &&
+    !WHY_REFUND.some((id) => hasSent(email, id)) &&
+    mentionedRefundBefore(email)
+  )
 }
 
-function stillUnanswered(email: InboundEmail, { refundRequest }: RequestDetails): boolean {
+function stillUnanswered(
+  email: InboundEmail,
+  { refundRequest }: RequestDetails,
+  item: QueueRequest | null
+): boolean {
   if (refundRequest !== 'asks' && refundRequest !== 'insists') return false
   if ((email.requests ?? []).some((made) => made.kind === 'REFUND')) return false
-  return mentionsRefund(email) || answersRefundQuestion(email)
+  return mentionsRefund(email) || answersRefundQuestion(email, item)
 }
 
 function withRefund(
@@ -202,7 +219,7 @@ function withRefund(
     ...refund,
     actions,
     toJason: null,
-    reply: actions.length > 0 && !resent ? reply : said,
+    reply: actions.length > 0 && reply && !resent ? reply : said,
     queue: withNote(queue, other),
     workflow: workflow?.tag === 'employer_declined' ? workflow : { tag: 'refund', by: 'rule' },
     extracted: { ...extracted, ...details },
@@ -219,7 +236,7 @@ async function settle(
   const { queue: item, reply } = decided
   const mentioned = mentionsRefund(email) || (item !== null && conditionStands(email, details))
   const taggedRefund = surelyRefund(decided) && details.refundRequest === null
-  if (!wantsRefund(details) && !taggedRefund && !stillUnanswered(email, details)) {
+  if (!wantsRefund(details) && !taggedRefund && !stillUnanswered(email, details, item)) {
     if (!mentioned) return decided
     const refused = reply !== null && REFUSALS.includes(reply.templateId)
     if (!item && !refused) return decided
@@ -228,7 +245,10 @@ async function settle(
       queue: noted(item ?? asReview('patient mentions a refund'), REFUND_MENTIONED_NOTE),
     }
   }
-  const failedStatus = item?.kind === 'REVIEW' && decided.workflow?.tag === 'note_status'
+  const failedStatus =
+    item?.kind === 'REVIEW' &&
+    decided.workflow?.tag === 'note_status' &&
+    decided.submissionId !== undefined
   if (item && item.reason !== PATIENT_WROTE_AGAIN_REASON && !failedStatus) {
     return { ...decided, queue: noted(item, REFUND_ASKED_NOTE) }
   }
@@ -236,7 +256,7 @@ async function settle(
   if (!orderUnclear) {
     const refund = await refundAtOnce(email, details, deps)
     const sameOrder = !decided.submissionId || decided.submissionId === refund.submissionId
-    if (refund.queue && sameOrder) {
+    if (refund.queue && isRefund(refund.queue) && sameOrder) {
       const queue = failedStatus
         ? withNote(refund.queue, `Note status: ${item.reason}`)
         : refund.queue

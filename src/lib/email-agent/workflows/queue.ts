@@ -520,11 +520,11 @@ function declinedNextStep(request: Request): ChangeStep | null {
 }
 
 export function declinesRefund(email: InboundEmail): boolean {
-  return DECLINES_REFUND.test(email.bodyText) && !mentionsRefund(email)
+  return DECLINES_REFUND.test(email.bodyText) && !mayAskRefund(email)
 }
 
 export function mayAskRefund(email: InboundEmail): boolean {
-  const firstMessage = (email.history ?? []).length === 0
+  const firstMessage = (email.history ?? []).every((message) => message.from !== 'patient')
   return (
     mentionsRefund(email) ||
     MAY_ASK_REFUND.test(email.bodyText) ||

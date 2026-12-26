@@ -78,6 +78,9 @@ type Given = {
   openRequests?: string[]
   emergency?: number
   failsReading?: boolean
+  failsResend?: boolean
+  failsNewAddress?: boolean
+  mode?: 'live' | 'dry-run'
 }
 
 function verdict(tag: IntentTag, top: number) {
@@ -89,6 +92,7 @@ function verdict(tag: IntentTag, top: number) {
 }
 
 async function run(given: Given): Promise<Outcome> {
+  let reads = 0
   const orders = given.orders ?? [order()]
   const snapshot: PatientSnapshot = {
     email: SENDER,
@@ -123,14 +127,16 @@ async function run(given: Given): Promise<Outcome> {
       query.by === 'email' && query.email !== SENDER ? (given.elsewhere ?? []) : orders
     ),
     getActiveVerification: vi.fn(async () => ({ id: 'ver_1' })),
-    resendNote: vi.fn(async (input: { submissionId: string; verificationId: string }) => input),
+    resendNote: vi.fn(async (input: { submissionId: string; verificationId: string }) => {
+      if (given.failsResend) throw new Error('mail is down')
+      return input
+    }),
     now: vi.fn(() => at(NOW)),
     ...knowledgeFakes(),
-    extractEmailChange: vi.fn(async () => ({
-      correctEmail: null,
-      wrongEmail: null,
-      ...given.change,
-    })),
+    extractEmailChange: vi.fn(async () => {
+      if (given.failsNewAddress && reads++ > 0) throw new Error('model is down')
+      return { correctEmail: null, wrongEmail: null, ...given.change }
+    }),
     emptyReply: vi.fn(async () => 0.1),
     acknowledgesOnly: vi.fn(async () => 0.1),
     addsNothing: vi.fn(async () => given.addsNothing ?? 0.9),
@@ -159,7 +165,7 @@ async function run(given: Given): Promise<Outcome> {
       },
     }),
   }
-  return processEmail(email, deps, { mode: 'dry-run', gate: GATE })
+  return processEmail(email, deps, { mode: given.mode ?? 'dry-run', gate: GATE })
 }
 
 function sent(templateId: TemplateId, slots = {}, sentAt = '2026-12-07T14:00:00.000Z') {
@@ -794,12 +800,12 @@ describe('a refund the patient asks for is never lost', () => {
     proposed: { firstDay: '2026-12-02', lastDay: '2026-12-03' },
     status: 'PENDING',
   })
-  const asked = (tag: IntentTag, lastReply: TemplateId): Partial<Given> => ({
+  const asked = (tag: IntentTag, lastReply: TemplateId, slots = {}): Partial<Given> => ({
     history: [
       { from: 'patient', text: 'I want a refund.', sentAt: '2026-12-06T15:00:00.000Z' },
       {
         from: 'us',
-        text: renderTemplate(lastReply).text,
+        text: renderTemplate(lastReply, slots).text,
         sentAt: '2026-12-06T15:01:00.000Z',
         templateId: lastReply,
       },
@@ -944,6 +950,73 @@ describe('a refund the patient asks for is never lost', () => {
       addsNothing: 0.1,
     })
     expect(outcome.queue?.kind).not.toBe('REFUND')
+  })
+
+  it('does not fail after resending the note, so a retry cannot send it twice', async () => {
+    const outcome = await run({
+      tag: 'note_status',
+      body: 'I never got my note, please refund me. My manager is boss@example.org',
+      details: ASKS,
+      failsNewAddress: true,
+      mode: 'live',
+    })
+    expect(outcome.reply?.templateId).toBe('queued_refund_resent')
+    expect(outcome.queue?.kind).toBe('REFUND')
+  })
+
+  it('tells the patient about the refund when the resend itself fails', async () => {
+    const outcome = await run({
+      tag: 'refund',
+      body: 'I never received my note. I want a refund.',
+      details: ASKS,
+      failsResend: true,
+      mode: 'live',
+    })
+    expect(outcome.queue?.kind).toBe('REFUND')
+    expect(outcome.reply?.templateId).toBe('queued_refund')
+  })
+
+  it.each<[string, Partial<Given>]>([
+    ['names two orders', { body: 'Where are #C0FFEE00 and #BEEF0000? Please refund both.' }],
+    [
+      'still did not say which order',
+      {
+        body: 'The one that is still being reviewed. I want a refund.',
+        ...asked('note_status', 'ask_which_submission', { submissions: 'two orders' }),
+      },
+    ],
+  ])('names the refund, on no order, when the patient %s', async (_name, given) => {
+    const outcome = await run({
+      tag: 'note_status',
+      body: '',
+      details: ASKS,
+      orders: [
+        order({
+          id: 'beef0000-0000-4000-8000-000000000002',
+          createdAt: instantOf(at('2026-12-05T15:00:00.000Z')),
+        }),
+        order({ status: 'PENDING_REVIEW' }),
+      ],
+      ...given,
+    })
+    expect(outcome.queue?.kind).toBe('REVIEW')
+    expect(seen(outcome)).toBe(true)
+  })
+
+  it('names a refund asked for earlier on the change the patient then explained', async () => {
+    const outcome = await run({
+      tag: 'employer_declined',
+      body: 'It should say remote employee.',
+      details: {
+        refundRequest: 'asks',
+        newestAsksRefund: false,
+        employerNextStep: 'other_change',
+        requestedChange: 'Say remote employee',
+      },
+      ...asked('employer_declined', 'ask_employer_change'),
+    })
+    expect(outcome.queue).not.toBeNull()
+    expect(seen(outcome)).toBe(true)
   })
 
   it('names a refund for one order while a refund for another waits', async () => {
