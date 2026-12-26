@@ -1571,6 +1571,47 @@ export const CONVERSATIONS: Conversation[] = [
     ],
   },
   {
+    id: 'maybe-answer-then-refund',
+    tag: 'refund',
+    title: 'The answer waits with Jason, then the patient wants their money back',
+    patient: 'maybeOneDay',
+    turns: [
+      {
+        subject: 'Re: Your doctor note request',
+        body: 'Just {daysAgo:0} is fine.',
+        extracted: {
+          firstDay: '{daysAgo:0}',
+          lastDay: '{daysAgo:0}',
+          maybeAnswerSummary: 'One day, {daysAgo:0}',
+        },
+        expect: {
+          tag: 'maybe_reply',
+          actions: [],
+          reply: 'queued_maybe_reply',
+          queue: 'MAYBE_REPLY',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+      {
+        subject: 'Re: Your doctor note request',
+        body: 'This is taking hours. Can I please get my refund back',
+        extracted: {
+          refundRequest: 'asks',
+          newestAsksRefund: 'true',
+          refundReason: 'other',
+          refundDetails: 'It is taking hours.',
+        },
+        expect: {
+          tag: 'refund',
+          actions: [],
+          reply: 'queued_refund',
+          queue: 'REFUND',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
     id: 'date-of-service',
     tag: 'issue_or_eval_date',
     title: 'A request to change the date of service gets the issue-date answer',

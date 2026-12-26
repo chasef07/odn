@@ -64,7 +64,7 @@ import {
 } from './workflows/note-status'
 import { runWrongEmail } from './workflows/wrong-email'
 import { REPLY_EFFECT, repliesThat } from './reply-effects'
-import { ASKS_REFUND, isQueueTag, runQueueRequest, wantsRefund } from './workflows/queue'
+import { isQueueTag, mentionsRefund, runQueueRequest, wantsRefund } from './workflows/queue'
 import { NO_RESTRICTIONS, runReplyOnly, writeFromKnowledge } from './workflows/reply-only'
 import { REISSUE_TAGS, isReissueTag, runReissue } from './workflows/reissue'
 
@@ -338,6 +338,17 @@ const REFUND_OFFERS: readonly TemplateId[] = [
   'offer_note_help',
 ]
 
+async function firstRefundRequest(email: InboundEmail, deps: WorkflowDeps): Promise<boolean> {
+  const here = (email.requests ?? []).some(
+    (made) => made.kind === 'REFUND' && (made.status === 'PENDING' || made.status === 'NEEDS_INFO')
+  )
+  const elsewhere = (email.snapshot?.openCases ?? []).some((open) =>
+    open.openRequests.some((request) => request.kind === 'REFUND')
+  )
+  if (here || elsewhere || !mentionsRefund(email)) return false
+  return wantsRefund(await deps.extractRequest(email))
+}
+
 function addsNoRequest(email: InboundEmail, { kind, submissionId }: QueueRequest): boolean {
   if (kind === 'REVIEW') return true
   return (
@@ -497,7 +508,7 @@ function unsavedRequest(
     const change = details.firstDay ?? details.lastDay ?? details.requestedChange
     return change === null ? null : 'Also mentions other dates or a change to the note'
   }
-  if (wantsRefund(details) || ASKS_REFUND.test(email.bodyText)) return 'Also mentions a refund'
+  if (wantsRefund(details) || mentionsRefund(email)) return 'Also mentions a refund'
   if (also) return null
   const tag = usual.intent?.tag
   const asks =
@@ -601,6 +612,11 @@ async function decideRequest(
     }
   }
   if (routed.kind === 'pending') {
+    if (await firstRefundRequest(email, deps)) {
+      const workflow: Workflow = { tag: 'refund', by: 'rule' }
+      const mode = await actingMode(workflow.tag, opts)
+      return { ...classified, ...(await runWorkflow(workflow, 'refund', email, deps, mode)) }
+    }
     const pending = { ...classified, workflow: routed.workflow, extracted: null, actions: [] }
     if ((await deps.addsNothing(email)) >= ADDS_NOTHING_THRESHOLD) {
       return { ...pending, reply: renderTemplate('request_pending'), toJason: null }
