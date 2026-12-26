@@ -771,6 +771,26 @@ describe('recordCaseTurn', () => {
       }
     })
 
+    it('saves a refund asked for again after it was taken back', async () => {
+      const question = { ...refund, kind: 'REVIEW' as const, proposed: {}, reason: 'unsure' }
+      const noted = (note: string) => ({ ...question, summary: `My note; ${note}` })
+      const asked = noted('also asked for a refund')
+      const { caseId } = await waitingOn({ ...question, summary: 'I also asked for a refund' })
+      const saved: (string | undefined)[] = []
+      let clock = later.getTime()
+      for (const request of [asked, noted('says they do not want a refund'), asked, asked]) {
+        clock += 60_000
+        const at = new Date(clock)
+        saved.push((await recordCaseTurn({ caseId }, turn({ request, at }))).request?.summary)
+      }
+      expect(saved).toEqual([
+        'My note; also asked for a refund',
+        'My note; says they do not want a refund',
+        'My note; also asked for a refund',
+        undefined,
+      ])
+    })
+
     it('saves the same dates again when a refund was asked for this time, and keeps saying so', async () => {
       const { caseId } = await waitingOn(dates)
       const withRefund = { ...dates, summary: `${dates.summary}; also asked for a refund` }

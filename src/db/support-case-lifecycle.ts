@@ -450,16 +450,30 @@ export const REFUND_WITHDRAWN_NOTE = 'says they do not want a refund'
 function refundNote({ summary }: Pick<Asked, 'summary'>): string | null {
   return (
     [REFUND_WITHDRAWN_NOTE, REFUND_ASKED_NOTE, REFUND_MENTIONED_NOTE].find((note) =>
-      summary.includes(note)
+      summary.includes(`; ${note}`)
     ) ?? null
   )
 }
 
+function latestRefundNote(undecided: ChangeRequest[]): string | null {
+  const latest = undecided
+    .filter((open) => refundNote(open) !== null)
+    .reduce<ChangeRequest | null>(
+      (newest, open) => (newest && newest.createdAt > open.createdAt ? newest : open),
+      null
+    )
+  return latest && refundNote(latest)
+}
+
+function addsRefundNote(wanted: Asked, undecided: ChangeRequest[]): boolean {
+  const note = refundNote(wanted)
+  const latest = latestRefundNote(undecided)
+  if (note === null || note === latest) return false
+  return !(note === REFUND_MENTIONED_NOTE && latest === REFUND_ASKED_NOTE)
+}
+
 function covers(open: Asked, wanted: Asked, ownItem: boolean): boolean {
   if (open.kind !== wanted.kind) return false
-  const note = refundNote(wanted)
-  const weaker = note === REFUND_MENTIONED_NOTE && refundNote(open) === REFUND_ASKED_NOTE
-  if (note !== null && note !== refundNote(open) && !weaker) return false
   if (wanted.kind !== 'REVIEW' || namesChange(wanted)) {
     return (
       open.submissionId === wanted.submissionId && isDeepStrictEqual(open.proposed, wanted.proposed)
@@ -482,7 +496,8 @@ async function saveRequest(
   const undecided = await tx.rows(
     sql`SELECT ${selectAll(changeRequests)} FROM change_requests WHERE ${and(sql`case_id = ${caseId}`, sql`status = ANY(${array(UNDECIDED_REQUEST_STATUSES)})`)}`
   )
-  if (undecided.some((open) => covers(open, wanted, ownItem))) return null
+  const repeats = undecided.some((open) => covers(open, wanted, ownItem))
+  if (repeats && !addsRefundNote(wanted, undecided)) return null
   const corrected = CORRECTABLE_KINDS.includes(wanted.kind)
     ? undecided.find(
         (open) => open.kind === wanted.kind && open.submissionId === wanted.submissionId
