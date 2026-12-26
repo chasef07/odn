@@ -14,6 +14,7 @@ import {
   gate,
   judgeAcknowledgement,
   judgeAddsNothing,
+  judgeNoteUnwanted,
   judgeEmptyReply,
   judgeKnowledge,
   type ClassifyInput,
@@ -118,6 +119,7 @@ export function liveDeps({
     emptyReply: (email) => judgeEmptyReply(classifyInput(email)),
     acknowledgesOnly: (email) => judgeAcknowledgement(classifyInput(email)),
     addsNothing: (email) => judgeAddsNothing(classifyInput(email)),
+    noteUnwanted: (email) => judgeNoteUnwanted(classifyInput(email)),
     judgeKnowledge: (email, sources) => judgeKnowledge(classifyInput(email), sources),
     knowledgeEntries: async () => withAddedEntries(await listEnabledKnowledgeEntries()),
     answerFromKnowledge,
@@ -328,14 +330,29 @@ const REFUND_OFFERS: readonly TemplateId[] = [
   'offer_note_help',
 ]
 
+function addsNoRequest(email: InboundEmail, { kind, submissionId }: QueueRequest): boolean {
+  if (kind === 'REVIEW') return true
+  return (
+    kind === 'REFUND' &&
+    (email.requests ?? []).some(
+      (made) =>
+        made.kind === 'REFUND' &&
+        (made.status === 'PENDING' || made.status === 'NEEDS_INFO') &&
+        (made.submissionId == null || made.submissionId === submissionId)
+    )
+  )
+}
+
 function asksStatusInstead(
   email: InboundEmail,
   modelTag: IntentTag | null,
-  { newestAsksRefund, refundReason, refundDetails }: RequestDetails
+  { refundRequest, newestAsksRefund, refundReason, refundDetails }: RequestDetails
 ): boolean {
   if (modelTag !== 'note_status' || newestAsksRefund === true) return false
   const asked = email.caseState?.lastReply ?? null
-  if (asked === 'ask_refund_reason') return refundReason === null && refundDetails === null
+  if (asked === 'ask_refund_reason') {
+    return refundRequest === 'not_asking' || (refundReason === null && refundDetails === null)
+  }
   return asked !== null && REFUND_OFFERS.includes(asked)
 }
 
@@ -468,7 +485,7 @@ async function decide(
     const tag = routed.workflow?.tag ?? intent.tag
     if (routed.workflow && gated.pass && gated.tag === tag && (isQueueTag(tag) || isDateTag(tag))) {
       const corrected = await runWorkflow(routed.workflow, intent.tag, email, deps, 'dry-run')
-      if (corrected.queue && corrected.queue.kind !== 'REVIEW') {
+      if (corrected.queue && !addsNoRequest(email, corrected.queue)) {
         return { ...classified, ...corrected }
       }
     }

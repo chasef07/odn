@@ -133,7 +133,7 @@ const daysSchema = z.object({
   dateChange: z
     .enum(['none', ...DATE_CHANGES])
     .describe(
-      'Why the days on the note should change. correction: the note does not show the days it should have, because the patient or we entered the wrong days, or because the days they were really out are different. more_time: the days on the note were right, and now the patient needs additional days, for example because they are still sick, got worse or have new symptoms. none: they do not ask to change the days, or do not say why.'
+      'Why the days on the note should change. correction: the patient says the days on the note are wrong or a mistake, that they or we entered the wrong days, or that the days they were really out are different. more_time: the days on the note were right, and now the patient needs additional days, for example because they are still sick, got worse or have new symptoms. none: they do not ask to change the days, or only ask for other days without saying why.'
     ),
 })
 

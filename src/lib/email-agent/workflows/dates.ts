@@ -6,7 +6,14 @@ import type { RequestDetails } from '../extract-request'
 import type { InboundEmail, Workflow, WorkflowDeps, WorkflowResult } from '../types'
 import { replyOnly, verifySender } from './note-status'
 import { KNOWLEDGE_BASE } from '../knowledge-base'
-import { handToTeam, noteDays, runQueueRequestFor, runWhileReviewing, underReview } from './queue'
+import {
+  handToTeam,
+  noteDays,
+  runQueueRequestFor,
+  runWhileReviewing,
+  underReview,
+  type NoteDays,
+} from './queue'
 import { PAST_DAYS_LIMIT, daysBeforeSubmission, runReplyOnly } from './reply-only'
 
 export type DateTag = (typeof DATE_TAGS)[number]
@@ -103,6 +110,17 @@ function newAbsence(
   return inclusiveDayCount(noteDays(submission).last, firstDay) > 2
 }
 
+function onlyLonger(
+  { firstDay, lastDay }: Pick<RequestDetails, 'firstDay' | 'lastDay'>,
+  note: NoteDays
+): boolean {
+  return (
+    lastDay !== null &&
+    (firstDay === null || firstDay === note.first) &&
+    inclusiveDayCount(note.last, lastDay) > 1
+  )
+}
+
 function dateTag(
   tag: DateTag,
   details: Pick<
@@ -115,12 +133,10 @@ function dateTag(
   const startOnly = firstDay !== null && lastDay === null
   if (dateChange === 'correction' || startOnly) return 'dates_wrong'
   const note = noteDays(submission)
+  if (dateChange === 'more_time' || onlyLonger(details, note)) return 'extension'
   const bothDays = firstDay !== null && lastDay !== null
   const startsAfterNote = firstDay !== null && inclusiveDayCount(note.last, firstDay) > 1
   const stillSick = details.extensionReason !== null || details.symptomsContinue === true
-  if (dateChange === 'more_time') {
-    return tag === 'extension' || stillSick || !bothDays ? 'extension' : 'dates_wrong'
-  }
   if (tag === 'extension') {
     return bothDays && !stillSick && !startsAfterNote ? 'dates_wrong' : 'extension'
   }

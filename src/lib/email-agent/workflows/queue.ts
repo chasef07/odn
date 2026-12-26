@@ -357,8 +357,10 @@ function refund(request: Request): WorkflowResult {
     request.submission.status === SubmissionStatus.APPROVED &&
     refundRequest !== 'insists'
   ) {
-    if (!helpOffered(request.email)) return offerHelp(request)
-    const answersFeedback = !wantsRefund(request.details) && request.details.employerFeedback
+    const offered = helpOffered(request.email)
+    if (!offered && timesSent(request.email, 'ask_refund_reason') === 0) return offerHelp(request)
+    const answersFeedback =
+      offered && !wantsRefund(request.details) && request.details.employerFeedback
     if (declinedNextStep(request) !== null || answersFeedback) return employerDeclined(request)
   }
   return queueRefund(request, refundReason, refundDetails)
@@ -496,7 +498,8 @@ function employerDeclined(request: Request): WorkflowResult {
       ...request,
       details: {
         ...details,
-        refundReason: 'not_accepted',
+        refundReason:
+          details.refundReason === 'no_longer_needed' ? 'no_longer_needed' : 'not_accepted',
         refundDetails: details.employerFeedback ?? details.refundDetails,
       },
     })
@@ -632,7 +635,7 @@ function extensionDay(
   return stated
 }
 
-type NoteDays = { first: DateOnly; last: DateOnly }
+export type NoteDays = { first: DateOnly; last: DateOnly }
 
 export function noteDays(submission: EmailAgentSubmission): NoteDays {
   return {

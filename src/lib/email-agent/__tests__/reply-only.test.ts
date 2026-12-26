@@ -359,10 +359,7 @@ describe('the date tags as one family', () => {
       fakeDeps('dates_wrong', { request: { lastDay: day('2026-12-05') }, rows: found }),
       dryRun
     )
-    expect(unstated.queue).toMatchObject({
-      kind: 'DATES',
-      summary: expect.stringContaining('2 days longer'),
-    })
+    expect(unstated.reply?.templateId).toBe('ask_extension_reason')
   })
 
   it('turns an extension tag with a new first day inside the window into a date change', async () => {

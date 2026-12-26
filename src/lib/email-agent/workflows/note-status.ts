@@ -117,6 +117,9 @@ async function answerStatus(
           ? replyOnly('still_reviewing')
           : wroteAgain(email, submission)
       }
+      if ((await deps.noteUnwanted(email)) >= NOTE_UNWANTED_THRESHOLD) {
+        return toJason('patient has the note already, or wants something else')
+      }
       return resend(submission, deps, mode)
     }
     case SubmissionStatus.PENDING_REVIEW:
@@ -132,6 +135,8 @@ async function answerStatus(
 }
 
 export const ADDS_NOTHING_THRESHOLD = 0.8
+
+const NOTE_UNWANTED_THRESHOLD = 0.7
 
 export async function answerWhileReviewing(
   email: InboundEmail,

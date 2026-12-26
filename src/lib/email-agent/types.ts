@@ -118,6 +118,7 @@ export type WorkflowDeps = {
   emptyReply: (email: InboundEmail) => Promise<number>
   acknowledgesOnly: (email: InboundEmail) => Promise<number>
   addsNothing: (email: InboundEmail) => Promise<number>
+  noteUnwanted: (email: InboundEmail) => Promise<number>
   judgeKnowledge: (
     email: InboundEmail,
     sources: { entries: readonly KnowledgeEntry[]; chart: string | null }

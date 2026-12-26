@@ -132,6 +132,20 @@ export const ADDS_NOTHING_QUESTION: NoulQuestion = {
   instructions: `${THREAD_CONTEXT} Read only the patient's newest message, the last item in state.messages; earlier messages are context. Does the newest message only ask where their existing request stands (for example "Any update on this?", "..?", "Hello?", "Still waiting"), with no other question, complaint, deadline, request or new information?`,
 }
 
+export const NOTE_WISHES = ['send', 'has_note', 'other_document', 'informs'] as const
+
+export const NOTE_WISH_QUESTION: ChoiceQuestion<(typeof NOTE_WISHES)[number]> = {
+  type: 'choice',
+  instructions: `${THREAD_CONTEXT} Read only the patient's newest message, the last item in state.messages; earlier messages are context. Pick the option that best describes what it says about their doctor's note.`,
+  criteria: {
+    send: 'Asks for the note (also called a letter, an excuse, a certificate or a "certificado"), asks where it is, whether it is ready or when it will come, asks for an update, or says they did not get it, cannot find it or cannot open it.',
+    has_note: 'Says they already have the note, or tells us not to send it.',
+    other_document:
+      'Asks for a different document and not the note, such as a visit summary, a receipt or a form.',
+    informs: 'Only gives us permission or information, and asks for nothing to be sent.',
+  },
+}
+
 export const DATE_TAGS = [
   'issue_or_eval_date',
   'date_over_7_days',

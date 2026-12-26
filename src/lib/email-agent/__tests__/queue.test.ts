@@ -120,6 +120,7 @@ function deps(tag: QueueTag, turn: Turn, world: World) {
     emptyReply: vi.fn(async () => turn.empty ?? 0.1),
     acknowledgesOnly: vi.fn(async () => 0.1),
     addsNothing: vi.fn(async () => 0.9),
+    noteUnwanted: vi.fn(async () => 0.1),
     knowledgeEntries: vi.fn(async () => KNOWLEDGE_BASE),
     ...reissueFakes(),
   } satisfies WorkflowDeps

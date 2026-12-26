@@ -43,6 +43,7 @@ export type ModelDeps = Pick<
   | 'emptyReply'
   | 'acknowledgesOnly'
   | 'addsNothing'
+  | 'noteUnwanted'
   | 'extractEmailChange'
   | 'judgeKnowledge'
   | 'answerFromKnowledge'
@@ -151,6 +152,7 @@ function timed(deps: WorkflowDeps, calls: ModelCall[]): WorkflowDeps {
     emptyReply: time('emptyReply', deps.emptyReply),
     acknowledgesOnly: time('acknowledgesOnly', deps.acknowledgesOnly),
     addsNothing: time('addsNothing', deps.addsNothing),
+    noteUnwanted: time('noteUnwanted', deps.noteUnwanted),
     extractEmailChange: time('extractEmailChange', deps.extractEmailChange),
     judgeKnowledge: time('judgeKnowledge', deps.judgeKnowledge),
     answerFromKnowledge: time('answerFromKnowledge', deps.answerFromKnowledge),

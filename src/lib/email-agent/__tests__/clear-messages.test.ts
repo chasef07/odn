@@ -74,6 +74,7 @@ type Given = {
   requests?: CaseRequest[]
   caseState?: Partial<CaseState>
   addsNothing?: number
+  noteUnwanted?: number
   openRequests?: string[]
 }
 
@@ -125,6 +126,7 @@ async function run(given: Given): Promise<Outcome> {
     emptyReply: vi.fn(async () => 0.1),
     acknowledgesOnly: vi.fn(async () => 0.1),
     addsNothing: vi.fn(async () => given.addsNothing ?? 0.9),
+    noteUnwanted: vi.fn(async () => given.noteUnwanted ?? 0.1),
     knowledgeEntries: vi.fn(async () => KNOWLEDGE_BASE),
     ...reissueFakes(),
     loadSnapshot: vi.fn(async () => snapshot),
@@ -249,6 +251,20 @@ describe('a refund because the note was not accepted', () => {
     expect(sees(still)).toEqual({ reply: 'queued_refund', queue: 'REFUND' })
     expect(still.queue?.proposed).toMatchObject({ reason: 'not_accepted' })
   })
+
+  it.each([true, false])(
+    'queues it when "not accepted" answers our question about the reason (asks again: %s)',
+    async (newestAsksRefund) => {
+      const outcome = await run({
+        tag: 'refund',
+        body: 'It is not going to be accepted by my job.',
+        details: { ...asks, newestAsksRefund, employerFeedback: 'will not accept it' },
+        history: [wrote('I need a refund'), sent('ask_refund_reason')],
+        caseState: { status: 'WAITING_PATIENT', tag: 'refund', lastReply: 'ask_refund_reason' },
+      })
+      expect(sees(outcome)).toEqual({ reply: 'queued_refund', queue: 'REFUND' })
+    }
+  )
 
   it('does not ask what the employer said when the patient already told us', async () => {
     const outcome = await run({
@@ -505,13 +521,13 @@ describe('date corrections', () => {
     }
   )
 
-  it('queues both dates given with no stated reason', async () => {
+  it('asks why once when more days are asked with no reason', async () => {
     const outcome = await run({
       tag: 'dates_wrong',
       body: 'Can the note be December 1 to December 5?',
       details: both,
     })
-    expect(sees(outcome)).toEqual({ reply: 'queued_dates', queue: 'DATES' })
+    expect(sees(outcome)).toEqual({ reply: 'ask_extension_reason', queue: null })
   })
 
   it('keeps the day the patient did not change', async () => {
@@ -698,6 +714,29 @@ describe('where is my note', () => {
       tag: 'employer_declined',
       body: 'My manager wants the note right now.',
       orders: [pending],
+    })
+    expect(sees(outcome)).toEqual({ reply: 'awaiting_review', queue: null })
+  })
+
+  it('sends no note to a patient who does not want it sent', async () => {
+    const outcome = await run({
+      tag: 'note_status',
+      body: 'I need the visit summary, not the note again.',
+      noteUnwanted: 0.9,
+    })
+    expect(outcome.actions).toEqual([])
+    expect(outcome.reply).toBeNull()
+    expect(outcome.toJason).not.toBeNull()
+  })
+
+  it('answers when the note will come after a patient takes the refund back', async () => {
+    const outcome = await run({
+      tag: 'note_status',
+      body: 'Do not void the note. When will I get it?',
+      orders: [order({ status: 'PENDING_REVIEW' })],
+      details: { refundRequest: 'not_asking', newestAsksRefund: false, refundReason: 'other' },
+      history: [wrote('Refund please, this is slow'), sent('ask_refund_reason')],
+      caseState: { status: 'WAITING_PATIENT', tag: 'refund', lastReply: 'ask_refund_reason' },
     })
     expect(sees(outcome)).toEqual({ reply: 'awaiting_review', queue: null })
   })

@@ -2,6 +2,7 @@ import type { KnowledgeEntry } from '../knowledge-base'
 import { decideChoice, decideNoul, type DecisionModel } from './decision-client'
 import {
   ACKNOWLEDGEMENT_QUESTION,
+  NOTE_WISH_QUESTION,
   ADDS_NOTHING_QUESTION,
   EMPTY_REPLY_QUESTIONS,
   EMERGENCY_QUESTION,
@@ -82,6 +83,18 @@ export async function judgeAddsNothing(
     ADDS_NOTHING_QUESTION
   )
   return answer.noul
+}
+
+export async function judgeNoteUnwanted(
+  input: ClassifyInput,
+  opts?: { model?: DecisionModel }
+): Promise<number> {
+  const answer = await decideChoice(
+    opts?.model ?? DEFAULT_DECISION_MODEL,
+    decisionState(input),
+    NOTE_WISH_QUESTION
+  )
+  return 1 - answer.probabilities.send
 }
 
 export async function judgeAcknowledgement(

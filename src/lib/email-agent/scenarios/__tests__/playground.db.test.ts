@@ -72,6 +72,7 @@ function fakeModels(turn: ConversationTurn): ModelDeps {
     emptyReply: async () => (turn.extracted?.maybeAnswerSummary ? 0.1 : 0.9),
     acknowledgesOnly: async () => 0.1,
     addsNothing: async () => turn.addsNothing ?? 0.9,
+    noteUnwanted: async () => turn.noteUnwanted ?? 0.1,
     extractEmailChange: async () => ({
       correctEmail: extracted.correctEmail ?? null,
       wrongEmail: extracted.wrongEmail ?? null,

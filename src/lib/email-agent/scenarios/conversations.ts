@@ -44,6 +44,7 @@ export type ConversationTurn = {
   }
   clarifyingQuestion?: string
   addsNothing?: number
+  noteUnwanted?: number
   attachments?: EmailAttachment[]
   decideBefore?: 'approve' | 'decline'
   teamReplyBefore?: string

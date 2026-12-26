@@ -38,6 +38,7 @@ type KnowledgeDeps = Pick<
   | 'emptyReply'
   | 'acknowledgesOnly'
   | 'addsNothing'
+  | 'noteUnwanted'
   | 'extractEmailChange'
   | 'judgeKnowledge'
   | 'knowledgeEntries'
@@ -55,6 +56,7 @@ export function knowledgeFakes() {
     emptyReply: vi.fn<KnowledgeDeps['emptyReply']>(async () => 0.1),
     acknowledgesOnly: vi.fn<KnowledgeDeps['acknowledgesOnly']>(async () => 0.1),
     addsNothing: vi.fn<KnowledgeDeps['addsNothing']>(async () => 0.9),
+    noteUnwanted: vi.fn<KnowledgeDeps['noteUnwanted']>(async () => 0.1),
     extractEmailChange: vi.fn<KnowledgeDeps['extractEmailChange']>(async () => ({
       correctEmail: null,
       wrongEmail: null,
