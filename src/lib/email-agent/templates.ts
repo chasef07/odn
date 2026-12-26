@@ -31,6 +31,10 @@ export const TEMPLATES = {
     body: "We've resent your doctor's note to the email address on your request ({email}). Please check your inbox, and your spam or junk folder just in case.\n\nThis is the same note we issued before, so any copy you already shared is still valid.",
     status: DRAFT,
   },
+  queued_refund_resent: {
+    body: "We've resent your doctor's note to the email address on your request ({email}). Please check your inbox, and your spam or junk folder just in case.\n\nYour refund request is also being reviewed. Please note: if a refund is made, your note is voided and can no longer be used or verified.",
+    status: DRAFT,
+  },
   awaiting_review: {
     body: "Your doctor's note request is in the queue for physician review. As soon as the doctor has reviewed it, we'll email you with an update.",
     status: DRAFT,
@@ -139,6 +143,10 @@ export const TEMPLATES = {
     body: 'Thank you for your email. The doctor will get back to you as soon as possible.',
     status: DRAFT,
   },
+  queued_maybe_over_limit: {
+    body: 'Thank you for your email, we have passed it to the doctor. Please note that for this request the doctor offered to approve up to {limit} in a row, and your dates cover {asked}. If fewer days would work for you, reply with the first and last day you need.',
+    status: DRAFT,
+  },
   queued_form: {
     body: 'The doctor will review your form and get back to you shortly.',
     status: DRAFT,
@@ -161,6 +169,10 @@ export const TEMPLATES = {
   },
   cannot_modify: {
     body: 'Unfortunately, the doctor cannot modify the date of evaluation or the issue date because the note is based on when the request was made and when the medical chart was created.\n\nPatients often delay seeking medical attention until symptoms worsen, so issuing a note afterward is not unusual, especially with 24/7 Telehealth options. Just so you know, we have not had issues with employers and schools based on the date of evaluation or issue date. We also will gladly verify the note with your employer or school if they contact us.\n\nWe hope this information is helpful.',
+    status: DRAFT,
+  },
+  already_covered: {
+    body: 'Your note already covers {firstDay} through {lastDay}, and says you may return after {lastDay}. If something else on your note needs to change, please reply and tell us exactly what it should say.',
     status: DRAFT,
   },
   cannot_excuse: {

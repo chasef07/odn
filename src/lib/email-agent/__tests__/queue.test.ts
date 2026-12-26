@@ -1012,16 +1012,16 @@ describe('requests already on the case', () => {
 })
 
 describe("the note's current dates", () => {
-  it('hands off instead of asking when the patient gives the dates already on the note', async () => {
-    const [outcome] = await converse('dates_wrong', [
-      {
-        body: 'Dec 1 to Dec 3',
-        details: { firstDay: day('2026-12-01'), lastDay: day('2026-12-03') },
-      },
-    ])
-    expect(queued(outcome, 'queued_review')?.reason).toBe(
-      'patient gave the dates the note already has'
-    )
+  it('says the note already covers the days, and hands off if the patient insists', async () => {
+    const turn = {
+      body: 'Dec 1 to Dec 3',
+      details: { firstDay: day('2026-12-01'), lastDay: day('2026-12-03') },
+    }
+    const [first, second] = await converse('dates_wrong', [turn, turn])
+    expect(first.reply?.templateId).toBe('already_covered')
+    expect(first.reply?.text).toContain('already covers December 1, 2026 through December 3, 2026')
+    expect(second.reply).toBeNull()
+    expect(second.toJason?.reason).toContain('already_covered')
   })
 
   it('asks for the new end date when an extension gives the current last day', async () => {
