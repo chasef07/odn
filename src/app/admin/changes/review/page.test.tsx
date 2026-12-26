@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AT, message, ORDER, PANEL, request } from '@/components/admin/inbox/__tests__/fixtures'
 
 const db = vi.hoisted(() => ({
+  listCaseFlags: vi.fn(async (): Promise<unknown> => []),
   listChangeRequests: vi.fn<(status: string) => Promise<unknown>>(),
   listCaseMessages: vi.fn<(caseId: string) => Promise<unknown>>(),
   findSubmissionById: vi.fn<(id: string) => Promise<unknown>>(),
@@ -38,6 +39,12 @@ vi.mock('@/db/support-cases', () => ({
   listCaseChangeRequests: db.listCaseChangeRequests,
 }))
 vi.mock('@/db/submissions', () => ({ findSubmissionById: db.findSubmissionById }))
+vi.mock('@/db/agent-reply-flags', () => ({ listCaseFlags: db.listCaseFlags }))
+vi.mock('@/app/admin/_actions/agent-flags', () => ({
+  flagAgent: vi.fn(),
+  editFlag: vi.fn(),
+  removeFlag: vi.fn(),
+}))
 vi.mock('@/db/refund-requests', () => ({ listOpenRefundRequests: vi.fn(async () => []) }))
 vi.mock('@/db/patient-panel', () => ({ loadPatientPanel: db.loadPatientPanel }))
 

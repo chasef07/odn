@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChangeRequest, Submission, SupportCaseMessage } from '@/db/types'
@@ -118,7 +118,7 @@ describe('deciding a case beside its chart', () => {
         patientDateOfBirth: '1990-05-15',
       }),
     })
-    expect(router.push).toHaveBeenCalledExactlyOnceWith('/next?after=diag')
+    await waitFor(() => expect(router.push).toHaveBeenCalledExactlyOnceWith('/next?after=diag'))
   })
 
   it('shows one Refund button per order when the patient asked for a refund', () => {
@@ -293,6 +293,7 @@ describe('deciding a case beside its chart', () => {
     await user.click(screen.getByRole('button', { name: 'Yes, send it' }))
 
     expect(actions.resolveIssue.mock.calls[0].slice(0, 2)).toEqual(['refund', 'approve'])
+    await waitFor(() => expect(router.push).toHaveBeenCalledExactlyOnceWith('/next?after=refund'))
   })
 
   it('starts a different request fresh, and keeps saying why the last one was refused', async () => {
@@ -301,7 +302,7 @@ describe('deciding a case beside its chart', () => {
     const { rerender } = render(screenOf([on('first')]))
     await user.click(screen.getByRole('button', { name: 'Maybe' }))
     await user.click(screen.getByRole('button', { name: 'Email this to patient' }))
-    expect(screen.getByRole('alert').textContent).toContain('Something failed')
+    expect((await screen.findByRole('alert')).textContent).toContain('Something failed')
 
     rerender(screenOf([on('second')]))
 
@@ -310,6 +311,7 @@ describe('deciding a case beside its chart', () => {
 
     actions.resolveIssue.mockResolvedValue({ ok: true, warning: null })
     await user.click(screen.getByRole('button', { name: 'Approve' }))
+    await waitFor(() => expect(router.push).toHaveBeenCalledExactlyOnceWith('/next?after=second'))
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
@@ -328,14 +330,14 @@ describe('deciding a case beside its chart', () => {
       expect.objectContaining({ email: 'pat.new@example.com' }),
       false
     )
-    expect(screen.getByRole('status').textContent).toBe(
+    expect((await screen.findByRole('status')).textContent).toBe(
       'Chart saved. Nothing was sent to the patient.'
     )
     expect(router.push).not.toHaveBeenCalled()
 
     await user.click(screen.getByRole('button', { name: 'Save and send updated note' }))
     expect(actions.updateChart).toHaveBeenLastCalledWith('look', SEEN, expect.anything(), true)
-    expect(router.push).toHaveBeenCalledExactlyOnceWith('/next?after=look')
+    await waitFor(() => expect(router.push).toHaveBeenCalledExactlyOnceWith('/next?after=look'))
     expect(screen.getByRole('status').textContent).toContain('Note sent to the patient.')
   })
 
@@ -347,7 +349,7 @@ describe('deciding a case beside its chart', () => {
     await user.click(screen.getByText('Edit chart'))
     await user.click(screen.getByRole('button', { name: 'Save and send updated note' }))
 
-    expect(screen.getByRole('alert').textContent).toContain('The email failed.')
+    expect((await screen.findByRole('alert')).textContent).toContain('The email failed.')
     expect(router.push).not.toHaveBeenCalled()
   })
 
@@ -430,7 +432,7 @@ describe('deciding a case beside its chart', () => {
       from: null,
       to: ORDER.id,
     })
-    expect(router.refresh).toHaveBeenCalled()
+    await waitFor(() => expect(router.refresh).toHaveBeenCalled())
   })
 
   it('finds an order under another email and says so', async () => {

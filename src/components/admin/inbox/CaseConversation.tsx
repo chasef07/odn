@@ -1,5 +1,7 @@
+import { isAgentReply, type FlagView } from '@/components/admin/inbox/agent-flags'
 import { AgentDetails } from '@/components/admin/inbox/AgentDetails'
 import { orderEmails, type EmailedOrder } from '@/components/admin/inbox/order-emails'
+import { FlagAgent } from '@/components/admin/inbox/FlagAgent'
 import { ThreadPane } from '@/components/admin/inbox/ThreadPane'
 import { DECISION_REPLY_PREFIX } from '@/db/support-case-lifecycle'
 import type { SupportCaseMessage } from '@/db/types'
@@ -22,9 +24,11 @@ function author(message: SupportCaseMessage): string {
 export function MessageItem({
   message,
   newest = false,
+  flags,
 }: {
   message: SupportCaseMessage
   newest?: boolean
+  flags?: FlagView[]
 }) {
   const outcome = storedOutcome(message.outcome)
   return (
@@ -41,6 +45,13 @@ export function MessageItem({
       <p className="mb-1 text-sm font-medium">{message.subject}</p>
       <p className="text-sm whitespace-pre-wrap">{message.body}</p>
       {outcome && <AgentDetails outcome={outcome} />}
+      {flags && isAgentReply(message) && (
+        <FlagAgent
+          caseId={message.caseId}
+          messageId={message.id}
+          flags={flags.filter((flag) => flag.messageId === message.id)}
+        />
+      )}
     </li>
   )
 }
@@ -48,9 +59,11 @@ export function MessageItem({
 export function CaseConversation({
   messages,
   orders,
+  flags,
 }: {
   messages: SupportCaseMessage[]
   orders: EmailedOrder[]
+  flags: FlagView[]
 }) {
   if (messages.length === 0) return null
   const newest = messages.at(-1)?.id ?? null
@@ -65,7 +78,12 @@ export function CaseConversation({
         <ol className="flex flex-col gap-3">
           {entries.map(({ message, email }) =>
             message ? (
-              <MessageItem key={message.id} message={message} newest={message.id === newest} />
+              <MessageItem
+                key={message.id}
+                message={message}
+                newest={message.id === newest}
+                flags={flags}
+              />
             ) : (
               <li
                 key={`${email.orderId} ${email.text}`}

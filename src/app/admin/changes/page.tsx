@@ -1,6 +1,9 @@
 import Link from 'next/link'
 import { AdminPageShell } from '@/components/admin/AdminPageShell'
+import { flagText } from '@/components/admin/inbox/agent-flags'
+import { FLAG_LABELS } from '@/components/admin/inbox/flag-labels'
 import { Button } from '@/components/ui/button'
+import { listFlaggedCases, type FlaggedCase } from '@/db/agent-reply-flags'
 import { listChangeRequests, listDecidedChangeRequests } from '@/db/support-cases'
 import {
   listCaseIssues,
@@ -21,7 +24,7 @@ export const dynamic = 'force-dynamic'
 
 const ACTIVITY_LIMIT = 50
 
-type Tab = 'decisions' | 'activity'
+const TABS = ['decisions', 'activity', 'flagged'] as const
 
 const STATUS_WORDS: Record<ChangeRequest['status'], string> = {
   PENDING: 'waiting',
@@ -36,7 +39,8 @@ export default async function CustomerSupportIssuesPage({
   searchParams: Promise<{ tab?: string }>
 }) {
   const admin = await requireAdminSession()
-  const tab: Tab = (await searchParams).tab === 'activity' ? 'activity' : 'decisions'
+  const asked = (await searchParams).tab
+  const tab = TABS.find((name) => name === asked) ?? 'decisions'
   const [cases, needsInfo, decided, active] = await Promise.all([
     listCaseIssues(),
     listChangeRequests('NEEDS_INFO'),
@@ -48,6 +52,7 @@ export default async function CustomerSupportIssuesPage({
     tab === 'decisions'
       ? await Promise.all([notesFor(cases.flatMap((found) => found.requests)), writersFor(cases)])
       : [new Map<string, Submission>(), new Map<string, IssueWriter>()]
+  const flagged = tab === 'flagged' ? await listFlaggedCases() : []
 
   return (
     <AdminPageShell email={admin.email} back={{ href: '/admin', label: 'Back to Dashboard' }}>
@@ -71,15 +76,20 @@ export default async function CustomerSupportIssuesPage({
         <TabLink href="/admin/changes?tab=activity" current={tab === 'activity'}>
           Activity
         </TabLink>
+        <TabLink href="/admin/changes?tab=flagged" current={tab === 'flagged'}>
+          Flagged
+        </TabLink>
       </nav>
       <UnsentReplies cases={active.filter(holdsUnsentDecision)} />
       {tab === 'decisions' ? (
         <IssueTable cases={cases} notes={notes} writers={writers} />
-      ) : (
+      ) : tab === 'activity' ? (
         <Activity
           waiting={waiting}
           decided={decided.filter((request) => isDoctorDecision(request.kind))}
         />
+      ) : (
+        <Flagged flags={flagged} />
       )}
     </AdminPageShell>
   )
@@ -273,5 +283,40 @@ function ActivityList({ requests }: { requests: ChangeRequest[] }) {
         </li>
       ))}
     </ul>
+  )
+}
+
+function Flagged({ flags }: { flags: FlaggedCase[] }) {
+  return (
+    <section className="text-sm">
+      <p className="text-muted-foreground mb-2 text-xs">
+        Where the team said the agent got it wrong, newest first. Use the flag link on a case or an
+        agent reply to add one.
+      </p>
+      {flags.length === 0 ? (
+        <p className="text-muted-foreground">Nothing here.</p>
+      ) : (
+        <ul className="divide-y rounded-lg border bg-white">
+          {flags.map((flag) => (
+            <li key={flag.id} data-flag className="flex flex-col gap-1 p-3">
+              <p className="flex flex-wrap items-baseline justify-between gap-x-3">
+                <span className="font-medium">{FLAG_LABELS[flag.reason]}</span>
+                <Link href={`/admin/cases/${flag.caseId}`} className="underline">
+                  Open case
+                </Link>
+              </p>
+              <p className="text-muted-foreground text-xs wrap-break-word">
+                {flag.patientEmail} · flagged by {flag.flaggedBy},{' '}
+                {formatInstantET(instantOf(flag.createdAt))}
+              </p>
+              {flag.replyBody && (
+                <p className="text-muted-foreground line-clamp-2">Agent: {flag.replyBody}</p>
+              )}
+              {flagText(flag) && <p className="whitespace-pre-wrap">{flagText(flag)}</p>}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   )
 }

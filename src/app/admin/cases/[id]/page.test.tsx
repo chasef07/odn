@@ -5,6 +5,7 @@ import type { ChangeRequest, SupportCase, SupportCaseMessage } from '@/db/types'
 import { ORDER } from '@/components/admin/inbox/__tests__/fixtures'
 
 const db = vi.hoisted(() => ({
+  listCaseFlags: vi.fn(async (): Promise<unknown> => []),
   findSupportCase: vi.fn(),
   listCaseMessages: vi.fn(),
   listCaseChangeRequests: vi.fn(),
@@ -43,6 +44,12 @@ vi.mock('@/app/admin/changes/actions', () => ({
 }))
 vi.mock('@/db/support-cases', () => db)
 vi.mock('@/db/knowledge-gaps', () => ({ listKnowledgeGaps: db.listKnowledgeGaps }))
+vi.mock('@/db/agent-reply-flags', () => ({ listCaseFlags: db.listCaseFlags }))
+vi.mock('@/app/admin/_actions/agent-flags', () => ({
+  flagAgent: vi.fn(),
+  editFlag: vi.fn(),
+  removeFlag: vi.fn(),
+}))
 vi.mock('@/db/refund-requests', () => ({ listOpenRefundRequests: vi.fn(async () => []) }))
 vi.mock('@/db/patient-panel', () => ({ loadPatientPanel: db.loadPatientPanel }))
 vi.mock('@/db/email-agent-pause', () => ({ agentPause: db.agentPause }))
@@ -251,11 +258,11 @@ describe('support case page', () => {
     }
   })
 
-  it('offers no feedback buttons on agent replies', async () => {
+  it('offers one flag link on an agent reply and none on a patient message', async () => {
     const page = await render()
     const buttons = [...page.querySelectorAll('section[aria-label="Conversation"] button')]
 
-    expect(buttons.map((b) => b.textContent)).toEqual(['Send reply'])
+    expect(buttons.map((b) => b.textContent)).toEqual(['Flag this reply', 'Send reply'])
   })
 
   it('shows a hand-off in plain words only', async () => {

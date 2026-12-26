@@ -4,6 +4,7 @@ import type { ChangeRequest } from '@/db/types'
 import { PATIENT_WROTE_AGAIN_REASON } from '@/db/support-case-lifecycle'
 
 const db = vi.hoisted(() => ({
+  listFlaggedCases: vi.fn(),
   listChangeRequests: vi.fn(),
   listDecidedChangeRequests: vi.fn(),
   findSupportCase: vi.fn(),
@@ -25,6 +26,7 @@ vi.mock('@/db/support-cases', () => ({
   findSupportCase: db.findSupportCase,
   listCaseMessages: db.listCaseMessages,
 }))
+vi.mock('@/db/agent-reply-flags', () => ({ listFlaggedCases: db.listFlaggedCases }))
 vi.mock('@/db/patient-snapshot', () => ({ loadPatientSnapshot: db.loadPatientSnapshot }))
 vi.mock('@/db/support-inbox', () => ({ listActiveCases: db.listActiveCases }))
 vi.mock('@/db/submissions', () => ({ findSubmissionById: db.findSubmissionById }))
@@ -93,7 +95,7 @@ describe('Customer support issues', () => {
       [...page.querySelectorAll('nav[aria-label="Customer support issues tabs"] a')].map(
         (a) => a.textContent
       )
-    ).toEqual(['To decide (2)', 'Activity'])
+    ).toEqual(['To decide (2)', 'Activity', 'Flagged'])
     const rows = [...page.querySelectorAll('tbody tr')]
     expect(rows).toHaveLength(2)
     expect(rows[0].textContent).toContain('date change')
@@ -256,5 +258,32 @@ describe('Customer support issues', () => {
 
     expect(page.textContent).toContain('Nothing to decide')
     expect(page.querySelector('a[href="/admin/changes/review"]')).toBeNull()
+  })
+
+  it('lists what the team flagged, with who said it and a link to the case', async () => {
+    db.listFlaggedCases.mockResolvedValue([
+      {
+        id: 'f1',
+        caseId: 'case_9',
+        messageId: 'm1',
+        replyBody: 'Your request is noted.',
+        tag: null,
+        templateId: null,
+        reason: 'WORDING',
+        note: '',
+        suggestedBody: 'We fixed your dates.',
+        flaggedBy: 'ava@example.test',
+        createdAt: at,
+        patientEmail: 'pat@example.com',
+      },
+    ])
+
+    const row = (await render('flagged')).querySelector('[data-flag]')
+
+    expect(row?.textContent).toContain('pat@example.com')
+    expect(row?.textContent).toContain('ava@example.test')
+    expect(row?.textContent).toContain('Your request is noted.')
+    expect(row?.textContent).toContain('We fixed your dates.')
+    expect(row?.querySelector('a')?.getAttribute('href')).toBe('/admin/cases/case_9')
   })
 })
