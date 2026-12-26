@@ -149,7 +149,7 @@ const dryRun = { mode: 'dry-run' as const, gate: GATE }
 const live = { mode: 'live' as const, gate: GATE }
 
 describe('processEmail: safety, classify, gate', () => {
-  it('sends an emergency to Jason with the safety reply and stops', async () => {
+  it('sends an emergency to Jason with the safety reply', async () => {
     const deps = fakeDeps({ emergency: EMERGENCY_THRESHOLD })
     const outcome = await processEmail(EMAIL, deps, dryRun)
     expect(outcome.toJason).toEqual({ reason: 'emergency' })
@@ -160,7 +160,6 @@ describe('processEmail: safety, classify, gate', () => {
       'Dial 988 from your phone or visit https://988lifeline.org'
     )
     expect(outcome.intent).toBeNull()
-    expect(deps.classifyIntent).not.toHaveBeenCalled()
   })
 
   it('treats a score just under the threshold as no emergency', async () => {
@@ -305,13 +304,13 @@ describe('processEmail: a message on a closed case', () => {
     expect(deps.classifyIntent).toHaveBeenCalledOnce()
   })
 
-  it('checks safety before asking whether the message only thanks us', async () => {
+  it('puts an emergency before a message that only thanks us', async () => {
     const deps = fakeDeps({ emergency: EMERGENCY_THRESHOLD })
     deps.acknowledgesOnly.mockResolvedValue(1)
 
     const emergency = await processEmail(closed, deps, live)
     expect(emergency.toJason).toEqual({ reason: 'emergency' })
-    expect(deps.acknowledgesOnly).not.toHaveBeenCalled()
+    expect(emergency.reply?.templateId).toBe('emergency')
   })
 })
 

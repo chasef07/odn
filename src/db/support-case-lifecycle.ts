@@ -297,6 +297,7 @@ export type CaseTurn = Stamped & {
   readonly outcome: JsonValue
   readonly reply: ReplyFields | null
   readonly request: NewChangeRequest | null
+  readonly also?: NewChangeRequest | null
   readonly step: CaseTransition
   readonly draft: boolean
   readonly reopen: boolean
@@ -344,13 +345,24 @@ async function flagInstead(
 ): Promise<RecordedTurn> {
   const supportCase =
     found.status === SUPPORT_CASE_STATUS.CLOSED ? await reopenClosed(found, turn.at, tx) : found
+  const emergency = turn.request?.reason === EMERGENCY_REASON
+  const sent = emergency && !turn.draft ? turn.reply : null
   const inbound = await addCaseMessage({
     ...turn.inbound,
     caseId: supportCase.id,
     direction: SUPPORT_MESSAGE_DIRECTION.INBOUND,
-    outcome: turn.outcome,
+    outcome: sent ? null : turn.outcome,
     writtenBy: null,
   })
+  const reply =
+    sent &&
+    (await addCaseMessage({
+      ...sent,
+      caseId: supportCase.id,
+      direction: SUPPORT_MESSAGE_DIRECTION.OUTBOUND,
+      outcome: turn.outcome,
+      writtenBy: null,
+    }))
   const request = await saveRequest(
     supportCase.id,
     turn.request && turn.request.kind !== 'REVIEW'
@@ -360,15 +372,16 @@ async function flagInstead(
           submissionId: turn.request?.submissionId ?? supportCase.submissionId,
           proposed: turn.request?.proposed ?? {},
           summary: turn.request?.summary ?? summaryOf(turn.inbound.subject),
-          reason,
+          reason: emergency ? EMERGENCY_REASON : reason,
         },
     turn.at,
     tx
   )
+  if (turn.also) await saveRequest(supportCase.id, turn.also, turn.at, tx)
   return {
     supportCase,
     inbound,
-    reply: null,
+    reply,
     drafted: false,
     request,
     move: { kind: 'held', status: supportCase.status },
@@ -420,7 +433,7 @@ const CORRECTABLE_KINDS: readonly ChangeRequestKind[] = [
 
 const EMERGENCY_REASON = 'emergency'
 
-type Asked = Pick<ChangeRequest, 'kind' | 'submissionId' | 'proposed' | 'reason'>
+type Asked = Pick<ChangeRequest, 'kind' | 'submissionId' | 'proposed' | 'summary' | 'reason'>
 
 function namesChange({ proposed }: Pick<Asked, 'proposed'>): boolean {
   return (
@@ -436,6 +449,9 @@ function covers(open: Asked, wanted: Asked, ownItem: boolean): boolean {
     return (
       open.submissionId === wanted.submissionId && isDeepStrictEqual(open.proposed, wanted.proposed)
     )
+  }
+  if (wanted.reason === EMERGENCY_REASON) {
+    return open.reason === wanted.reason && open.summary === wanted.summary
   }
   if (ownItem || wanted.reason === PATIENT_WROTE_AGAIN_REASON) return open.reason === wanted.reason
   return !namesChange(open)
@@ -614,6 +630,7 @@ export async function recordCaseTurn(target: TurnTarget, turn: CaseTurn): Promis
         ? heldReview(turn, supportCase)
         : null)
     const request = wanted ? await saveRequest(caseId, wanted, turn.at, tx) : null
+    if (turn.also) await saveRequest(caseId, turn.also, turn.at, tx)
 
     if (held) {
       return {

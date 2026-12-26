@@ -1,3 +1,4 @@
+import { setTimeout as sleep } from 'node:timers/promises'
 import { maybeAsksPatient, maybeQuestionText } from '@/lib/maybe-reasons'
 import {
   findActiveNoteVerification,
@@ -7,6 +8,7 @@ import {
 } from '@/db/email-agent'
 import { loadPatientSnapshot, type SnapshotOrder } from '@/db/patient-snapshot'
 import { now, utcDateFromDateOnly } from '@/lib/dates'
+import { logger } from '@/lib/logger'
 import {
   DATE_TAGS,
   checkSafety,
@@ -21,6 +23,7 @@ import {
   type GateConfig,
   type GateResult,
   type IntentTag,
+  type SafetyVerdict,
 } from '@/lib/email-agent/classify'
 import { listEnabledKnowledgeEntries } from '@/db/knowledge-entries'
 import { findSubmissionById } from '@/db/submissions'
@@ -36,6 +39,7 @@ import { extractReplyDetails } from './extract-reply'
 import { communicate, crossedOurLast, hasSent, sentRecently, type WaitingOn } from './communicate'
 import { answerFromKnowledge, clarifyingQuestion, refuseQuestion } from './knowledge'
 import { withAddedEntries } from './knowledge-base'
+import { TAG_LABELS } from './labels'
 import { renderTemplate, type TemplateId } from './templates'
 import type {
   InboundEmail,
@@ -60,7 +64,7 @@ import {
 } from './workflows/note-status'
 import { runWrongEmail } from './workflows/wrong-email'
 import { REPLY_EFFECT, repliesThat } from './reply-effects'
-import { isQueueTag, runQueueRequest } from './workflows/queue'
+import { ASKS_REFUND, isQueueTag, runQueueRequest, wantsRefund } from './workflows/queue'
 import { NO_RESTRICTIONS, runReplyOnly, writeFromKnowledge } from './workflows/reply-only'
 import { REISSUE_TAGS, isReissueTag, runReissue } from './workflows/reissue'
 
@@ -84,6 +88,8 @@ export type {
 } from './types'
 
 export const EMERGENCY_THRESHOLD = 0.2
+
+export const BESIDE_EMERGENCY_MS = 30_000
 
 export const ACKNOWLEDGES_THRESHOLD = 0.8
 
@@ -426,6 +432,109 @@ async function actingMode(tag: IntentTag, opts: ProcessOptions): Promise<Mode> {
   return opts.mode
 }
 
+async function besideEmergency(
+  email: InboundEmail,
+  deps: WorkflowDeps,
+  opts: ProcessOptions,
+  safety: SafetyVerdict
+): Promise<Pick<Decided, 'queue' | 'also'>> {
+  const emergency = review(email, 'emergency', null)
+  const timer = new AbortController()
+  try {
+    const { also, note } = await Promise.race([
+      alsoAsked(email, deps, opts, safety),
+      sleep(BESIDE_EMERGENCY_MS, undefined, { signal: timer.signal }).then(() => {
+        throw new Error('timed out')
+      }),
+    ])
+    return { queue: withNote(emergency, note), also }
+  } catch (error) {
+    logger.error(
+      '[EMAIL_AGENT] Reading the request beside an emergency failed:',
+      error instanceof Error ? error.name : 'unknown'
+    )
+    return { queue: withNote(emergency, 'The agent could not check for other requests') }
+  } finally {
+    timer.abort()
+  }
+}
+
+function withNote(item: QueueRequest, note: string | null): QueueRequest {
+  return note === null ? item : { ...item, summary: `${item.summary}. ${note}` }
+}
+
+const ASKS_NOTHING_OF_JASON: readonly IntentTag[] = [
+  'note_status',
+  'general_question',
+  'not_patient',
+  'other',
+]
+
+async function alsoAsked(
+  email: InboundEmail,
+  deps: WorkflowDeps,
+  opts: ProcessOptions,
+  safety: SafetyVerdict
+): Promise<{ also: QueueRequest | null; note: string | null }> {
+  const [usual, details] = await Promise.all([
+    decideRequest(email, deps, { ...opts, mode: 'dry-run' }, safety),
+    deps.extractRequest(email),
+  ])
+  const refunds = wantsRefund(details)
+  const also =
+    ownItem(email, usual.queue) ??
+    (refunds ? ownItem(email, await refundAtOnce(email, details, deps)) : null)
+  return { also, note: unsavedRequest(email, usual, details, also) }
+}
+
+function unsavedRequest(
+  email: InboundEmail,
+  usual: Decided,
+  details: RequestDetails,
+  also: QueueRequest | null
+): string | null {
+  if (also?.kind === 'REFUND') {
+    const change = details.firstDay ?? details.lastDay ?? details.requestedChange
+    return change === null ? null : 'Also mentions other dates or a change to the note'
+  }
+  if (wantsRefund(details) || ASKS_REFUND.test(email.bodyText)) return 'Also mentions a refund'
+  if (also) return null
+  const tag = usual.intent?.tag
+  const asks =
+    tag &&
+    !ASKS_NOTHING_OF_JASON.includes(tag) &&
+    (tag !== 'maybe_reply' || usual.queue?.kind === 'MAYBE_REPLY')
+  if (asks) return `May also be about: ${TAG_LABELS[tag]}`
+  const dropped = usual.queue?.kind === 'REVIEW' && namesValues(usual.queue)
+  return dropped ? `Also: ${usual.queue?.summary}` : null
+}
+
+function namesValues({ proposed }: QueueRequest): boolean {
+  return Object.keys(proposed).some((key) => key !== 'orderGuess')
+}
+
+function ownItem(email: InboundEmail, queue: QueueRequest | null | undefined): QueueRequest | null {
+  if (!queue || queue.kind === 'MAYBE_REPLY') return null
+  if (queue.kind !== 'REVIEW') return addsNoRequest(email, queue) ? null : queue
+  const { reason, requestedChange } = queue.proposed
+  return reason === 'duplicate_charge' || requestedChange ? queue : null
+}
+
+async function refundAtOnce(
+  email: InboundEmail,
+  details: RequestDetails,
+  deps: WorkflowDeps
+): Promise<QueueRequest | null> {
+  const asked = {
+    ...details,
+    refundRequest: 'insists' as const,
+    refundReason: details.refundReason ?? ('other' as const),
+  }
+  const identity = await deps.extract(email)
+  const { queue } = await runQueueRequest('refund', email, identity, asked, deps)
+  return queue ?? null
+}
+
 async function decide(
   email: InboundEmail,
   deps: WorkflowDeps,
@@ -441,8 +550,20 @@ async function decide(
       ...empty,
       reply: renderTemplate('emergency'),
       toJason: { reason: 'emergency' },
+      ...(await besideEmergency(email, deps, opts, safety)),
     }
   }
+  return decideRequest(email, deps, opts, safety)
+}
+
+async function decideRequest(
+  email: InboundEmail,
+  deps: WorkflowDeps,
+  opts: ProcessOptions,
+  safety: SafetyVerdict
+): Promise<Decided> {
+  const input = classifyInput(email)
+  const empty = { intent: null, gate: null, workflow: null, extracted: null, actions: [] }
 
   const bare = (email.attachments ?? []).length === 0 && waitingOn(email) !== 'patient'
   if (bare && (await deps.acknowledgesOnly(email)) >= ACKNOWLEDGES_THRESHOLD) {

@@ -330,7 +330,7 @@ function diagnosisChange(request: Request): WorkflowResult {
   })
 }
 
-function wantsRefund({ refundRequest, newestAsksRefund }: RequestDetails): boolean {
+export function wantsRefund({ refundRequest, newestAsksRefund }: RequestDetails): boolean {
   if (newestAsksRefund === false) return false
   return refundRequest === 'asks' || refundRequest === 'insists'
 }

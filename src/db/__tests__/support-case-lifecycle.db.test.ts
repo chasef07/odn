@@ -857,6 +857,39 @@ describe('recordCaseTurn', () => {
       ])
     })
 
+    it('saves a refund beside an emergency once, and deciding it leaves the emergency open', async () => {
+      const waiting = await caseIn('OPEN')
+      const both = turn({
+        request: { ...review, reason: 'emergency' },
+        also: refund,
+        step: 'awaitDoctor',
+      })
+
+      await recordCaseTurn({ caseId: waiting.id }, both)
+      await recordCaseTurn({ caseId: waiting.id }, both)
+
+      const rows = await pendingOn(waiting.id)
+      expect(rows.map((row) => [row.kind, row.status])).toEqual([
+        ['REVIEW', 'PENDING'],
+        ['REFUND', 'PENDING'],
+      ])
+      await decideChangeRequest('decline', rows[1].id, { at: later, decidedBy: 'doc@example.com' })
+      expect((await pendingOn(waiting.id)).find((row) => row.kind === 'REVIEW')?.status).toBe(
+        'PENDING'
+      )
+      expect((await findSupportCase(waiting.id))?.status).toBe('WAITING_DOCTOR')
+    })
+
+    it('keeps what a second emergency email also asks for', async () => {
+      const first = { ...review, reason: 'emergency' }
+      const { caseId } = await waitingOn(first)
+      const summary = `${first.summary}. May also be about: Extend the note`
+
+      await recordCaseTurn({ caseId }, turn({ request: { ...first, summary } }))
+
+      expect((await pendingOn(caseId)).map((row) => row.summary)).toEqual([first.summary, summary])
+    })
+
     it('does not let a hand-off about one change hide a new question', async () => {
       const { caseId } = await waitingOn({ ...review, proposed: { reason: 'duplicate_charge' } })
 
@@ -2084,6 +2117,31 @@ describe('draft history and decisions', () => {
       expect(recorded.request).toMatchObject({ ...refund, status: 'PENDING' })
     })
 
+    it('keeps an emergency and its refund while a decision email is unsent and a review is open', async () => {
+      const found = await closedWithUnsentDecision()
+      const item = { submissionId: null, proposed: {}, summary: 'My note' }
+      const sending = { ...drafting, at: latest, draft: false }
+      await recordCaseTurn({ caseId: found.id }, sending)
+
+      const recorded = await recordCaseTurn(
+        { caseId: found.id },
+        {
+          ...sending,
+          request: { ...item, kind: 'REVIEW', reason: 'emergency' },
+          also: { ...item, kind: 'REFUND', reason: 'patient asked for a refund' },
+        }
+      )
+
+      expect(recorded.reply?.direction).toBe('OUTBOUND')
+      expect((await findSupportCase(found.id))?.draftBody).toBe(decisionDraft.body)
+      const pending = (await allRequests()).filter((row) => row.status === 'PENDING')
+      expect(pending.map((row) => row.reason)).toEqual([
+        'patient wrote while a decision email is unsent',
+        'emergency',
+        'patient asked for a refund',
+      ])
+    })
+
     it('keeps the change a hand-off names while a decision email is unsent', async () => {
       const found = await closedWithUnsentDecision()
       const submission = await seedSubmission({ status: 'APPROVED', refund: 'none' })
@@ -2131,6 +2189,33 @@ describe('draft history and decisions', () => {
       expect(await findSupportCase(opened.id)).toMatchObject({ status: 'WAITING_DOCTOR' })
       expect(moved.reply).toBeNull()
       expect(moved.request?.reason).toBe('the case changed while the agent read it')
+    })
+
+    it('sends the emergency reply and leaves a question Jason just asked alone', async () => {
+      const opened = await caseIn('WAITING_DOCTOR')
+      const asked = await requestOn(opened.id, 'NEEDS_INFO')
+
+      const recorded = await recordCaseTurn(
+        { caseId: opened.id, seen: { status: 'OPEN', updatedAt: openedAt } },
+        {
+          ...drafting,
+          answers: true,
+          at: latest,
+          draft: false,
+          step: 'awaitDoctor',
+          request: {
+            kind: 'REVIEW',
+            submissionId: null,
+            proposed: {},
+            summary: 'My note',
+            reason: 'emergency',
+          },
+        }
+      )
+
+      expect(recorded.reply?.direction).toBe('OUTBOUND')
+      expect(recorded.request?.reason).toBe('emergency')
+      expect(await allRequests()).toContainEqual(asked)
     })
 
     it('replies as usual when the case is as the agent read it', async () => {

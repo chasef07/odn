@@ -76,6 +76,8 @@ type Given = {
   addsNothing?: number
   noteUnwanted?: number
   openRequests?: string[]
+  emergency?: number
+  failsReading?: boolean
 }
 
 function verdict(tag: IntentTag, top: number) {
@@ -101,7 +103,10 @@ async function run(given: Given): Promise<Outcome> {
     openCases: given.openRequests ? [{ id: 'case_2', openRequests: given.openRequests }] : [],
   } as unknown as PatientSnapshot
   const deps = {
-    checkSafety: vi.fn(async () => ({ emergency: 0.01, model: 'fake-safety' })),
+    checkSafety: vi.fn(async () => ({
+      emergency: given.emergency ?? 0.01,
+      model: 'fake-safety',
+    })),
     classifyIntent: vi.fn(async () => verdict(given.tag, given.probability ?? 0.95)),
     extract: vi.fn(async () => ({
       reference: null,
@@ -109,7 +114,10 @@ async function run(given: Given): Promise<Outcome> {
       lastName: null,
       dateOfBirth: null,
     })),
-    extractRequest: vi.fn(async () => ({ ...NO_DETAILS, ...given.details })),
+    extractRequest: vi.fn(async () => {
+      if (given.failsReading) throw new Error('model is down')
+      return { ...NO_DETAILS, ...given.details }
+    }),
     extractReplyDetails: vi.fn(async () => ({ followUp: null })),
     findSubmissions: vi.fn(async (query: SubmissionQuery) =>
       query.by === 'email' && query.email !== SENDER ? (given.elsewhere ?? []) : orders
@@ -335,6 +343,114 @@ describe('a refund and other days in one message about a note that was not accep
     })
     expect(outcome.queue?.kind).toBe('DATES')
     expect(outcome.queue?.summary).toContain('also asked for a refund')
+  })
+})
+
+describe('a request inside an emergency email', () => {
+  const emergency = 0.9
+  const body = 'I am in the hospital and cannot breathe well. Cancel this and refund me please.'
+  const refund = { refundRequest: 'asks', newestAsksRefund: true } as const
+
+  it.each([
+    ['no reason', {}],
+    ['a note that was not accepted', { refundReason: 'not_accepted' as const }],
+  ])('queues a refund with %s beside the emergency, without asking first', async (_n, extra) => {
+    const outcome = await run({ tag: 'refund', body, emergency, details: { ...refund, ...extra } })
+    expect(outcome.reply?.templateId).toBe('emergency')
+    expect(outcome.queue).toMatchObject({ kind: 'REVIEW', reason: 'emergency' })
+    expect(outcome.also).toMatchObject({ kind: 'REFUND', submissionId: order().id })
+  })
+
+  it('names the other days when the refund gets the item', async () => {
+    const outcome = await run({
+      tag: 'refund',
+      body: 'I am in the ER. Extend it to December 10 or refund me.',
+      emergency,
+      details: { ...refund, lastDay: day('2026-12-10') },
+    })
+    expect(outcome.also?.kind).toBe('REFUND')
+    expect(outcome.queue?.summary).toContain('other dates')
+  })
+
+  it('queues other days beside the emergency', async () => {
+    const outcome = await run({
+      tag: 'dates_wrong',
+      body: 'I fainted and I am in the ER. The note should say December 2 to 4.',
+      emergency,
+      details: {
+        dateChange: 'correction',
+        firstDay: day('2026-12-02'),
+        lastDay: day('2026-12-04'),
+      },
+    })
+    expect(outcome.queue).toMatchObject({ kind: 'REVIEW', reason: 'emergency' })
+    expect(outcome.also?.kind).toBe('DATES')
+  })
+
+  it.each([
+    ['no order matches', { orders: [] }, 'mentions a refund'],
+    ['the refund is only conditional', { details: {} }, 'mentions a refund'],
+    [
+      'an extension misses its last day',
+      { tag: 'extension', body: 'I fainted. Extend it', details: {} },
+      'Extend',
+    ],
+    ['reading it fails', { failsReading: true }, 'could not check'],
+  ])('still sends the emergency reply and tells Jason when %s', async (_n, extra, note) => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    const given: Given = { tag: 'refund', body, emergency, details: refund }
+    const outcome = await run({ ...given, ...(extra as Partial<Given>) })
+    expect(outcome.reply?.templateId).toBe('emergency')
+    expect(outcome.queue).toMatchObject({ kind: 'REVIEW', reason: 'emergency' })
+    expect(outcome.queue?.summary).toContain(note)
+    expect(outcome.also ?? null).toBeNull()
+  })
+})
+
+describe('an emergency email while something already waits', () => {
+  const emergency = 0.9
+
+  it.each([
+    ['PENDING', 'asks'],
+    ['PENDING', 'insists'],
+    ['NEEDS_INFO', 'insists'],
+  ] as const)(
+    'leaves a %s refund as it is when the patient %s, so its reason is not lost',
+    async (status, refundRequest) => {
+      const outcome = await run({
+        tag: 'refund',
+        body: 'I have chest pain. I still want my refund.',
+        emergency,
+        details: { refundRequest, newestAsksRefund: true },
+        requests: [
+          {
+            kind: 'REFUND',
+            status,
+            submissionId: order().id,
+            proposed: { reason: 'not_accepted', details: 'HR rejected it' },
+          },
+        ] as unknown as CaseRequest[],
+      })
+      expect(outcome.also).toBeNull()
+      expect(outcome.queue?.summary).toContain('mentions a refund')
+    }
+  )
+
+  it('does not turn a cry for help into an answer for the doctor', async () => {
+    const outcome = await run({
+      tag: 'other',
+      body: 'I have crushing chest pain right now, I think it is a heart attack.',
+      emergency,
+      orders: [
+        order({
+          status: 'MAYBE',
+          maybeReason: 'MORE_INFO_NEEDED',
+          maybeEmailSentAt: new Date('2026-12-06T15:00:00.000Z'),
+        }),
+      ],
+    })
+    expect(outcome.also).toBeNull()
+    expect(outcome.queue).toMatchObject({ reason: 'emergency', summary: 'My note' })
   })
 })
 

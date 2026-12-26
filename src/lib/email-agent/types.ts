@@ -91,6 +91,7 @@ export type Outcome = {
   reply: Reply | null
   toJason: { reason: string } | null
   queue: QueueRequest | null
+  also?: QueueRequest | null
   knowledgeGap: KnowledgeGap | null
   snapshot: PatientSnapshot | null
   patientCase: { status: PatientCaseStatus }
