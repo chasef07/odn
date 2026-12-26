@@ -7,6 +7,7 @@ import {
   approveOrReapproveOrder,
   denyPendingOrder,
   moveSubmissionToMaybe,
+  finishPendingRefund,
   refundForCustomer,
   settleOrderSupportCases,
 } from '@/app/admin/_actions/shared'
@@ -441,7 +442,8 @@ async function runEffect(
       followUp: null,
     }
   }
-  if (action === 'refund' && !(order && REFUNDABLE_ANYWHERE.has(order.status))) {
+  const refundPending = order !== null && refundState(order.stripeRefundId) === 'reserved'
+  if (action === 'refund' && !(order && (refundPending || REFUNDABLE_ANYWHERE.has(order.status)))) {
     return { ok: false, error: 'This order cannot be refunded from this request. Reload the page' }
   }
   if (action !== 'approve' && action !== 'refund') return NO_EFFECT
@@ -449,8 +451,7 @@ async function runEffect(
   if (action === 'refund' || kind === 'refund') {
     if (!request.submissionId) return { ok: false, error: 'No order is linked to this request' }
     if (!order?.paymentAmount) return { ok: false, error: 'No payment is linked to this request' }
-    const state = refundState(order.stripeRefundId)
-    if (state === 'refunded') {
+    if (refundState(order.stripeRefundId) === 'refunded') {
       return {
         ok: true,
         did: null,
@@ -459,19 +460,9 @@ async function runEffect(
         followUp: null,
       }
     }
-    if (state === 'reserved') {
-      return {
-        ok: false,
-        error:
-          'A refund for this order was started but its outcome is unknown. Settle it on the order page, then decide here.',
-      }
-    }
-    const refunded = await refundForCustomer(
-      request.submissionId,
-      admin.doctorId,
-      now(),
-      options?.denial
-    )
+    const refunded = refundPending
+      ? await finishPendingRefund(order, now())
+      : await refundForCustomer(request.submissionId, admin.doctorId, now(), options?.denial)
     if (!refunded.success) return { ok: false, error: refunded.error ?? 'The refund failed' }
     return {
       ok: true,

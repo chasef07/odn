@@ -6,6 +6,14 @@ function whichOrder(refund: ChangeRequest, orderId: string): string {
   return refund.submissionId ? 'another order' : 'an order that is not linked yet'
 }
 
+export function refundsAsked(
+  refunds: ChangeRequest[],
+  orderId: string,
+  caseId: string
+): ChangeRequest[] {
+  return refunds.filter((refund) => refund.submissionId === orderId || refund.caseId !== caseId)
+}
+
 export function RefundAsked({
   refunds,
   orderId,
@@ -15,10 +23,7 @@ export function RefundAsked({
   orderId: string
   caseId: string
 }) {
-  const relevant = refunds.filter(
-    (refund) => refund.submissionId === orderId || refund.caseId !== caseId
-  )
-  return relevant.map((refund) => (
+  return refunds.map((refund) => (
     <p
       key={refund.id}
       role="alert"

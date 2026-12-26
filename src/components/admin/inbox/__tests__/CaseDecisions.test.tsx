@@ -240,8 +240,12 @@ describe('deciding a case beside its chart', () => {
       '/admin/changes/review?id=elsewhere'
     )
 
+    const approve = screen.getByRole('button', { name: 'Approve' })
+    expect(approve.parentElement?.textContent).toContain('The patient also asked for a refund.')
+
     rerender(screenOf([here], { refunds: [here] }))
     expect(screen.queryByText(/The patient asked for a refund of/)).toBeNull()
+    expect(screen.queryByText(/The patient also asked for a refund/)).toBeNull()
   })
 
   it('never promises a refund or an email on a Manual order', async () => {
@@ -254,6 +258,26 @@ describe('deciding a case beside its chart', () => {
     expect(explained('Deny')).toContain('No refund and no email.')
     await user.click(screen.getByRole('button', { name: 'Deny' }))
     expect(screen.getByRole('dialog').textContent).not.toContain('Refund Submission')
+  })
+
+  it('offers to finish a refund Stripe did not confirm, and never to deny it', async () => {
+    const user = userEvent.setup()
+    const orders = [
+      { ...ORDER, status: 'DENIED', stripeRefundId: `pending_${ORDER.id}` } as Submission,
+    ]
+    const { rerender } = render(screenOf([on('refund', { kind: 'REFUND' })], { orders }))
+    expect(screen.queryByRole('button', { name: 'Deny' })).toBeNull()
+
+    rerender(screenOf([on('dates'), on('refund', { kind: 'REFUND' })], { orders }))
+    expect(screen.queryByRole('button', { name: 'Deny' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull()
+    expect(screen.getAllByRole('button', { name: 'Finish refund' })).toHaveLength(1)
+
+    rerender(screenOf([on('dates')], { orders }))
+    await user.click(screen.getByRole('button', { name: 'Finish refund' }))
+    await user.click(screen.getByRole('button', { name: 'Yes, finish refund' }))
+
+    expect(actions.resolveIssue.mock.calls[0].slice(0, 2)).toEqual(['dates', 'refund'])
   })
 
   it('lets a refund request on an already refunded order be answered', async () => {

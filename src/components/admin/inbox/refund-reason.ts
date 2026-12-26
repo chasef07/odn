@@ -19,3 +19,5 @@ export function refundReasonFor(
 export function mentionsRefund(text: string): boolean {
   return /refund|money back|reimburs|reembols/i.test(text)
 }
+
+export const REFUND_STAYS_OPEN = 'The patient also asked for a refund. That request stays open.'
