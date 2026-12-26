@@ -1,7 +1,18 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { SubmissionStatus } from '@/db/types'
 import { AGENT_SENDER } from '@/lib/email-agent/senders'
-import { markDecisionReplySent, resolveIssue, retryDecisionReply } from './actions'
+import {
+  chooseOrder,
+  findOrders,
+  markDecisionReplySent,
+  resolveIssue as resolveIssueOnScreen,
+  retryDecisionReply,
+  updateChart,
+  type InlineNoteEdits,
+  type ResolveIssueOptions,
+  type SeenOnScreen,
+} from './actions'
+import type { IssueAction } from '@/lib/email-agent/decisions'
 
 const m = vi.hoisted(() => ({
   getSession: vi.fn(),
@@ -23,6 +34,8 @@ const m = vi.hoisted(() => ({
   updateDetails: vi.fn(),
   mail: vi.fn(),
   markThreadRead: vi.fn(),
+  linkOrder: vi.fn(),
+  search: vi.fn(),
 }))
 
 vi.mock('@/lib/auth', () => ({ auth: { api: { getSession: m.getSession } } }))
@@ -56,7 +69,9 @@ vi.mock('@/app/admin/_actions/shared', () => ({
 vi.mock('@/db/submissions', () => ({
   findSubmissionById: m.findSubmission,
   updateSubmissionDetails: m.updateDetails,
+  searchSubmissionsPage: m.search,
 }))
+vi.mock('@/db/request-order', () => ({ linkRequestOrder: m.linkOrder }))
 vi.mock('@/lib/email-agent/gmail/send', () => ({
   mailCaseDraft: m.mail,
   markCaseThreadRead: m.markThreadRead,
@@ -71,6 +86,21 @@ const request = (change: Record<string, unknown> = {}) => ({
   proposed: {},
   ...change,
 })
+
+const loadedAt = new Date('2026-12-01T09:00:00.000Z')
+
+const SEEN: SeenOnScreen = {
+  orderId: 'sub_1',
+  orderUpdatedAt: loadedAt.toISOString(),
+  lastInboundId: null,
+}
+
+const resolveIssue = (
+  id: string,
+  action: IssueAction,
+  text?: string,
+  options?: ResolveIssueOptions
+) => resolveIssueOnScreen(id, action, SEEN, text, options)
 
 const order = (change: Record<string, unknown> = {}) => ({
   id: 'sub_1',
@@ -90,6 +120,9 @@ const order = (change: Record<string, unknown> = {}) => ({
   otherNotePurpose: null,
   absenceReason: 'Feeling sick',
   otherAbsenceReason: null,
+  email: 'pat@example.com',
+  patientDateOfBirth: new Date('1990-05-15T00:00:00.000Z'),
+  updatedAt: loadedAt,
   ...change,
 })
 
@@ -453,6 +486,30 @@ describe('resolveIssue', () => {
     }
   })
 
+  it('decides nothing while an earlier decision email on the case is unsent, so that email is not lost', async () => {
+    m.findCase.mockResolvedValue({
+      id: 'case_1',
+      status: 'WAITING_DOCTOR',
+      draftedAt: loadedAt,
+      draftTemplateId: 'decision_refund_issued',
+    })
+
+    expect(await resolveIssue('req_1', 'approve')).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('was not sent'),
+    })
+    expect(m.refund).not.toHaveBeenCalled()
+    expect(m.decide).not.toHaveBeenCalled()
+  })
+
+  it('refuses to decline an order that needs a denial reason without one', async () => {
+    m.findRequest.mockResolvedValue(request({ kind: 'DATES' }))
+    m.findSubmission.mockResolvedValue(order({ status: SubmissionStatus.MAYBE }))
+
+    expect(await resolveIssue('req_1', 'deny', 'Sorry, no.')).toMatchObject({ ok: false })
+    expect(m.decide).not.toHaveBeenCalled()
+  })
+
   it('refuses an action that does not fit, an unknown one, or a decided request', async () => {
     expect(await resolveIssue('req_1', 'handled')).toEqual({
       ok: false,
@@ -467,7 +524,7 @@ describe('resolveIssue', () => {
     m.findRequest.mockResolvedValue(null)
     expect(await resolveIssue('req_1', 'approve')).toEqual({
       ok: false,
-      error: 'Not updated: the request was not found',
+      error: expect.stringContaining('no longer here'),
     })
     expect(m.refund).not.toHaveBeenCalled()
     expect(m.decide).not.toHaveBeenCalled()
@@ -488,8 +545,7 @@ describe('resolveIssue', () => {
 
     expect(await resolveIssue('req_1', 'deny')).toEqual({
       ok: true,
-      warning:
-        'Decision saved, but the email to the patient was not sent: Not sent: Gmail refused it (400).',
+      warning: 'The email to the patient was not sent: Not sent: Gmail refused it (400).',
     })
     expect(m.decide).toHaveBeenCalledOnce()
   })
@@ -580,6 +636,206 @@ describe('resolveIssue', () => {
 
     await expect(resolveIssue('req_1', 'approve')).rejects.toThrow('redirected')
     expect(m.refund).not.toHaveBeenCalled()
+  })
+})
+
+describe('deciding only what was on screen', () => {
+  const nothingHappened = () => {
+    for (const effect of [
+      m.refund,
+      m.denyPending,
+      m.moveToMaybe,
+      m.updateDetails,
+      m.approveOrReapprove,
+      m.decide,
+      m.mail,
+      m.settleCases,
+    ]) {
+      expect(effect).not.toHaveBeenCalled()
+    }
+  }
+
+  it('refunds nothing when the request points to another order than the one shown', async () => {
+    const shown = { ...SEEN, orderId: 'sub_other' }
+
+    expect(await resolveIssueOnScreen('req_1', 'approve', shown)).toEqual({
+      ok: false,
+      error: expect.stringContaining('now points to another order'),
+    })
+    expect(
+      await resolveIssueOnScreen('req_1', 'approve', { ...SEEN, orderId: null })
+    ).toMatchObject({ ok: false })
+    nothingHappened()
+  })
+
+  it('does nothing when the chart changed or the patient wrote after the page opened', async () => {
+    m.findSubmission.mockResolvedValue(order({ updatedAt: new Date('2026-12-01T09:05:00.000Z') }))
+    expect(await resolveIssue('req_1', 'approve')).toEqual({
+      ok: false,
+      error: expect.stringContaining('this chart changed after you opened it'),
+    })
+
+    m.findSubmission.mockResolvedValue(order())
+    m.messages.mockResolvedValue([
+      { id: 'in_1', direction: 'INBOUND', subject: 'Refund please' },
+      { id: 'in_2', direction: 'INBOUND', subject: 'Never mind, keep it' },
+      { id: 'out_1', direction: 'OUTBOUND', subject: 'Re: Refund please' },
+    ])
+    const shown = { ...SEEN, lastInboundId: 'in_1' }
+    for (const action of ['approve', 'deny'] as const) {
+      expect(await resolveIssueOnScreen('req_1', action, shown)).toEqual({
+        ok: false,
+        error: expect.stringContaining('the patient wrote again after you opened this'),
+      })
+    }
+    nothingHappened()
+
+    expect(
+      await resolveIssueOnScreen('req_1', 'approve', { ...SEEN, lastInboundId: 'in_2' })
+    ).toEqual({ ok: true, warning: null })
+  })
+})
+
+describe('updateChart', () => {
+  const edits = (change: Partial<InlineNoteEdits> = {}): InlineNoteEdits => ({
+    firstDayOff: '2026-12-01',
+    lastDayOff: '2026-12-02',
+    evaluationDate: '2026-12-01',
+    diagnosis: '',
+    withRestrictions: false,
+    ...change,
+  })
+
+  beforeEach(() => m.findRequest.mockResolvedValue(request({ kind: 'REVIEW' })))
+
+  it('saves a corrected email and date of birth without sending or deciding anything', async () => {
+    expect(
+      await updateChart(
+        'req_1',
+        SEEN,
+        edits({ email: ' new@example.com ', patientDateOfBirth: '1991-05-15' }),
+        false
+      )
+    ).toEqual({ ok: true, warning: null })
+
+    expect(m.updateDetails).toHaveBeenCalledExactlyOnceWith(
+      'sub_1',
+      {
+        email: 'new@example.com',
+        patientDateOfBirth: new Date('1991-05-15T00:00:00.000Z'),
+      },
+      expect.any(Date)
+    )
+    expect(m.approveOrReapprove).not.toHaveBeenCalled()
+    expect(m.settleCases).not.toHaveBeenCalled()
+    expect(m.decide).not.toHaveBeenCalled()
+  })
+
+  it('sends the updated note with the new evaluation date and settles the order', async () => {
+    expect(await updateChart('req_1', SEEN, edits({ evaluationDate: '2026-11-30' }), true)).toEqual(
+      { ok: true, warning: null }
+    )
+
+    expect(m.updateDetails).not.toHaveBeenCalled()
+    expect(m.approveOrReapprove).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ submissionId: 'sub_1', evaluationDate: '2026-11-30' })
+    )
+    expect(m.settleCases).toHaveBeenCalledExactlyOnceWith(
+      'sub_1',
+      'approved',
+      'doctor@example.test',
+      expect.any(Date)
+    )
+  })
+
+  it('keeps the request open and says so when the note email fails', async () => {
+    m.approveOrReapprove.mockResolvedValue({ success: true, warning: 'The email failed to send' })
+
+    expect(await updateChart('req_1', SEEN, edits(), true)).toEqual({
+      ok: true,
+      warning: 'The email failed to send. This request stays open; send the note again.',
+    })
+    expect(m.settleCases).not.toHaveBeenCalled()
+  })
+
+  it('says the chart was saved when only the note could not be made', async () => {
+    m.approveOrReapprove.mockResolvedValue({ success: false, error: 'No PDF' })
+
+    expect(await updateChart('req_1', SEEN, edits({ lastDayOff: '2026-12-03' }), true)).toEqual({
+      ok: false,
+      error: 'The chart was saved, but the note was not sent: No PDF',
+    })
+  })
+
+  it('touches nothing when an edit is invalid, the order cannot take a note, or the page is old', async () => {
+    const refused = async (change: Partial<InlineNoteEdits>, send = false) =>
+      expect(await updateChart('req_1', SEEN, edits(change), send)).toMatchObject({ ok: false })
+    await refused({ email: 'not an email' })
+    await refused({ patientDateOfBirth: '2999-01-01' })
+    await refused({ lastDayOff: '2026-11-01' })
+    await refused({})
+    m.findSubmission.mockResolvedValue(order({ status: SubmissionStatus.MANUAL }))
+    await refused({ lastDayOff: '2026-12-03' }, true)
+    m.findSubmission.mockResolvedValue(order({ stripeRefundId: 're_1' }))
+    await refused({ lastDayOff: '2026-12-03' }, true)
+    m.findSubmission.mockResolvedValue(order({ updatedAt: new Date('2026-12-02T00:00:00.000Z') }))
+    await refused({ lastDayOff: '2026-12-03' })
+    m.findSubmission.mockResolvedValue(order())
+    m.findRequest.mockResolvedValue(request({ kind: 'REVIEW', status: 'APPROVED' }))
+    await refused({ lastDayOff: '2026-12-03' })
+
+    expect(m.updateDetails).not.toHaveBeenCalled()
+    expect(m.approveOrReapprove).not.toHaveBeenCalled()
+  })
+})
+
+describe('chooseOrder', () => {
+  it('links the shown requests of one case to the picked order', async () => {
+    m.linkOrder.mockResolvedValue(['req_1', 'req_2'])
+
+    expect(await chooseOrder(['req_1', 'req_2'], { from: null, to: 'sub_9' })).toEqual({
+      ok: true,
+      warning: null,
+    })
+    expect(m.linkOrder).toHaveBeenCalledExactlyOnceWith(['req_1', 'req_2'], {
+      from: null,
+      to: 'sub_9',
+    })
+  })
+
+  it('refuses requests of two cases, a missing order, and reports one that moved meanwhile', async () => {
+    m.findRequest.mockImplementation(async (id: string) => request({ id, caseId: `case_${id}` }))
+    expect(await chooseOrder(['a', 'b'], { from: null, to: 'sub_9' })).toMatchObject({ ok: false })
+    m.findRequest.mockResolvedValue(request())
+    m.findSubmission.mockResolvedValue(null)
+    expect(await chooseOrder(['a'], { from: null, to: 'gone' })).toMatchObject({ ok: false })
+    expect(m.linkOrder).not.toHaveBeenCalled()
+
+    m.findSubmission.mockResolvedValue(order())
+    m.linkOrder.mockResolvedValue([])
+    expect(await chooseOrder(['a'], { from: null, to: 'sub_9' })).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('decided or moved'),
+    })
+  })
+})
+
+describe('findOrders', () => {
+  it('searches by email, order number or name, whichever was typed', async () => {
+    m.search.mockResolvedValue({ submissions: [order()], total: 7 })
+
+    for (const [typed, search] of [
+      ['Pat@Example.com', { by: 'email', term: 'pat@example.com' }],
+      ['#ABCD1234', { by: 'idPrefix', prefix: 'abcd1234' }],
+      ['Pat Q Example', { by: 'fullName', firstName: 'Pat', lastName: 'Example' }],
+      ['Example', { by: 'anyName', term: 'Example' }],
+    ] as const) {
+      expect(await findOrders(typed)).toMatchObject({ orders: [{ id: 'sub_1' }], total: 7 })
+      expect(m.search).toHaveBeenLastCalledWith(search, { skip: 0, take: 5 })
+    }
+    m.search.mockClear()
+    expect(await findOrders('  ')).toEqual({ orders: [], total: 0 })
+    expect(m.search).not.toHaveBeenCalled()
   })
 })
 

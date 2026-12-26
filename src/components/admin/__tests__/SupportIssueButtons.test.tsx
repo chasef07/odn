@@ -1,9 +1,12 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { SupportIssueButtons } from '../SupportIssueButtons'
-import { ChangeRequestCallout, type IssueOrder } from '../inbox/ChangeRequestCallout'
-import { SubmissionStatus, type ChangeRequest } from '@/db/types'
+import type { ComponentProps } from 'react'
+import { SupportIssueButtons as Buttons } from '../SupportIssueButtons'
+import { ORDER, request } from '../inbox/__tests__/fixtures'
+import { ChangeRequestCallout } from '../inbox/ChangeRequestCallout'
+import { DecisionNotices } from '../inbox/DecisionNotices'
+import { SubmissionStatus, type ChangeRequest, type Submission } from '@/db/types'
 
 const resolveIssue = vi.hoisted(() => vi.fn())
 const router = vi.hoisted(() => ({ refresh: vi.fn(), push: vi.fn() }))
@@ -18,38 +21,38 @@ beforeEach(() => {
   router.push.mockReset()
 })
 
-function request(id: string, change: Partial<ChangeRequest> = {}): ChangeRequest {
-  return {
-    id,
-    caseId: `case_${id}`,
-    submissionId: null,
-    kind: 'DATES',
-    proposed: { firstDay: '2026-12-08', lastDay: '2026-12-10' },
-    summary: `summary ${id}`,
-    reason: 'r',
-    status: 'PENDING',
-    decidedBy: null,
-    decidedAt: null,
-    createdAt: new Date('2026-12-01T15:00:00.000Z'),
-    ...change,
-  }
+const SEEN = { orderId: null, orderUpdatedAt: null, lastInboundId: 'm1' }
+
+function SupportIssueButtons(props: Omit<ComponentProps<typeof Buttons>, 'seen'>) {
+  return (
+    <DecisionNotices>
+      <Buttons seen={SEEN} {...props} />
+    </DecisionNotices>
+  )
+}
+
+function Callout({ request, note }: { request: ChangeRequest; note: Submission | null }) {
+  return (
+    <DecisionNotices>
+      <ChangeRequestCallout
+        request={request}
+        note={note}
+        seen={SEEN}
+        sameOrder={[]}
+        elsewhere={0}
+        wroteSince={0}
+        nextHref={null}
+      />
+    </DecisionNotices>
+  )
 }
 
 describe('SupportIssueButtons', () => {
   it('offers a confirmed refund on any issue only while its order is Maybe with a refundable payment', async () => {
     const user = userEvent.setup()
-    const order = {
-      id: 'sub_1',
-      patientFirstName: 'Pat',
-      patientLastName: 'Example',
-      status: SubmissionStatus.MAYBE,
-      firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
-      lastDayOff: new Date('2026-12-02T00:00:00.000Z'),
-      paymentAmount: 2495,
-      stripeRefundId: null,
-    }
-    const callout = (kind: ChangeRequest['kind'], change: Partial<IssueOrder> = {}) => (
-      <ChangeRequestCallout
+    const order = { ...ORDER, status: SubmissionStatus.MAYBE }
+    const callout = (kind: ChangeRequest['kind'], change: Partial<Submission> = {}) => (
+      <Callout
         request={request('req_1', { kind, proposed: { orderGuess: true } })}
         note={{ ...order, ...change }}
       />
@@ -73,7 +76,7 @@ describe('SupportIssueButtons', () => {
     expect(resolveIssue).not.toHaveBeenCalled()
     expect(screen.getByRole('alert').textContent).toContain('guessed which order')
     await user.click(screen.getByRole('button', { name: 'Yes, refund' }))
-    expect(resolveIssue).toHaveBeenCalledExactlyOnceWith('req_1', 'refund', '', undefined)
+    expect(resolveIssue).toHaveBeenCalledExactlyOnceWith('req_1', 'refund', SEEN, '', undefined)
   })
 
   it('shows the prewritten question in an editable box and sends only the edited text on Maybe', async () => {
@@ -101,6 +104,7 @@ describe('SupportIssueButtons', () => {
     expect(resolveIssue).toHaveBeenCalledExactlyOnceWith(
       'req_1',
       'askInfo',
+      SEEN,
       'Which day did you return to work?',
       undefined
     )
@@ -123,23 +127,6 @@ describe('SupportIssueButtons', () => {
 
     expect(screen.queryByRole('textbox')).toBeNull()
     expect(resolveIssue).not.toHaveBeenCalled()
-  })
-
-  it('starts fresh, with no editor, text or error, when the page shows another request', async () => {
-    const user = userEvent.setup()
-    resolveIssue.mockResolvedValue({ ok: false, error: 'Something failed' })
-    const { rerender } = render(<ChangeRequestCallout request={request('first')} note={null} />)
-
-    await user.click(screen.getByRole('button', { name: 'Maybe' }))
-    await user.type(screen.getByRole('textbox'), ' Extra.')
-    await user.click(screen.getByRole('button', { name: 'Email this to patient' }))
-    expect(screen.getByRole('alert').textContent).toBe('Something failed')
-
-    rerender(<ChangeRequestCallout request={request('second')} note={null} />)
-
-    expect(screen.queryByRole('textbox')).toBeNull()
-    expect(screen.queryByRole('alert')).toBeNull()
-    expect(screen.getByRole('button', { name: 'Approve' })).not.toBeNull()
   })
 
   it('opens an editable decline box on Deny for an approved note and stays on warning', async () => {
@@ -166,11 +153,52 @@ describe('SupportIssueButtons', () => {
     expect(box).toHaveValue('Sorry, you have already reached the limit for note changes.')
     await user.click(screen.getByRole('button', { name: 'Send decline & close' }))
 
-    expect(screen.getByRole('status').textContent).toContain('Gmail refused it.')
-    expect(screen.queryByRole('button', { name: 'Deny' })).toBeNull()
+    expect(screen.getByRole('alert').textContent).toContain('Gmail refused it.')
     expect(router.push).not.toHaveBeenCalled()
-    await user.click(screen.getByRole('button', { name: 'Next issue' }))
-    expect(router.push).toHaveBeenCalledExactlyOnceWith('/admin/changes/review?id=req_2')
+    expect(screen.getByRole('link', { name: 'Continue' }).getAttribute('href')).toBe(
+      '/admin/changes/review?id=req_2'
+    )
+  })
+
+  it('says it is unknown what happened when the server does not answer, and asks for a check', async () => {
+    const user = userEvent.setup()
+    resolveIssue.mockRejectedValue(new Error('network'))
+    render(
+      <SupportIssueButtons
+        requestId="req_1"
+        kind="handOff"
+        canRefund={false}
+        canAskForInfo={false}
+        askText=""
+        nextHref="/next"
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Mark as handled' }))
+
+    expect(screen.getByRole('alert').textContent).toContain('The server did not answer')
+    expect(router.push).not.toHaveBeenCalled()
+  })
+
+  it('decides once on a double click', async () => {
+    const user = userEvent.setup()
+    let answer = (_: unknown) => {}
+    resolveIssue.mockReturnValue(new Promise((resolve) => (answer = resolve)))
+    render(
+      <SupportIssueButtons
+        requestId="req_1"
+        kind="handOff"
+        canRefund={false}
+        canAskForInfo={false}
+        askText=""
+      />
+    )
+
+    await user.dblClick(screen.getByRole('button', { name: 'Mark as handled' }))
+
+    expect(resolveIssue).toHaveBeenCalledTimes(1)
+    answer({ ok: true, warning: null })
+    await waitFor(() => expect(router.refresh).toHaveBeenCalledTimes(1))
   })
 
   it('moves to the next issue when the decision and its email both went through', async () => {
@@ -192,93 +220,6 @@ describe('SupportIssueButtons', () => {
     await user.click(screen.getByRole('button', { name: 'Send decline & close' }))
 
     expect(router.push).toHaveBeenCalledExactlyOnceWith('/admin/changes/review?id=req_2')
-  })
-
-  it('edits diagnosis and symptoms inline on the same screen and sends them on Approve', async () => {
-    const user = userEvent.setup()
-    render(
-      <ChangeRequestCallout
-        request={request('diag', {
-          kind: 'DIAGNOSIS',
-          submissionId: 'sub_1',
-          proposed: { diagnosis: 'Influenza' },
-        })}
-        note={{
-          id: 'sub_1',
-          patientFirstName: 'Pat',
-          patientLastName: 'Example',
-          status: SubmissionStatus.APPROVED,
-          firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
-          lastDayOff: new Date('2026-12-02T00:00:00.000Z'),
-          paymentAmount: 2999,
-          stripeRefundId: null,
-          approvalDiagnosis: 'Viral URI',
-          approvalWithRestrictions: false,
-          symptoms: ['Fever'],
-          absenceReason: 'Feeling sick',
-        }}
-      />
-    )
-
-    const diagnosisInput = screen.getByLabelText('Diagnosis')
-    expect(diagnosisInput).toHaveValue('Influenza')
-    await user.clear(diagnosisInput)
-    await user.type(diagnosisInput, 'Acute bronchitis')
-    await user.click(screen.getByLabelText('Cough'))
-    await user.click(screen.getByRole('button', { name: 'Approve' }))
-
-    expect(resolveIssue).toHaveBeenCalledWith(
-      'diag',
-      'approve',
-      '',
-      expect.objectContaining({
-        noteEdits: expect.objectContaining({
-          firstDayOff: '2026-12-01',
-          lastDayOff: '2026-12-02',
-          diagnosis: 'Acute bronchitis',
-          symptoms: ['Fever', 'Cough'],
-        }),
-      })
-    )
-  })
-
-  it('lets an admin replace a symptom label the form no longer offers', async () => {
-    const user = userEvent.setup()
-    render(
-      <ChangeRequestCallout
-        request={request('diag', {
-          kind: 'DIAGNOSIS',
-          submissionId: 'sub_1',
-          proposed: { diagnosis: 'Influenza' },
-        })}
-        note={{
-          id: 'sub_1',
-          patientFirstName: 'Pat',
-          patientLastName: 'Example',
-          status: SubmissionStatus.APPROVED,
-          firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
-          lastDayOff: new Date('2026-12-02T00:00:00.000Z'),
-          paymentAmount: 2999,
-          stripeRefundId: null,
-          approvalDiagnosis: 'Viral URI',
-          approvalWithRestrictions: false,
-          symptoms: ['Fever or chills'],
-          absenceReason: 'Feeling sick',
-        }}
-      />
-    )
-
-    expect(screen.getByLabelText('Fever or chills')).toBeChecked()
-    await user.click(screen.getByLabelText('Fever or chills'))
-    await user.click(screen.getByLabelText('Chills'))
-    await user.click(screen.getByRole('button', { name: 'Approve' }))
-
-    expect(resolveIssue).toHaveBeenCalledWith(
-      'diag',
-      'approve',
-      '',
-      expect.objectContaining({ noteEdits: expect.objectContaining({ symptoms: ['Chills'] }) })
-    )
   })
 
   it('opens the standard denial reason dialog when denying a pending review order', async () => {
@@ -339,32 +280,27 @@ describe('SupportIssueButtons', () => {
       'We resent your note.'
     )
     await user.click(screen.getByRole('button', { name: 'Send answer to patient' }))
-    expect(resolveIssue).toHaveBeenCalledWith('req_1', 'approve', 'We resent your note.', undefined)
+    expect(resolveIssue).toHaveBeenCalledWith(
+      'req_1',
+      'approve',
+      SEEN,
+      'We resent your note.',
+      undefined
+    )
 
-    await user.click(screen.getByRole('button', { name: 'Mark as handled' }))
-    expect(resolveIssue).toHaveBeenLastCalledWith('req_1', 'handled', '', undefined)
+    await user.click(await screen.findByRole('button', { name: 'Mark as handled' }))
+    expect(resolveIssue).toHaveBeenLastCalledWith('req_1', 'handled', SEEN, '', undefined)
   })
 
-  it('says a refund that started without a known outcome is not a finished refund', () => {
+  it('offers no second refund while one has started without a known outcome', () => {
     render(
-      <ChangeRequestCallout
-        request={request('refund', { kind: 'REFUND', submissionId: 'sub_1', proposed: {} })}
-        note={{
-          id: 'sub_1',
-          patientFirstName: 'Pat',
-          patientLastName: 'Example',
-          status: 'DENIED',
-          firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
-          lastDayOff: new Date('2026-12-02T00:00:00.000Z'),
-          paymentAmount: 2999,
-          stripeRefundId: 'pending_abcd1234-0000',
-        }}
+      <Callout
+        request={request('refund', { kind: 'REFUND', submissionId: ORDER.id })}
+        note={{ ...ORDER, status: 'DENIED', stripeRefundId: 'pending_abcd1234-0000' }}
       />
     )
 
-    const order = screen.getByRole('region', { name: 'Order' }).textContent
-    expect(order).toContain('refund started, outcome unknown')
-    expect(order).not.toContain('already refunded')
-    expect(screen.queryByText(/note stays valid/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Refund' })).toBeNull()
+    expect(screen.getByText(/No refundable payment is linked/)).not.toBeNull()
   })
 })

@@ -31,10 +31,26 @@ The agent never refunds or changes a note itself, and never promises either.
 
 ## Customer support issues (Jason)
 
-It works like Pending Reviews. The list shows each request waiting on the doctor, with a
-**Review** button, and **Review one at a time** opens them in turn. Each one shows the patient's
-latest message, the order (name, reference, status, dates, amount paid), the change asked for, and
-links to the intake form and the case. Next to each button is what it will do, in plain words.
+The list has one row per case, with everything open on that case in the row. **Review** opens the
+case, and **Review one at a time** opens the cases in turn. A case is one screen:
+
+- **The conversation**, oldest first, opened at the newest message. Emails about the order, such as
+  "Maybe email sent: offered up to 3 days", are dated lines in the same thread. The database keeps
+  only the time of the last note email, so an earlier one is not listed.
+- **Every open request**, grouped by order. Next to each button is what it will do, including what
+  else it settles on that order. A refund request warns when the patient wrote again after asking.
+- **The chart**, which can be edited there. **Approve** on a date or note change saves the edits and
+  sends the note. On any other request, open **Edit chart**: **Save chart only** sends nothing, and
+  **Save and send updated note** leaves the request open for you to decide.
+- **The order.** If none is linked, choose one of the patient's orders or search by name, email or
+  order number. **Wrong order?** changes a linked one.
+
+An answer to a Maybe shows the patient's latest dates, the dates on the chart and the days allowed.
+
+After a decision the screen stays on the case while something is still open, then goes to the next
+case. If the chart, the order or the conversation changed after the screen opened, the button does
+nothing, says so and shows the current version. **Open full patient chart** has a **Back to this
+case** link.
 
 | Button | Refund request                                                                                                          | Date change request                                                                                                              | Question for the doctor                                          |
 | ------ | ----------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
@@ -42,8 +58,8 @@ links to the intake form and the case. Next to each button is what it will do, i
 | ✗      | **Deny and email patient**: no refund; the note stays valid.                                                            | **Deny and email patient**: the note stays as it is.                                                                             | **Decline and email patient**: the doctor cannot help with this. |
 | ?      | **Ask patient for more info**: a prewritten message you can edit.                                                       | Same.                                                                                                                            | Same.                                                            |
 
-After ✓ or ✗, exactly one reply goes to the patient in their original email thread and the case
-closes. A refund sends no other email. A date change also emails the new note itself, as every
+After ✓ or ✗, exactly one reply goes to the patient in their original email thread, and the case
+closes once nothing else is open on it. A refund sends no other email. A date change also emails the new note itself, as every
 reissued note does.
 
 After ?, the case waits on the patient. Their answer comes back to this queue, and the agent tells
@@ -53,7 +69,7 @@ If a button fails, it says why and nothing is decided. The decision is saved onc
 button again never refunds or reissues a second time. If the decision is saved but the email does
 not go out, the button says so and stays on that request. The case still closes (or waits on the
 patient after ?), and it shows in Flagged as **Email not sent: Jason's reply** with a **Retry
-sending** button on the case page; Retry sends that same email and decides nothing again. If Retry says an earlier send did not finish, check Sent in Gmail; if the email is
+sending** button on the case page, and at the top of Customer support issues; Retry sends that same email and decides nothing again. If Retry says an earlier send did not finish, check Sent in Gmail; if the email is
 there, click **Mark as sent (I checked Gmail)**. If the patient writes while Jason's email is
 unsent, the agent sends nothing and the case stays in Flagged. If a date
 change issued the new note but the note's own email failed, the case stays open with a new

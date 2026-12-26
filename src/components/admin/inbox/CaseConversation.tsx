@@ -1,4 +1,6 @@
 import { AgentDetails } from '@/components/admin/inbox/AgentDetails'
+import { orderEmails, type EmailedOrder } from '@/components/admin/inbox/order-emails'
+import { ThreadPane } from '@/components/admin/inbox/ThreadPane'
 import { DECISION_REPLY_PREFIX } from '@/db/support-case-lifecycle'
 import type { SupportCaseMessage } from '@/db/types'
 import { formatInstantET, instantOf } from '@/lib/dates'
@@ -17,10 +19,17 @@ function author(message: SupportCaseMessage): string {
   return message.writtenBy ? `Team (${message.writtenBy})` : 'Team'
 }
 
-export function MessageItem({ message }: { message: SupportCaseMessage }) {
+export function MessageItem({
+  message,
+  newest = false,
+}: {
+  message: SupportCaseMessage
+  newest?: boolean
+}) {
   const outcome = storedOutcome(message.outcome)
   return (
     <li
+      data-newest={newest || undefined}
       className={`rounded-lg border p-4 shadow-sm ${
         message.direction === 'INBOUND' ? 'bg-white' : 'bg-blue-50'
       }`}
@@ -38,20 +47,38 @@ export function MessageItem({ message }: { message: SupportCaseMessage }) {
 
 export function CaseConversation({
   messages,
-  title = 'Conversation',
+  orders,
 }: {
   messages: SupportCaseMessage[]
-  title?: string
+  orders: EmailedOrder[]
 }) {
   if (messages.length === 0) return null
+  const newest = messages.at(-1)?.id ?? null
+  const entries = [
+    ...messages.map((message) => ({ at: message.sentAt, message, email: null })),
+    ...orderEmails(orders).map((email) => ({ at: email.sentAt, message: null, email })),
+  ].sort((a, b) => a.at.getTime() - b.at.getTime())
   return (
     <section aria-label="Conversation" className="min-w-0">
-      <h2 className="mb-2 text-lg font-semibold">{title}</h2>
-      <ol className="flex flex-col gap-3">
-        {messages.map((message) => (
-          <MessageItem key={message.id} message={message} />
-        ))}
-      </ol>
+      <h2 className="mb-2 text-lg font-semibold">Conversation</h2>
+      <ThreadPane newestId={newest}>
+        <ol className="flex flex-col gap-3">
+          {entries.map(({ message, email }) =>
+            message ? (
+              <MessageItem key={message.id} message={message} newest={message.id === newest} />
+            ) : (
+              <li
+                key={`${email.orderId} ${email.text}`}
+                data-order-email
+                className="text-muted-foreground px-2 text-center text-xs"
+              >
+                {formatInstantET(instantOf(email.sentAt))} · {email.text}
+                {orders.length > 1 && ` · #${email.orderId.slice(0, 8).toUpperCase()}`}
+              </li>
+            )
+          )}
+        </ol>
+      </ThreadPane>
     </section>
   )
 }
