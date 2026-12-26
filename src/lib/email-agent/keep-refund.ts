@@ -104,13 +104,17 @@ function ordersWaiting({ requests, snapshot }: InboundEmail): (string | null)[] 
 
 function refundHandled(email: InboundEmail, { reply, submissionId }: Settled): boolean {
   if (reply?.templateId === 'refund_already_started') return true
-  const oneOrder = (email.snapshot?.orders ?? []).length <= 1
   return ordersWaiting(email).some(
-    (order) => order === null || order === submissionId || (!submissionId && oneOrder)
+    (order) => order === null || !submissionId || order === submissionId
   )
 }
 
-function hasOtherOrder(email: InboundEmail, submissionId?: string): boolean {
+function wantsOtherOrder(
+  email: InboundEmail,
+  details: RequestDetails | null,
+  submissionId?: string
+): boolean {
+  if (!details?.refundForAnotherOrder) return false
   const waiting = ordersWaiting(email)
   return (email.snapshot?.orders ?? []).some(
     ({ id, refundedAt }) => id !== submissionId && refundedAt === null && !waiting.includes(id)
@@ -133,13 +137,16 @@ function detailsIn(extracted: Outcome['extracted']): RequestDetails | null {
 
 function handledByRefundWorkflow(
   email: InboundEmail,
-  { reply, workflow, submissionId }: Settled
+  { reply, workflow, submissionId, extracted }: Settled,
+  repliesHeld: boolean
 ): boolean {
   if (!reply || !workflow || !REFUND_TAGS.includes(workflow.tag)) return false
-  if (REFUND_DONE.includes(reply.templateId)) return !hasOtherOrder(email, submissionId)
+  if (REFUND_DONE.includes(reply.templateId)) {
+    return !wantsOtherOrder(email, detailsIn(extracted), submissionId)
+  }
   if (workflow.tag === 'refund' && REPLY_EFFECT[reply.templateId] === 'resolves') return true
   const jasonDecides = (email.requests ?? []).some((made) => made.status === 'PENDING')
-  return REPLY_EFFECT[reply.templateId] === 'asks' && !jasonDecides
+  return REPLY_EFFECT[reply.templateId] === 'asks' && !jasonDecides && !repliesHeld
 }
 
 export async function refundAtOnce(
@@ -176,7 +183,8 @@ export async function keepRefund(
   email: InboundEmail,
   decided: Settled,
   deps: WorkflowDeps,
-  asReview: AsReview
+  asReview: AsReview,
+  repliesHeld: boolean
 ): Promise<Settled> {
   const { queue: item } = decided
   if (item?.kind === 'REFUND' && ordersWaiting(email).includes(item.submissionId)) {
@@ -188,13 +196,14 @@ export async function keepRefund(
       reply: answering ? null : renderTemplate('queued_while_reviewing'),
     }
   }
-  if ((item && isRefund(item)) || handledByRefundWorkflow(email, decided)) return decided
+  if (item && isRefund(item)) return decided
+  if (handledByRefundWorkflow(email, decided, repliesHeld)) return decided
   const details =
     detailsIn(decided.extracted) ??
     (await within(READ_REFUND_MS, deps.extractRequest(email, 'refund')).catch((error) =>
       failed('Reading a refund request', error)
     ))
-  if (details) return settle(email, decided, details, deps, asReview)
+  if (details) return settle(email, decided, details, deps, asReview, repliesHeld)
   const unread = item
     ? withNote(item, 'The agent could not check for a refund')
     : asReview(REFUND_UNREAD_REASON)
@@ -263,17 +272,19 @@ async function settle(
   decided: Settled,
   details: RequestDetails,
   deps: WorkflowDeps,
-  asReview: AsReview
+  asReview: AsReview,
+  repliesHeld: boolean
 ): Promise<Settled> {
   const { queue: item, reply, submissionId } = decided
   const handled = refundHandled(email, decided)
-  if (handled && !hasOtherOrder(email, submissionId)) return decided
+  if (handled && !wantsOtherOrder(email, details, submissionId)) return decided
   if (!asksRefund(email, decided, details)) {
     if (item && declinesRefund(email, details)) {
       return { ...decided, queue: noted(item, REFUND_WITHDRAWN_NOTE) }
     }
     const refused = reply !== null && REFUSALS.includes(reply.templateId)
-    if (handled || (!item && !refused) || !wantsRefundOtherwise(email, details)) return decided
+    const reachesPatient = !item && !refused && !repliesHeld
+    if (handled || reachesPatient || !wantsRefundOtherwise(email, details)) return decided
     return {
       ...decided,
       queue: noted(item ?? asReview('patient mentions a refund'), REFUND_MENTIONED_NOTE),
@@ -298,7 +309,7 @@ async function settle(
       return withRefund(decided, details, refund, queue)
     }
     orderDone = refund?.reply != null && REFUND_DONE.includes(refund.reply.templateId)
-    if (orderDone && !hasOtherOrder(email, refund?.submissionId)) return decided
+    if (orderDone && !wantsOtherOrder(email, details, refund?.submissionId)) return decided
   }
   const review = { ...asReview(REFUND_ASKED_REASON), ...(orderDone && { submissionId: null }) }
   return {

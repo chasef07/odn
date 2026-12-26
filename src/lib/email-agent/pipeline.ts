@@ -222,7 +222,7 @@ export async function processEmail(
 ): Promise<Outcome> {
   const snapshot = await deps.loadSnapshot(senderAddress(email.from))
   const known = withMaybeQuestion({ ...email, snapshot })
-  return handOff(known, await decide(known, deps, opts), deps)
+  return handOff(known, await decide(known, deps, opts), deps, opts)
 }
 
 function sentMaybe(email: InboundEmail): (SnapshotOrder & { maybeEmailSentAt: Date }) | null {
@@ -279,7 +279,8 @@ function waitingOn(email: InboundEmail): WaitingOn {
 async function handOff(
   email: InboundEmail,
   { quiet: asksNothing, ...given }: Decided,
-  deps: WorkflowDeps
+  deps: WorkflowDeps,
+  opts: ProcessOptions
 ): Promise<Outcome> {
   const { quiet, ...sent } = communicate(email, given, waitingOn(email))
   const settled = { ...given, ...sent }
@@ -293,7 +294,13 @@ async function handOff(
     queue: item,
     ...(!(isAd || (asksNothing && !mentionsRefund(email))) &&
       !emergency &&
-      (await keepRefund(email, { ...settled, queue: item }, deps, asReview))),
+      (await keepRefund(
+        email,
+        { ...settled, queue: item },
+        deps,
+        asReview,
+        opts.mode === 'live' && (await actingMode('refund', opts)) !== 'live'
+      ))),
   }
   const newRefund = item?.kind !== 'REFUND' && decided.queue?.kind === 'REFUND'
   const queue = newRefund ? await withNewAddressIfRead(decided.queue, email, deps) : decided.queue
