@@ -16,7 +16,7 @@ const replyDetailsSchema = z.object({
   followUp: z
     .enum([...FOLLOW_UPS, 'none'])
     .describe(
-      'A second request in the newest message, on top of its main question. refund if the patient asks for their money back, a refund or a cancellation. change if they ask us to change the excused days, the name, the date of birth, the purpose or the diagnosis on their note. none otherwise: a question about the issue or evaluation date, or about work limits, light duty, restrictions, no restrictions or working from home, is the main question and never a change.'
+      'A second request in the newest message, on top of its main question. refund if the patient asks for their money back, a refund or a cancellation. change if they ask us to change the excused days, the name, the date of birth, the purpose or the diagnosis on their note. none otherwise: asking about or asking to change the issue date, the evaluation date, the date of service, or the day the doctor saw them, or asking about work limits, light duty, restrictions, no restrictions or working from home, is the main question and never a change.'
     ),
 })
 

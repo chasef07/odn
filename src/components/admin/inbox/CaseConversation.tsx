@@ -23,17 +23,17 @@ function author(message: SupportCaseMessage): string {
 
 export function MessageItem({
   message,
-  newest = false,
+  opensHere = false,
   flags,
 }: {
   message: SupportCaseMessage
-  newest?: boolean
+  opensHere?: boolean
   flags?: FlagView[]
 }) {
   const outcome = storedOutcome(message.outcome)
   return (
     <li
-      data-newest={newest || undefined}
+      data-opens-here={opensHere || undefined}
       className={`rounded-lg border p-4 shadow-sm ${
         message.direction === 'INBOUND' ? 'bg-white' : 'bg-blue-50'
       }`}
@@ -66,7 +66,7 @@ export function CaseConversation({
   flags: FlagView[]
 }) {
   if (messages.length === 0) return null
-  const newest = messages.at(-1)?.id ?? null
+  const opensAt = messages.findLast(({ direction }) => direction === 'INBOUND') ?? messages.at(-1)
   const entries = [
     ...messages.map((message) => ({ at: message.sentAt, message, email: null })),
     ...orderEmails(orders).map((email) => ({ at: email.sentAt, message: null, email })),
@@ -74,14 +74,14 @@ export function CaseConversation({
   return (
     <section aria-label="Conversation" className="min-w-0">
       <h2 className="mb-2 text-lg font-semibold">Conversation</h2>
-      <ThreadPane newestId={newest}>
+      <ThreadPane key={messages[0].caseId}>
         <ol className="flex flex-col gap-3">
           {entries.map(({ message, email }) =>
             message ? (
               <MessageItem
                 key={message.id}
                 message={message}
-                newest={message.id === newest}
+                opensHere={message.id === opensAt?.id}
                 flags={flags}
               />
             ) : (

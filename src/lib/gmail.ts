@@ -75,7 +75,7 @@ export type HistoryResponse = {
   nextPageToken?: string
 }
 
-const IMPORTED_LABELS = ['INBOX', 'SENT']
+const IMPORTED_LABELS = ['INBOX', 'SPAM', 'SENT']
 
 class GmailNotFound extends Error {}
 
@@ -263,11 +263,15 @@ export function addedMessageIds(page: HistoryResponse): string[] {
   )
 }
 
+function withoutNul(text: string): string {
+  return text.replaceAll('\0', '')
+}
+
 export function parseMessage(message: MessageResponse): GmailEmail {
   const headers: Record<string, string> = {}
   for (const { name, value } of message.payload.headers ?? []) {
     const key = name.toLowerCase()
-    headers[key] ??= value
+    headers[key] ??= withoutNul(value)
   }
   return {
     id: message.id,
@@ -297,7 +301,7 @@ function findPart(part: MessagePart, mimeType: string): MessagePart | null {
 }
 
 function decode(part: MessagePart): string {
-  return Buffer.from(part.body?.data ?? '', 'base64url').toString('utf8')
+  return withoutNul(Buffer.from(part.body?.data ?? '', 'base64url').toString('utf8'))
 }
 
 function bodyText(payload: MessagePart): string {
@@ -333,6 +337,12 @@ const OUTLOOK_FROM = /^(From|De): /
 const OUTLOOK_NEXT = /^(Sent|Date|Enviado|Fecha): /
 const OUTLOOK_RULE = /^_{8,}$/
 const HEADER_LINES = 6
+const INLINE_HEADER_END = /<[^\s<>@]{1,100}@[^\s<>@]{1,100}>\s{0,5}(?:wrote|escribi[oó]):/gi
+const INLINE_HEADER_START =
+  /(?:^|\s)(?:On|El)\s+(?=\d|(?:[Mm]on|[Tt]ue|[Ww]ed|[Tt]hu|[Ff]ri|[Ss]at|[Ss]un|[Jj]an|[Ff]eb|[Mm]ar|[Aa]pr|[Mm]ay|[Jj]un|[Jj]ul|[Aa]ug|[Ss]ep|[Oo]ct|[Nn]ov|[Dd]ec|[Ll]un|[Mm]i[eé]|[Jj]ue|[Vv]ie|[Ss][aá]b|[Dd]om))/g
+const INLINE_HEADER_LENGTH = 200
+const YAHOO_BANNER = /^Yahoo Mail: Search, Organize, Conquer$/i
+const OUR_NAME = /online\s?doctor\s?note/i
 
 function headerStart(lines: string[], end: number): number {
   for (let start = end; start > end - HEADER_LINES && start >= 0; start -= 1) {
@@ -357,12 +367,42 @@ function quoteStart(lines: string[]): number {
   return -1
 }
 
+function withQuoteHeaderOnItsOwnLine(body: string): string {
+  for (const sender of body.matchAll(INLINE_HEADER_END)) {
+    const lineStart = body.lastIndexOf('\n', sender.index) + 1
+    const from = Math.max(lineStart, sender.index - INLINE_HEADER_LENGTH)
+    const start = [...body.slice(from, sender.index).matchAll(INLINE_HEADER_START)].at(-1)
+    if (!start) continue
+    const end = sender.index + sender[0].length
+    const header = body.slice(from + start.index, end).trim()
+    return `${body.slice(0, from + start.index)}\n${header}\n${body.slice(end)}`
+  }
+  return body
+}
+
 export function withoutQuotedReply(body: string): string {
-  const lines = body.replace(/\r\n?/g, '\n').split('\n')
+  const lines = withQuoteHeaderOnItsOwnLine(body.replace(/\r\n?/g, '\n')).split('\n')
   const cut = quoteStart(lines.map((line) => line.trim()))
-  const kept = (cut === -1 ? lines : lines.slice(0, cut)).filter((line) => !line.startsWith('>'))
-  const text = kept.join('\n').trim()
-  return text === '' ? body.trim() : text
+  const above = unquoted(cut === -1 ? lines : lines.slice(0, cut))
+  if (above !== '' || cut === -1) return above
+  const firstQuoted = lines.findIndex((line, index) => index > cut && line.startsWith('>'))
+  const below = firstQuoted === -1 ? '' : unquoted(lines.slice(firstQuoted))
+  if (below !== '') return below
+  return quotesUs(lines.slice(cut, cut + HEADER_LINES)) ? '' : body.trim()
+}
+
+function unquoted(lines: string[]): string {
+  return lines
+    .filter((line) => !line.startsWith('>') && !YAHOO_BANNER.test(line.trim()))
+    .join('\n')
+    .trim()
+}
+
+function quotesUs(header: string[]): boolean {
+  const end = header.findIndex((line) => QUOTE_HEADER_END.test(line.trim()))
+  const sender =
+    end === -1 ? header.filter((line) => OUTLOOK_FROM.test(line.trim())) : header.slice(0, end + 1)
+  return OUR_NAME.test(sender.join('\n'))
 }
 
 function headerValue(value: string): string {

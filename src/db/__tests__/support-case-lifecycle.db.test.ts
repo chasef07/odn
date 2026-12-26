@@ -762,6 +762,49 @@ describe('recordCaseTurn', () => {
       ).toEqual({ ok: false, refusal: { reason: 'missing' } })
     })
 
+    it('raises a mentioned refund to an asked one, and drops it when it is taken back', async () => {
+      const { caseId } = await waitingOn({ ...dates, summary: 'Dates; also mentions a refund' })
+      for (const note of ['also asked for a refund', 'says they do not want a refund']) {
+        const again = { ...dates, summary: `Dates; ${note}` }
+        await recordCaseTurn({ caseId }, turn({ request: again, at: later }))
+        expect((await pendingOn(caseId)).map((made) => made.summary)).toEqual([again.summary])
+      }
+    })
+
+    it('saves a refund asked for again after it was taken back', async () => {
+      const question = { ...refund, kind: 'REVIEW' as const, proposed: {}, reason: 'unsure' }
+      const noted = (note: string) => ({ ...question, summary: `My note; ${note}` })
+      const asked = noted('also asked for a refund')
+      const { caseId } = await waitingOn({ ...question, summary: 'I also asked for a refund' })
+      const saved: (string | undefined)[] = []
+      let clock = later.getTime()
+      for (const request of [asked, noted('says they do not want a refund'), asked, asked]) {
+        clock += 60_000
+        const at = new Date(clock)
+        saved.push((await recordCaseTurn({ caseId }, turn({ request, at }))).request?.summary)
+      }
+      expect(saved).toEqual([
+        'My note; also asked for a refund',
+        'My note; says they do not want a refund',
+        'My note; also asked for a refund',
+        undefined,
+      ])
+    })
+
+    it('saves the same dates again when a refund was asked for this time, and keeps saying so', async () => {
+      const { caseId } = await waitingOn(dates)
+      const withRefund = { ...dates, summary: `${dates.summary}; also asked for a refund` }
+      const corrected = { ...dates, proposed: { endDate: '2026-12-12' }, summary: 'To Dec 12' }
+
+      await recordCaseTurn({ caseId }, turn({ request: withRefund, at: later }))
+      expect((await pendingOn(caseId)).map((made) => made.summary)).toEqual([withRefund.summary])
+
+      await recordCaseTurn({ caseId }, turn({ request: corrected, at: later }))
+      expect((await pendingOn(caseId)).map((made) => made.summary)).toEqual([
+        'To Dec 12; also asked for a refund',
+      ])
+    })
+
     it('leaves a decided request alone when the patient asks for the same kind again', async () => {
       const { caseId, first } = await waitingOn(dates)
       await waitingOn(refund)
@@ -855,6 +898,39 @@ describe('recordCaseTurn', () => {
         'emergency',
         'reply not delivered: x',
       ])
+    })
+
+    it('saves a refund beside an emergency once, and deciding it leaves the emergency open', async () => {
+      const waiting = await caseIn('OPEN')
+      const both = turn({
+        request: { ...review, reason: 'emergency' },
+        also: refund,
+        step: 'awaitDoctor',
+      })
+
+      await recordCaseTurn({ caseId: waiting.id }, both)
+      await recordCaseTurn({ caseId: waiting.id }, both)
+
+      const rows = await pendingOn(waiting.id)
+      expect(rows.map((row) => [row.kind, row.status])).toEqual([
+        ['REVIEW', 'PENDING'],
+        ['REFUND', 'PENDING'],
+      ])
+      await decideChangeRequest('decline', rows[1].id, { at: later, decidedBy: 'doc@example.com' })
+      expect((await pendingOn(waiting.id)).find((row) => row.kind === 'REVIEW')?.status).toBe(
+        'PENDING'
+      )
+      expect((await findSupportCase(waiting.id))?.status).toBe('WAITING_DOCTOR')
+    })
+
+    it('keeps what a second emergency email also asks for', async () => {
+      const first = { ...review, reason: 'emergency' }
+      const { caseId } = await waitingOn(first)
+      const summary = `${first.summary}. May also be about: Extend the note`
+
+      await recordCaseTurn({ caseId }, turn({ request: { ...first, summary } }))
+
+      expect((await pendingOn(caseId)).map((row) => row.summary)).toEqual([first.summary, summary])
     })
 
     it('does not let a hand-off about one change hide a new question', async () => {
@@ -1029,6 +1105,20 @@ describe('recordHandOff', () => {
     expect(await allMessages()).toEqual([recorded.inbound])
     expect(await allRequests()).toEqual([{ ...queued, caseId }])
     expect(await findSupportCase(caseId)).toEqual(recorded.supportCase)
+  })
+
+  it('puts the note for Jason after the subject, also when there is none', async () => {
+    const open = { channel: 'EMAIL', patientEmail: 'pat@example.com', submissionId: null } as const
+    await recordHandOff({ open }, { ...handOff, note: 'could not be read' })
+    await recordHandOff(
+      { open },
+      { ...handOff, inbound: { ...inbound, subject: ' ' }, note: 'could not be read' }
+    )
+
+    expect((await allRequests()).map(({ summary }) => summary).sort()).toEqual([
+      '(no subject). could not be read',
+      'My note. could not be read',
+    ])
   })
 
   it('queues an email the agent could not read without silencing the agent', async () => {
@@ -2084,6 +2174,31 @@ describe('draft history and decisions', () => {
       expect(recorded.request).toMatchObject({ ...refund, status: 'PENDING' })
     })
 
+    it('keeps an emergency and its refund while a decision email is unsent and a review is open', async () => {
+      const found = await closedWithUnsentDecision()
+      const item = { submissionId: null, proposed: {}, summary: 'My note' }
+      const sending = { ...drafting, at: latest, draft: false }
+      await recordCaseTurn({ caseId: found.id }, sending)
+
+      const recorded = await recordCaseTurn(
+        { caseId: found.id },
+        {
+          ...sending,
+          request: { ...item, kind: 'REVIEW', reason: 'emergency' },
+          also: { ...item, kind: 'REFUND', reason: 'patient asked for a refund' },
+        }
+      )
+
+      expect(recorded.reply?.direction).toBe('OUTBOUND')
+      expect((await findSupportCase(found.id))?.draftBody).toBe(decisionDraft.body)
+      const pending = (await allRequests()).filter((row) => row.status === 'PENDING')
+      expect(pending.map((row) => row.reason)).toEqual([
+        'patient wrote while a decision email is unsent',
+        'emergency',
+        'patient asked for a refund',
+      ])
+    })
+
     it('keeps the change a hand-off names while a decision email is unsent', async () => {
       const found = await closedWithUnsentDecision()
       const submission = await seedSubmission({ status: 'APPROVED', refund: 'none' })
@@ -2131,6 +2246,33 @@ describe('draft history and decisions', () => {
       expect(await findSupportCase(opened.id)).toMatchObject({ status: 'WAITING_DOCTOR' })
       expect(moved.reply).toBeNull()
       expect(moved.request?.reason).toBe('the case changed while the agent read it')
+    })
+
+    it('sends the emergency reply and leaves a question Jason just asked alone', async () => {
+      const opened = await caseIn('WAITING_DOCTOR')
+      const asked = await requestOn(opened.id, 'NEEDS_INFO')
+
+      const recorded = await recordCaseTurn(
+        { caseId: opened.id, seen: { status: 'OPEN', updatedAt: openedAt } },
+        {
+          ...drafting,
+          answers: true,
+          at: latest,
+          draft: false,
+          step: 'awaitDoctor',
+          request: {
+            kind: 'REVIEW',
+            submissionId: null,
+            proposed: {},
+            summary: 'My note',
+            reason: 'emergency',
+          },
+        }
+      )
+
+      expect(recorded.reply?.direction).toBe('OUTBOUND')
+      expect(recorded.request?.reason).toBe('emergency')
+      expect(await allRequests()).toContainEqual(asked)
     })
 
     it('replies as usual when the case is as the agent read it', async () => {

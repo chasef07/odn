@@ -14,6 +14,7 @@ import {
   listEarlierCases,
 } from '@/db/support-cases'
 import { PATIENT_WROTE_AGAIN_REASON } from '@/db/support-case-lifecycle'
+import { REFUND_UNREAD_REASON, REFUSALS } from './keep-refund'
 import { PASSED_TO_TEAM } from '@/db/types'
 import type {
   ChangeRequest,
@@ -166,6 +167,7 @@ export async function handleCaseMessage(
         templateId: outcome.reply.templateId,
       },
       request: request && { ...request, proposed: asJson(request.proposed) },
+      also: outcome.also && { ...outcome.also, proposed: asJson(outcome.also.proposed) },
       step: request ? 'awaitDoctor' : caseStep(outcome, draft),
       draft,
       reopen: answered || outcome.patientCase.status !== 'CLOSED',
@@ -213,7 +215,7 @@ function answerToTeam(
   const { queue } = outcome
   if (queue && (queue.kind !== 'REVIEW' || outcome.toJason?.reason === 'emergency')) return queue
   return review(
-    subject,
+    queue?.summary ?? subject,
     queue ? { submissionId: queue.submissionId, proposed: queue.proposed } : order,
     PATIENT_ANSWERED_TEAM_REASON
   )
@@ -364,9 +366,11 @@ export function draftsReply(
   if (outcome.toJason?.reason === 'emergency') return false
   if (hold.teamAsked || existing?.status === 'NEEDS_HUMAN') return true
   if (outcome.toJason) return true
-  if (outcome.queue?.kind === 'REVIEW' && outcome.queue.reason !== PATIENT_WROTE_AGAIN_REASON) {
-    return true
-  }
+  const { reason } = outcome.queue ?? {}
+  const sendsBeside =
+    reason === PATIENT_WROTE_AGAIN_REASON ||
+    (reason === REFUND_UNREAD_REASON && !REFUSALS.includes(outcome.reply.templateId))
+  if (outcome.queue?.kind === 'REVIEW' && !sendsBeside) return true
   if (outcome.actions.some((action) => action.executed === false)) return true
   return outcome.reply.templateId === 'clarify'
 }

@@ -127,6 +127,19 @@ export async function findThreadCaseId(gmailThreadId: string): Promise<string | 
   return row?.caseId ?? null
 }
 
+export async function findSenderThreadCaseId(
+  gmailThreadId: string,
+  patientEmail: string
+): Promise<string | null> {
+  const row = await db.one(
+    sql`SELECT ${select(supportCases, ['id'])} FROM support_cases WHERE ${and(
+      sql`patient_email = ${patientEmail}`,
+      sql`id IN (SELECT case_id FROM support_email_messages WHERE gmail_thread_id = ${gmailThreadId})`
+    )} ORDER BY (status = ${SUPPORT_CASE_STATUS.CLOSED}), updated_at DESC LIMIT 1`
+  )
+  return row?.id ?? null
+}
+
 export async function teamWroteAfter(
   gmailThreadId: string,
   patientEmail: string,
