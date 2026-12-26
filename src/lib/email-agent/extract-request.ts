@@ -98,9 +98,11 @@ const requestSchema = z.object({
   refundReason: z
     .enum(['none', ...REFUND_REASONS])
     .describe(
-      'none unless the patient\'s own words say why they want a refund; "I want a refund" with no reason is none. Otherwise why the patient asks for a refund or their money back: no_longer_needed (they do not need the note any more), denied_wants_changes (we denied the request and they want something changed), denied_wants_money_back (we denied the request and they want their money back), duplicate_charge (charged twice), not_accepted (their employer or school did not accept the note), other (another stated reason), or none (no refund asked, or no reason given).'
+      'First read the last patient message. If it takes the refund back, or asks to keep the note or not to cancel or void it, the answer is none, whatever earlier messages say. Also none unless the patient\'s own words say why they want a refund; "I want a refund" with no reason is none. Otherwise why the patient asks for a refund or their money back: no_longer_needed (they do not need the note any more), denied_wants_changes (we denied the request and they want something changed), denied_wants_money_back (we denied the request and they want their money back), duplicate_charge (charged twice), not_accepted (their employer or school did not accept the note), other (another stated reason), or none (no refund asked, or no reason given).'
     ),
-  refundDetails: text('Any detail the patient gives about the refund request, in one sentence.'),
+  refundDetails: text(
+    'Any detail the patient gives about the refund request, in one sentence. null when the last patient message takes the refund back or asks to keep the note.'
+  ),
   maybeAnswerSummary: text(
     'When the patient answers the question the doctor asked them in our earlier message, or gives the symptoms, dates or other details the doctor asked for, a short factual summary of their answer. null when the message gives no answer, for example when it only says they got our email.'
   ),
@@ -124,7 +126,7 @@ const daysSchema = z.object({
     'The first day the patient wants the note to excuse, as YYYY-MM-DD, including a first day their employer or school says the note must cover. null when they give no first day.'
   ),
   lastDay: text(
-    'The last day the patient wants the note to excuse, as YYYY-MM-DD, including a last day their employer or school says the note must cover. null when they give no last day.'
+    'The last day the patient wants the note to excuse, as YYYY-MM-DD, including a last day their employer or school says the note must cover. A return date is the day they are back at work or school, so the last day is the day before it. null when they give no last day.'
   ),
 })
 
