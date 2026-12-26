@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { FlagView } from '../agent-flags'
@@ -37,7 +37,7 @@ describe('FlagAgent', () => {
       reason: 'WORDING',
       text: 'We fixed it.',
     })
-    expect(screen.getByRole('alert').textContent).toContain('The server did not answer')
+    expect((await screen.findByRole('alert')).textContent).toContain('The server did not answer')
     expect(screen.getByLabelText('What you would say')).toHaveProperty('value', 'We fixed it.')
 
     actions.flagAgent.mockResolvedValueOnce({
@@ -45,6 +45,7 @@ describe('FlagAgent', () => {
       flag: flag({ text: 'We fixed it.', mine: true }),
     })
     await user.click(screen.getByRole('button', { name: 'Save flag' }))
+    expect(await screen.findByRole('button', { name: 'Edit' })).not.toBeNull()
     expect(screen.getByText('We fixed it.')).not.toBeNull()
     expect(screen.queryByRole('button', { name: 'Flag this reply' })).toBeNull()
   })
@@ -72,12 +73,12 @@ describe('FlagAgent', () => {
       reason: 'SHOULD_HANDLE',
       text: 'Simple resend',
     })
-    expect(screen.getByText('Simple resend')).not.toBeNull()
 
-    await user.dblClick(screen.getByRole('button', { name: 'Remove' }))
+    await user.dblClick(await screen.findByRole('button', { name: 'Remove' }))
+    expect(screen.getByText('Simple resend')).not.toBeNull()
     expect(actions.removeFlag).not.toHaveBeenCalled()
     await user.click(screen.getByRole('button', { name: 'Yes, remove it' }))
     expect(actions.removeFlag).toHaveBeenCalledWith('f2')
-    expect(screen.queryByText('Simple resend')).toBeNull()
+    await waitFor(() => expect(screen.queryByText('Simple resend')).toBeNull())
   })
 })

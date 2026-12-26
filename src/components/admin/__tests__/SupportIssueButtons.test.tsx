@@ -219,7 +219,7 @@ describe('SupportIssueButtons', () => {
     expect(box).toHaveValue('Sorry, you have already reached the limit for note changes.')
     await user.click(screen.getByRole('button', { name: 'Send decline & close' }))
 
-    expect(screen.getByRole('alert').textContent).toContain('Gmail refused it.')
+    expect((await screen.findByRole('alert')).textContent).toContain('Gmail refused it.')
     expect(router.push).not.toHaveBeenCalled()
     expect(screen.getByRole('link', { name: 'Continue' }).getAttribute('href')).toBe(
       '/admin/changes/review?id=req_2'
@@ -242,7 +242,7 @@ describe('SupportIssueButtons', () => {
 
     await user.click(screen.getByRole('button', { name: 'Mark as handled' }))
 
-    expect(screen.getByRole('alert').textContent).toContain('The server did not answer')
+    expect((await screen.findByRole('alert')).textContent).toContain('The server did not answer')
     expect(router.push).not.toHaveBeenCalled()
   })
 
@@ -285,7 +285,9 @@ describe('SupportIssueButtons', () => {
     await user.click(screen.getByRole('button', { name: 'Deny' }))
     await user.click(screen.getByRole('button', { name: 'Send decline & close' }))
 
-    expect(router.push).toHaveBeenCalledExactlyOnceWith('/admin/changes/review?id=req_2')
+    await waitFor(() =>
+      expect(router.push).toHaveBeenCalledExactlyOnceWith('/admin/changes/review?id=req_2')
+    )
   })
 
   it('opens the standard denial reason dialog when denying a pending review order', async () => {
