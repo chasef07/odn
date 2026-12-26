@@ -620,8 +620,13 @@ describe('importPendingEmails', () => {
     }
   })
 
-  it('keeps a clinic forward that a mailing list stamped, and filters who it forwards', async () => {
-    const list = { headers: { 'list-unsubscribe': '<mailto:u@platinumhealthclinic.com>' } }
+  it('keeps a clinic forward that a list or a mail rule stamped, and filters who it forwards', async () => {
+    const list = {
+      headers: {
+        'list-unsubscribe': '<mailto:u@platinumhealthclinic.com>',
+        'auto-submitted': 'auto-generated',
+      },
+    }
     const store = (found: GmailEmail) => storeGmailEmail(found, MAILBOX, true)
 
     expect(await store(forward('m1', list))).toEqual({ stored: true })

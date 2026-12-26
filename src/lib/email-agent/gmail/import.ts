@@ -81,9 +81,9 @@ export async function storeGmailEmail(
   const dmarc = dmarcVerdict(email.headers, email.fromAddress)
   const written = team ? asReceived(email) : patientEmail(email, dmarc)
   if (!team) {
-    const reason = noiseReason({ headers: email.headers, fromAddress: written.fromAddress })
-    const listed = reason === 'bulk' && isClinicAddress(email.fromAddress)
-    if (reason && !listed) return { stored: false, reason }
+    const headers = isClinicAddress(email.fromAddress) ? {} : email.headers
+    const reason = noiseReason({ headers, fromAddress: written.fromAddress })
+    if (reason) return { stored: false, reason }
   }
   const stored = await storeSupportEmail({
     gmailMessageId: email.id,

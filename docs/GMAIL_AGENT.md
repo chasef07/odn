@@ -32,6 +32,8 @@ Every minute Cloud Scheduler calls `GET /api/cron/poll-gmail`
      (`src/lib/clinic-forward.ts`). It is read only when it holds one forwarded
      email with a date and one complete sender address, that address is not ours, a
      no-reply robot or different from its Reply-To, and nobody wrote a note above it.
+     Automatic-mail and mailing-list headers on the forward are ignored, because a
+     mail rule may add them.
      The thread's earlier emails are never copied onto the case, because one Gmail
      thread can hold several patients. A forwarded payment notice or bounce is
      skipped like any other. Everything else from Platinum Health opens its own case

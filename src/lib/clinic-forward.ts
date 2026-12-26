@@ -2,16 +2,19 @@ import { isOwnAddress } from '@/lib/email-noise'
 import { withoutQuotedReply } from '@/lib/gmail'
 
 const CLINIC_DOMAIN = 'platinumhealthclinic.com'
-const FROM = /^\*?From:\*?\s/i
+const FROM = /^\*?From:\*?\s*/i
 const NEXT_FIELD = /^\*?(To|Cc|Sent|Date|Subject|Reply-To|Importance):/i
 const SENT_AT = /^\*?(Sent|Date):/i
+const SUBJECT = /^\*?Subject:/i
 const REPLY_TO = /^\*?Reply-To:/i
 const NOT_A_NOTE =
-  /^(-+\s*(Forwarded|Original) message\s*-+|Begin forwarded message:|_{8,}|-{8,}|Sent from my \w+|Get Outlook for \w+(<\S*>)?)$/i
+  /^(-+\s*(Forwarded|Original) message\s*-+|Begin forwarded message:|_{8,}|-{8,}|Sent from my \w+|(Sent from|Get) Outlook for \w+|Sent from Mail for \w+)$/i
+const LINK = /\s*<https?:[^\s<>]*>/g
 const SIGNATURE_START = /^--$/
 const FORWARD_SUBJECT = /^\s*(fwd?|fw):\s*/i
-const WHOLE_ADDRESS = /^[^\s<>()[\]",;:@]{1,64}@[^\s<>()[\]",;:@]{1,255}$/
-const NO_REPLY = /^(no|do-?not)[-_.]?reply/
+const WHOLE_ADDRESS = /^[^\s\p{C}<>()[\]",;:@]{1,64}@[^\s\p{C}<>()[\]",;:@]{1,255}$/u
+const ROBOT = /(^|[-_.])(no|do-?not)[-_.]?reply|^notifications?@/
+const MAX_HEADER_LINES = 20
 const ENTITIES: Record<string, string> = {
   '&lt;': '<',
   '&gt;': '>',
@@ -31,14 +34,22 @@ export function isClinicAddress(address: string): boolean {
   return address.toLowerCase().endsWith(`@${CLINIC_DOMAIN}`)
 }
 
+function isOurs(address: string): boolean {
+  return isClinicAddress(address) || isOwnAddress(address)
+}
+
 type Block = { start: number; end: number; header: string[] }
 
 function blockAt(lines: string[], start: number): Block | null {
   const header: string[] = []
   let end = start
-  for (; end < lines.length; end += 1) {
-    if (lines[end] !== '') header.push(lines[end])
-    else if (!NEXT_FIELD.test(lines.slice(end).find((line) => line !== '') ?? '')) break
+  for (; end < lines.length && header.length < MAX_HEADER_LINES; end += 1) {
+    if (lines[end] !== '') {
+      header.push(lines[end])
+      continue
+    }
+    const next = lines.slice(end, end + 4).find((line) => line !== '') ?? ''
+    if (header.some((line) => SUBJECT.test(line)) || !NEXT_FIELD.test(next)) break
   }
   return header.some((line) => SENT_AT.test(line)) ? { start, end, header } : null
 }
@@ -50,7 +61,7 @@ function hasNote(above: string[]): boolean {
     signature === -1
       ? above
       : [...above.slice(0, signature), ...(signatureEnd === -1 ? [] : above.slice(signatureEnd))]
-  return written.some((line) => line !== '' && !NOT_A_NOTE.test(line))
+  return written.some((line) => line !== '' && !NOT_A_NOTE.test(line.replace(LINK, '')))
 }
 
 function senderOf({ header }: Block): { name: string; address: string } | null {
@@ -60,6 +71,9 @@ function senderOf({ header }: Block): { name: string; address: string } | null {
     .join(' ')
     .replace(FROM, '')
     .replace(/&(lt|gt|quot|#39|amp);/g, (entity) => ENTITIES[entity])
+    .replace(/<([^<>]*)<mailto:([^<>]*)>>/i, (whole, shown: string, linked: string) =>
+      shown.toLowerCase() === linked.toLowerCase() ? `<${shown}>` : whole
+    )
     .replace(/\[mailto:([^\]]*)\]/i, '<$1>')
     .trim()
   const open = sender.indexOf('<')
@@ -88,10 +102,10 @@ export function forwardedEmail(email: {
     return block ? [block] : []
   })
   if (!forward || hasNote(trimmed.slice(0, forward.start))) return null
-  if (inner.some((block) => !isOwnAddress(senderOf(block)?.address ?? ''))) return null
+  if (inner.some((block) => !isOurs(senderOf(block)?.address ?? ''))) return null
   const sender = senderOf(forward)
-  if (!sender || NO_REPLY.test(sender.address)) return null
-  if (isClinicAddress(sender.address) || isOwnAddress(sender.address)) return null
+  if (!sender || ROBOT.test(sender.address)) return null
+  if (isOurs(sender.address)) return null
   if (forward.header.some((line) => REPLY_TO.test(line))) return null
   return {
     fromAddress: sender.address,

@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest'
 import { forwardedEmail } from '@/lib/clinic-forward'
 
+const OUTLOOK = [
+  '________________________________',
+  'From: Pat Doe <pat.doe@example.com>',
+  'Sent: Monday, December 14, 2026 9:12 AM',
+  'To: Hello <hello@platinumhealthclinic.com>',
+  'Subject: My note',
+  '',
+  'Please change my dates to Dec 10.',
+].join('\n')
+
 const GMAIL = [
   '---------- Forwarded message ---------',
   'From: Pat Doe <Pat.Doe@example.com>',
@@ -69,10 +79,32 @@ describe('forwardedEmail', () => {
     ).toBe('Please change my dates to Dec 10.')
   })
 
+  it('keeps a patient message that itself starts like a header', () => {
+    const text = 'Date: Dec 10 to 12\nPlease cancel and refund me.\n\nThanks'
+    expect(forward(OUTLOOK.replace('Please change my dates to Dec 10.', text))?.bodyText).toBe(text)
+  })
+
+  it.each([
+    'Get Outlook for iOS <https://aka.ms/o0ukef>',
+    'Sent from Outlook for iOS<https://aka.ms/o0ukef>',
+    'Sent from Mail<https://go.microsoft.com/fwlink/?LinkId=550986> for Windows',
+  ])('reads past the mail app line "%s"', (line) => {
+    expect(forward(`${line}\n${OUTLOOK}`)?.fromAddress).toBe('pat.doe@example.com')
+  })
+
+  it('reads a reply in which the patient quotes the clinic', () => {
+    const quoted = OUTLOOK.replace('pat.doe@example.com', 'hello@platinumhealthclinic.com')
+    expect(forward(`${OUTLOOK}\n\n${quoted}`)).toMatchObject({
+      fromAddress: 'pat.doe@example.com',
+      bodyText: 'Please change my dates to Dec 10.',
+    })
+  })
+
   it.each([
     ["Pat O'Brien <pat.o'brien@example.com>", "pat.o'brien@example.com"],
     ['a&b@example.com', 'a&b@example.com'],
     ['Pat &lt;pat.o&#39;brien@example.com&gt;', "pat.o'brien@example.com"],
+    ['Pat <pat@example.com<mailto:pat@example.com>>', 'pat@example.com'],
     ['"Doe, Pat" <pat@example.com>', 'pat@example.com'],
     ['pat@example.com [mailto:pat@example.com]', 'pat@example.com'],
   ])('reads the whole address in %s', (sender, address) => {
@@ -94,6 +126,11 @@ describe('forwardedEmail', () => {
     ['a note between the signature and the forward', `-- \nPlatinum\n\nRefund her.\n\n${GMAIL}`],
     ['a conversation with a newer message', `${GMAIL}\n\n${GMAIL}\n\nLATEST: refund me`],
     ['a website form robot', GMAIL.replace('Pat.Doe@', 'no-reply@')],
+    ['a form robot', GMAIL.replace('Pat.Doe@', 'forms.noreply@')],
+    ['a notification robot', GMAIL.replace('Pat.Doe@', 'notifications@')],
+    ['a link to another address', GMAIL.replace('.com>', '.com<mailto:sam@example.com>>')],
+    ['a note that starts like a phone signature', `Sent from my office, refund her\n${GMAIL}`],
+    ['an invisible character in the address', GMAIL.replace('Pat.Doe@', 'Pat\u200b.Doe@')],
     ['another reply address', GMAIL.replace('Date:', 'Reply-To: pat@other.example\nDate:')],
     ['half an address', GMAIL.replace('Pat.Doe@example.com', 'Pat Doe@example.com')],
     ['no date line, so it may be plain text', GMAIL.replace(/^Date:.*\n/m, '')],
