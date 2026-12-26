@@ -1,6 +1,7 @@
 import { notFound } from 'next/navigation'
 import Link from 'next/link'
 import { getSubmissionById } from '@/app/admin/_actions/search'
+import { EmailHistory } from '@/components/admin/inbox/EmailHistory'
 import { MaybeReasonNote } from '@/components/admin/inbox/MaybeReasonNote'
 import { SearchSubmissionDetail } from '@/components/admin/SearchSubmissionDetail'
 import { LogoutButton } from '@/components/admin/LogoutButton'
@@ -74,6 +75,7 @@ export default async function AdminSearchDetailPage({ params, searchParams }: Pa
         <MaybeReasonNote order={result.submission} />
 
         <SearchSubmissionDetail submission={result.submission} />
+        <EmailHistory order={result.submission} />
       </main>
     </div>
   )

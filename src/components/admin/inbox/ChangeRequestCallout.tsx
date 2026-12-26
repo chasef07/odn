@@ -17,6 +17,7 @@ import {
 } from '@/lib/email-agent/decisions'
 import { guessedOrder, handOffLabel, requestChanges } from '@/lib/email-agent/inbox'
 import { refundReasonLabel } from '@/lib/email-agent/labels'
+import { refundReasonFor } from './refund-reason'
 import { wroteSinceText } from './wrote-since'
 
 const ISSUE_TITLES: Record<IssueKind, string> = {
@@ -81,7 +82,10 @@ export function ChangeRequestCallout({
     refundState(note?.stripeRefundId ?? null) === 'refunded'
   const canRefund =
     alreadyRefunded ||
-    ((kind === 'refund' || note?.status === SubmissionStatus.MAYBE) && isRefundable(note))
+    ((kind === 'refund' ||
+      note?.status === SubmissionStatus.MAYBE ||
+      note?.status === SubmissionStatus.APPROVED) &&
+      isRefundable(note))
 
   return (
     <article
@@ -151,6 +155,8 @@ export function ChangeRequestCallout({
             wroteSince={kind === 'refund' ? wroteSince : 0}
             canRefund={canRefund}
             alreadyRefunded={alreadyRefunded}
+            refundReason={refundReasonFor(request)}
+            refundRecorded={note !== null && refundState(note.stripeRefundId) === 'refunded'}
             orderGuessed={guessedOrder(request.proposed)}
             canAskForInfo={request.status === 'PENDING'}
             askText={askForInfo(request.kind, request.proposed)}

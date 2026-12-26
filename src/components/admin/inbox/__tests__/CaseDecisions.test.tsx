@@ -121,6 +121,22 @@ describe('deciding a case beside its chart', () => {
     expect(router.push).toHaveBeenCalledExactlyOnceWith('/next?after=diag')
   })
 
+  it('sends an optional message with the approval', async () => {
+    const user = userEvent.setup()
+    render(screenOf([on('dates')]))
+
+    await user.click(screen.getByText('Add a message to the patient (optional)'))
+    await user.type(screen.getByLabelText('Message with the approval'), 'Feel better soon.')
+    await user.click(screen.getByRole('button', { name: 'Approve' }))
+
+    expect(actions.resolveIssue.mock.calls[0].slice(0, 4)).toEqual([
+      'dates',
+      'approve',
+      SEEN,
+      'Feel better soon.',
+    ])
+  })
+
   it('lets an admin replace a symptom label the form no longer offers', async () => {
     const user = userEvent.setup()
     render(
@@ -337,7 +353,9 @@ describe('deciding a case beside its chart', () => {
 
     expect(screen.getByRole('alert').textContent).toContain('The patient wrote 1 more time')
     await user.click(screen.getByRole('button', { name: 'Refund' }))
-    expect(screen.getAllByRole('alert')).toHaveLength(2)
+    expect(within(screen.getByRole('dialog')).getByRole('alert').textContent).toContain(
+      'The patient wrote 1 more time'
+    )
     expect(actions.resolveIssue).not.toHaveBeenCalled()
   })
 

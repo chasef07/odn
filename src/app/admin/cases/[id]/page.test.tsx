@@ -222,7 +222,7 @@ describe('support case page', () => {
     expect(decide?.textContent).toContain('Was 2026-12-01')
     expect(
       [...(decide?.querySelectorAll('article li button') ?? [])].map((b) => b.textContent)
-    ).toEqual(['Approve', 'Deny', 'Maybe'])
+    ).toEqual(['Approve', 'Deny', 'Maybe', 'Refund'])
     expect(decide?.querySelector('section[aria-label="Note edits"]')).not.toBeNull()
     expect(withoutDetails(decide)).not.toContain('DATES')
     const card = decide?.querySelector('section[aria-label="Order"]')

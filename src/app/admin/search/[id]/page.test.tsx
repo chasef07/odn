@@ -8,6 +8,7 @@ vi.mock('@/lib/admin-session', () => ({
 vi.mock('@/app/admin/_actions/search', () => ({
   getSubmissionById: vi.fn(async () => ({ success: true, submission: ORDER })),
 }))
+vi.mock('@/components/admin/inbox/EmailHistory', () => ({ EmailHistory: () => null }))
 vi.mock('@/components/admin/LogoutButton', () => ({ LogoutButton: () => null }))
 vi.mock('@/components/admin/PatientFlagPanel', () => ({ PatientFlagPanel: () => null }))
 vi.mock('@/components/admin/SearchSubmissionDetail', () => ({ SearchSubmissionDetail: () => null }))

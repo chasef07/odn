@@ -66,6 +66,7 @@ import { changeSubmissionStatus } from '@/app/admin/_actions/change-status'
 import { denySubmission } from '@/app/admin/_actions/deny'
 import { markAsManual, maybeSubmission } from '@/app/admin/_actions/maybe'
 import {
+  refundForCustomer,
   settleRefundReservation,
   type ActionResult,
   type RefundSettlement,
@@ -221,6 +222,39 @@ describe('a failed refund restores the prior status', () => {
     const after = await reload(pending.id)
     expect(after).toEqual({ ...before, updatedAt: after.updatedAt })
     expect(after.updatedAt.getTime()).toBeGreaterThanOrEqual(before.updatedAt.getTime())
+  })
+
+  it('refunds once when a declined refund is retried with a different reason', async () => {
+    const pending = await seedPending()
+    const sent = new Map<string, string>()
+    let refunds = 0
+    mockRefundsCreate.mockImplementation(
+      async (params: unknown, { idempotencyKey }: { idempotencyKey: string }) => {
+        const body = JSON.stringify(params)
+        const first = sent.get(idempotencyKey)
+        if (first !== undefined && first !== body) {
+          throw stripeError('StripeIdempotencyError', 'Keys can only be used with the same params')
+        }
+        sent.set(idempotencyKey, body)
+        if (first === undefined) throw stripeError('StripeCardError', 'Declined')
+        refunds += 1
+        return { id: 're_retry', amount: 2495 }
+      }
+    )
+    const refund = (reason: 'Refund (Customer)' | 'Refund (Denial)') =>
+      refundForCustomer(pending.id, adminId, new Date(), { reason, note: null })
+
+    expect((await refund('Refund (Customer)')).success).toBe(false)
+    expect((await reload(pending.id)).status).toBe(SubmissionStatus.PENDING_REVIEW)
+    expect(await refund('Refund (Denial)')).toEqual({ success: true })
+
+    expect(refunds).toBe(1)
+    expect(sent.size).toBe(1)
+    expect(await reload(pending.id)).toMatchObject({
+      status: SubmissionStatus.DENIED,
+      denialReason: 'Refund (Denial)',
+      stripeRefundId: 're_retry',
+    })
   })
 
   it('keeps the row denied with its refund pending when the Stripe outcome is unknown, and refuses every later action', async () => {
@@ -662,7 +696,6 @@ describe('the detail-page deny', () => {
         reason: 'requested_by_customer',
         metadata: {
           submissionId: pending.id,
-          denialReason: 'Legal',
           processedBy: 'admin-status-change',
         },
       },

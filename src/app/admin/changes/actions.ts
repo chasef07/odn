@@ -45,7 +45,7 @@ import {
   utcDateFromDateOnly,
   type DateOnly,
 } from '@/lib/dates'
-import { AGENT_SENDER, replySubject } from '@/lib/email-agent/cases'
+import { AGENT_SENDER, replySubject, TEAM_SENDER } from '@/lib/email-agent/cases'
 import {
   allowsAction,
   defaultDeclineText,
@@ -55,10 +55,12 @@ import {
   issueReply,
   issueTransition,
   NOTE_EMAIL_FAILED_REASON,
+  isNoteIssue,
   takesText,
   type IssueAction,
 } from '@/lib/email-agent/decisions'
-import { mailCaseDraft, markCaseThreadRead } from '@/lib/email-agent/gmail/send'
+import { mailCaseDraft, mailTeamReply, markCaseThreadRead } from '@/lib/email-agent/gmail/send'
+import { renderTemplate, wrapEmailBody } from '@/lib/email-agent/templates'
 import { closeCaseIfSettled } from '@/lib/email-agent/settle-submission-cases'
 import { DATE_LIMITS } from '@/lib/validation-constants'
 
@@ -132,6 +134,11 @@ const STANDARD_DENY_STATUSES: ReadonlySet<SubmissionStatus> = new Set([
   SubmissionStatus.MANUAL,
 ])
 
+const REFUNDABLE_ANYWHERE: ReadonlySet<SubmissionStatus> = new Set([
+  SubmissionStatus.MAYBE,
+  SubmissionStatus.APPROVED,
+])
+
 const APPROVABLE_STATUSES: ReadonlySet<SubmissionStatus> = new Set([
   SubmissionStatus.PENDING_REVIEW,
   SubmissionStatus.MAYBE,
@@ -187,7 +194,8 @@ export const resolveIssue = adminAction(
       !usesStandardMaybe && takesText(request.kind, parsed.data, order !== null)
     const written = needsWrittenText
       ? textSchema.safeParse(text)
-      : parsed.data === 'deny' && !usesStandardDeny
+      : (parsed.data === 'deny' && !usesStandardDeny) ||
+          (parsed.data === 'approve' && isNoteIssue(request.kind))
         ? optionalTextSchema.safeParse(text)
         : null
     if (written && !written.success) return { ok: false, error: written.error.issues[0].message }
@@ -202,16 +210,20 @@ export const resolveIssue = adminAction(
       parsed.data === 'deny' && !usesStandardDeny
         ? written?.data || defaultDeclineText(request.kind)
         : ''
+    const extra =
+      parsed.data === 'approve' && isNoteIssue(request.kind) && order ? written?.data : ''
     const reply =
-      usesStandardDeny || usesStandardMaybe
+      usesStandardDeny || usesStandardMaybe || (extra && effect.followUp)
         ? null
-        : issueReply(
-            request.kind,
-            parsed.data,
-            parsed.data === 'deny' ? declineBody : (written?.data ?? ''),
-            effect.refunded,
-            order !== null
-          )
+        : extra
+          ? renderTemplate('decision_doctor_answer', { answer: extra })
+          : issueReply(
+              request.kind,
+              parsed.data,
+              parsed.data === 'deny' ? declineBody : (written?.data ?? ''),
+              effect.refunded,
+              order !== null
+            )
     const at = now()
     const decided = await decideChangeRequest(
       issueTransition(parsed.data),
@@ -230,6 +242,11 @@ export const resolveIssue = adminAction(
       return { ok: false, error: `${done}was not updated: ${describeRefusal(decided.refusal)}` }
     }
 
+    const settlesNote =
+      parsed.data === 'approve' &&
+      isNoteIssue(request.kind) &&
+      order !== null &&
+      order.status !== SubmissionStatus.MANUAL
     if (!reply) {
       if (parsed.data === 'askInfo') {
         await transitionCase('awaitPatient', request.caseId, { at: now() })
@@ -238,17 +255,17 @@ export const resolveIssue = adminAction(
         await closeCaseIfSettled(request.caseId, admin.email, now())
         if (usesStandardDeny && order) {
           await settleOrderSupportCases(order.id, 'denied', admin.email, now())
-        } else if (
-          parsed.data === 'approve' &&
-          (kind === 'dates' || kind === 'note') &&
-          order &&
-          order.status !== SubmissionStatus.MANUAL
-        ) {
+        } else if (settlesNote && order) {
           await settleOrderSupportCases(order.id, 'approved', admin.email, now())
         }
       }
       revalidateIssue(request.caseId, request.submissionId)
-      return { ok: true, warning: effect.warning }
+      return {
+        ok: true,
+        warning: extra
+          ? `${effect.warning ?? ''} Your message was not sent either: "${extra}"`.trim()
+          : effect.warning,
+      }
     }
 
     const sent = await mailCaseDraft(request.caseId, {
@@ -262,6 +279,8 @@ export const resolveIssue = adminAction(
     })
     if (effect.refunded && order) {
       await settleOrderSupportCases(order.id, 'denied', admin.email, now())
+    } else if (settlesNote && order) {
+      await settleOrderSupportCases(order.id, 'approved', admin.email, now())
     }
     revalidateIssue(request.caseId, request.submissionId)
     const warnings = [
@@ -269,6 +288,35 @@ export const resolveIssue = adminAction(
       sent.ok ? null : `The email to the patient was not sent: ${sent.error}.`,
     ].filter((warning) => warning !== null)
     return { ok: true, warning: warnings.length > 0 ? warnings.join(' ') : null }
+  }
+)
+
+export const tellPatient = adminAction(
+  async (admin, requestId: string, seen: SeenOnScreen, text: string): Promise<IssueResult> => {
+    const written = textSchema.safeParse(text)
+    if (!written.success) return { ok: false, error: written.error.issues[0].message }
+    const request = await findChangeRequest(requestId)
+    if (!request) return { ok: false, error: REQUEST_GONE }
+    if (!isUndecided(request.status)) {
+      return { ok: false, error: 'Not sent: this request was already decided. Reload the page' }
+    }
+    const [order, messages, supportCase] = await Promise.all([
+      request.submissionId ? findSubmissionById(request.submissionId) : null,
+      listCaseMessages(request.caseId),
+      findSupportCase(request.caseId),
+    ])
+    const changed = changedSinceSeen(seen, request, order, messages)
+    if (changed) return { ok: false, error: changed }
+    if (supportCase && holdsDecisionReply(supportCase)) return { ok: false, error: EMAIL_UNSENT }
+    const sent = await mailTeamReply(request.caseId, {
+      at: now(),
+      from: TEAM_SENDER,
+      subject: replySubject(messages[0]?.subject ?? ''),
+      body: wrapEmailBody(written.data),
+      writtenBy: admin.email,
+    })
+    revalidateIssue(request.caseId, request.submissionId)
+    return sent.ok ? { ok: true, warning: null } : { ok: false, error: sent.error }
   }
 )
 
@@ -381,8 +429,8 @@ async function runEffect(
       followUp: null,
     }
   }
-  if (action === 'refund' && order?.status !== SubmissionStatus.MAYBE) {
-    return { ok: false, error: 'Only a Maybe order can be refunded here. Reload the page' }
+  if (action === 'refund' && !(order && REFUNDABLE_ANYWHERE.has(order.status))) {
+    return { ok: false, error: 'This order cannot be refunded from this request. Reload the page' }
   }
   if (action !== 'approve' && action !== 'refund') return NO_EFFECT
 
@@ -410,7 +458,7 @@ async function runEffect(
       request.submissionId,
       admin.doctorId,
       now(),
-      action === 'refund' ? 'deny' : 'overrideDeny'
+      options?.denial
     )
     if (!refunded.success) return { ok: false, error: refunded.error ?? 'The refund failed' }
     return {
