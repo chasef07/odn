@@ -26,6 +26,11 @@ function record(value: unknown): Record<string, unknown> | null {
 }
 
 const HAND_OFF_LABELS: readonly [RegExp, string][] = [
+  [/^import failed \d+ times: /, 'The agent could not read this email'],
+  [/^the import stopped part way/, 'The agent stopped part way: check what was sent'],
+  [/^unauthenticated sender: /, 'Sender not verified'],
+  [/wrote on a thread that belongs to another patient$/, 'Someone else wrote on this thread'],
+  [/^reply not delivered: /, "The agent's reply was not delivered"],
   [/^emergency$/, 'Emergency'],
   [/^(knowledge base cannot answer|knowledge gap)$/, 'Not in knowledge base'],
   [/^generated reply refused: banned promise/, "Reply blocked: promised something we can't"],
