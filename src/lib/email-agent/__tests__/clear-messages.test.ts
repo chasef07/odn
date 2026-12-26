@@ -1245,6 +1245,38 @@ describe('a refund the patient asks for is never lost', () => {
     expect(outcome.queue?.reason ?? '').not.toContain('refund')
   })
 
+  it('does not say a paid refund was asked for again on an item for the same order', async () => {
+    const outcome = await run({
+      tag: 'note_status',
+      body: "I still haven't received my refund. How long will it take?",
+      orders: [
+        order({
+          status: 'DENIED',
+          stripeRefundId: 're_1',
+          createdAt: instantOf(at('2026-12-06T15:00:00.000Z')),
+        }),
+        order({
+          id: 'beef0000-0000-4000-8000-000000000002',
+          createdAt: instantOf(at('2026-08-03T15:00:00.000Z')),
+        }),
+      ],
+      details: { ...ASKS, refundForAnotherOrder: false },
+    })
+    expect(outcome.queue?.kind).toBe('REVIEW')
+    expect(outcome.queue?.summary).not.toContain('refund')
+  })
+
+  it('names a refund wanted only if we cannot help beside an unsure reply', async () => {
+    const outcome = await run({
+      tag: 'refund',
+      probability: 0.4,
+      body: "I'd like a refund if I am unable to receive the note.",
+      details: { refundRequest: 'not_asking', newestAsksRefund: false },
+    })
+    expect(outcome.reply?.templateId).toBe('clarify')
+    expect(outcome.queue?.summary).toContain('mentions a refund')
+  })
+
   it('does not resend a note that was refunded', async () => {
     const outcome = await run({
       tag: 'note_status',

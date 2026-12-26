@@ -295,7 +295,8 @@ async function settle(
   if (handled && !wantsOtherOrder(email, details, submissionId)) return decided
   if (!asksRefund(email, decided, details)) {
     const refused = reply !== null && REFUSALS.includes(reply.templateId)
-    const reachesPatient = !item && !refused && !(repliesHeld && reply)
+    const held = reply !== null && (repliesHeld || reply.templateId === 'clarify')
+    const reachesPatient = !item && !refused && !held
     if (handled || reachesPatient || !wantsRefundOtherwise(email, details)) return decided
     return {
       ...decided,
