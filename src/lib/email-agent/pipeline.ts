@@ -287,10 +287,11 @@ async function handOff(
   const asReview = (reason: string) => review(email, reason, tag, settled.submissionId)
   const item = settled.queue ?? (settled.toJason ? asReview(settled.toJason.reason) : null)
   const emergency = settled.safety.emergency >= EMERGENCY_THRESHOLD
+  const isAd = asksNothing && settled.intent?.tag === 'not_patient'
   const decided = {
     ...settled,
     queue: item,
-    ...(!asksNothing &&
+    ...(!(isAd || (asksNothing && !mentionsRefund(email))) &&
       !emergency &&
       (await keepRefund(email, { ...settled, queue: item }, deps, asReview))),
   }

@@ -496,6 +496,15 @@ describe('importPendingEmails', () => {
     ])
   })
 
+  it('still sends the reply, and tells Jason, when the refund reading fails', async () => {
+    models.extractRequest.mockRejectedValueOnce(new Error('model is down'))
+    await receive(email('m1'))
+    expect(await importPendingEmails(deps)).toMatchObject({ sent: 1 })
+    const found = await findSupportCase(await caseOf('m1'))
+    expect(found).toMatchObject({ draftedAt: null, status: 'WAITING_DOCTOR' })
+    expect(gmail.sent.at(-1)?.body).not.toContain(PASSED_ON)
+  })
+
   it('answers a status question after a team reply, and sends an answer to Jason to him', async () => {
     const team = (id: string, bodyText: string) =>
       email(id, {
