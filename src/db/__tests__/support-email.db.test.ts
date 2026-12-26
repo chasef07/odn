@@ -591,7 +591,7 @@ describe('findThreadCaseId', () => {
 })
 
 describe('findSenderThreadCaseId', () => {
-  it("finds the sender's latest case on that thread, whoever wrote there last", async () => {
+  it("finds the sender's latest case on that thread, an open one first", async () => {
     const at = (minute: number) => new Date(`2026-12-05T09:${minute}:00.000Z`)
     const cases = [
       await openCase('patient@example.test', at(10)),
@@ -613,6 +613,9 @@ describe('findSenderThreadCaseId', () => {
 
     expect(await findSenderThreadCaseId('thread_m', 'patient@example.test')).toBe(cases[1].id)
     expect(await findSenderThreadCaseId('thread_m', 'nobody@example.test')).toBeNull()
+
+    await transitionCase('close', cases[1].id, { at: at(55) })
+    expect(await findSenderThreadCaseId('thread_m', 'patient@example.test')).toBe(cases[2].id)
   })
 })
 

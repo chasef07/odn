@@ -58,8 +58,8 @@ Every minute Cloud Scheduler calls `GET /api/cron/poll-gmail`
    - The row is claimed (`CLAIMED`, `attempts + 1`) before anything runs.
    - **Case.** The newest case on the same Gmail thread, when it is the sender's. When
      it is someone else's, a sender who already has a case on the thread, or whose
-     email Platinum Health forwarded there, gets their open case, or else their older
-     case on the thread. Anyone else on that thread is a stranger: the email goes to
+     email Platinum Health forwarded there, gets their open case on the
+     thread, else their open case elsewhere, else their closed case on the thread. Anyone else on that thread is a stranger: the email goes to
      Jason and is not answered. On a thread with no case, the sender's newest
      open email case. Otherwise a new case; when the Gmail thread already holds
      earlier messages, they are copied onto the new case first, so the agent

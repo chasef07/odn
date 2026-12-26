@@ -385,13 +385,17 @@ async function findCaseFor(row: SupportEmailMessage, deps: ImportDeps): Promise<
     if (!own && !hasClinicMail(await deps.gmail.getThread(row.gmailThreadId))) {
       return { caseId: latest, stranger: true }
     }
-    return { caseId: (await findOpenEmailCaseId(row.fromAddress)) ?? own, stranger: false }
+    const ownIsOpen = own !== null && (await findSupportCase(own))?.status !== 'CLOSED'
+    const open = ownIsOpen ? own : await findOpenEmailCaseId(row.fromAddress)
+    return { caseId: open ?? own, stranger: false }
   }
   return { caseId: latest ?? (await findOpenEmailCaseId(row.fromAddress)), stranger: false }
 }
 
 async function findCaseToPark(row: SupportEmailMessage, deps: ImportDeps): Promise<CaseFor> {
-  if (row.caseId) return { caseId: row.caseId, stranger: false }
+  if (row.caseId || (await findThreadCaseId(row.gmailThreadId)) === null) {
+    return { caseId: row.caseId, stranger: false }
+  }
   try {
     return await findCaseFor(row, deps)
   } catch (error) {
@@ -472,16 +476,20 @@ async function handOff(
 }
 
 async function park(row: SupportEmailMessage, reason: string, deps: ImportDeps): Promise<boolean> {
-  if (isClinicAddress(row.fromAddress)) {
+  const fromClinic = isClinicAddress(row.fromAddress)
+  const { caseId, stranger } = fromClinic
+    ? { caseId: null, stranger: true }
+    : await findCaseToPark(row, deps)
+  if (stranger) {
     const last = { ...row, attempts: MAX_ATTEMPTS }
-    await finishParked(row, await handOffUnanswered(last, clinicReason(row), deps), reason)
+    const why = fromClinic ? clinicReason(row) : reason
+    await finishParked(row, await handOffUnanswered(last, why, deps), reason)
     return false
   }
-  const { caseId, stranger } = await findCaseToPark(row, deps)
-  const found = await handOff(row, caseId, reason, deps, stranger ? 'takeOver' : 'awaitDoctor')
+  const found = await handOff(row, caseId, reason, deps, 'awaitDoctor')
   await finishParked(row, found, reason)
   const replyMayBeOut = row.caseMessageId !== null
-  if (replyMayBeOut || stranger) return false
+  if (replyMayBeOut) return false
   return (await acknowledgeHandOff(row, found.caseId, null, deps)).sent
 }
 

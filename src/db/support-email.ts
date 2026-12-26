@@ -135,7 +135,7 @@ export async function findSenderThreadCaseId(
     sql`SELECT ${select(supportCases, ['id'])} FROM support_cases WHERE ${and(
       sql`patient_email = ${patientEmail}`,
       sql`id IN (SELECT case_id FROM support_email_messages WHERE gmail_thread_id = ${gmailThreadId})`
-    )} ORDER BY updated_at DESC LIMIT 1`
+    )} ORDER BY (status = ${SUPPORT_CASE_STATUS.CLOSED}), updated_at DESC LIMIT 1`
   )
   return row?.id ?? null
 }

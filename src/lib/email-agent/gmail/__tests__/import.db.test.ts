@@ -817,6 +817,56 @@ describe('importPendingEmails', () => {
       expect(gmail.sent.map(({ to }) => to)).toEqual([PATIENT])
     })
 
+    it("takes a patient's answer to the open case it was asked on, not to a newer one", async () => {
+      await receive(email('m1'))
+      await importPendingEmails(deps)
+      const asked = await caseOf('m1')
+      expect(await transitionCase('reopenClosed', asked, { at })).toMatchObject({ ok: true })
+      await receive(email('m2', { fromAddress: 'other@example.com' }))
+      await importPendingEmails(deps)
+      const later = new Date(at.getTime() + 60_000)
+      await openSupportCase({
+        channel: 'EMAIL',
+        patientEmail: PATIENT,
+        submissionId: null,
+        at: later,
+      })
+      await receive(email('m3', { bodyText: 'December 3 to 5' }))
+
+      await importPendingEmails(deps)
+
+      expect(await caseOf('m3')).toBe(asked)
+    })
+
+    it('gives a parked email on a new thread its own case and tells the patient', async () => {
+      const held = await openSupportCase({
+        channel: 'EMAIL',
+        patientEmail: PATIENT,
+        submissionId: null,
+        at,
+      })
+      await transitionCase('takeOver', held.id, { at })
+      await receive(email('m1'))
+
+      await failEveryTry()
+
+      expect(await caseOf('m1')).not.toBe(held.id)
+      expect(gmail.sent.map(({ to }) => to)).toEqual([PATIENT])
+    })
+
+    it("marks a stranger's emergency as urgent when Gmail could not show the thread", async () => {
+      await receive(email('m1'))
+      await importPendingEmails(deps)
+      gmail.sent = []
+      await receive(email('m2', { fromAddress: 'other@example.com', bodyText: EMERGENCY }))
+      vi.spyOn(gmail, 'getThread').mockRejectedValue(new Error('gmail down'))
+
+      for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) await importPendingEmails(deps)
+
+      expect((await urgentItem('m2'))[0].summary).toContain('gmail down')
+      expect(gmail.sent).toEqual([])
+    })
+
     async function failEveryTry() {
       models.checkSafety.mockRejectedValue(new Error('model timeout'))
       for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) await importPendingEmails(deps)
