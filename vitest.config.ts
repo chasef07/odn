@@ -107,8 +107,8 @@ export default defineConfig({
         '**/types.ts',
         'vitest.setup.ts',
         'scripts/**',
-        'src/app/layout.tsx',
-        'src/app/not-found.tsx',
+        'src/app/(site)/layout.tsx',
+        'src/app/admin/layout.tsx',
       ],
       thresholds: {
         lines: 80,
