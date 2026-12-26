@@ -448,6 +448,12 @@ async function decide(
       return { ...pending, reply: renderTemplate('request_pending'), toJason: null }
     }
     const tag = routed.workflow?.tag ?? intent.tag
+    if (routed.workflow && gated.pass && gated.tag === tag && (isQueueTag(tag) || isDateTag(tag))) {
+      const corrected = await runWorkflow(routed.workflow, email, deps, 'dry-run')
+      if (corrected.queue && corrected.queue.kind !== 'REVIEW') {
+        return { ...classified, ...corrected }
+      }
+    }
     return {
       ...pending,
       reply: sentRecently(email, ['queued_while_reviewing'])

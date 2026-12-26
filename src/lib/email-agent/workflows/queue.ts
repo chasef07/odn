@@ -406,9 +406,10 @@ function maybeReply(request: Request): WorkflowResult {
 }
 
 function queueMaybeAnswer(request: Request, summary: string): WorkflowResult {
+  const { firstDay, lastDay } = request.details
   return queue(request, 'queued_maybe_reply', {
     kind: 'MAYBE_REPLY',
-    proposed: { summary },
+    proposed: { summary, ...(firstDay && { firstDay }), ...(lastDay && { lastDay }) },
     summary,
     reason: "patient answered the doctor's question",
   })
@@ -585,7 +586,9 @@ function queue(
 ): WorkflowResult {
   const existing = (request.email.requests ?? []).find(
     (earlier) =>
-      earlier.kind === item.kind && sameRequest(item.kind, earlier.proposed, item.proposed)
+      earlier.kind === item.kind &&
+      forOrder(earlier, request.submission) &&
+      sameRequest(item.kind, earlier.proposed, item.proposed)
   )
   if (existing) return statusOf(existing)
   return {
@@ -699,6 +702,10 @@ const DECISIVE: Partial<Record<QueueRequest['kind'], string[]>> = {
   FORM: ['attachmentId'],
 }
 
+function forOrder({ submissionId }: CaseRequest, order: EmailAgentSubmission): boolean {
+  return submissionId == null || submissionId === order.id
+}
+
 function sameRequest(kind: QueueRequest['kind'], earlier: unknown, proposed: unknown): boolean {
   const keys = DECISIVE[kind]
   const comparable = (value: unknown) => {
@@ -730,7 +737,9 @@ function statusFollowUp(request: Request, result: WorkflowResult): WorkflowResul
   if (result.queue || !isAsk(result.reply?.templateId)) return null
   if (isAsk(request.email.caseState?.lastReply ?? undefined)) return null
   const kind = REQUEST_KIND[request.tag]
-  const earlier = (request.email.requests ?? []).filter((r) => r.kind === kind).at(-1)
+  const earlier = (request.email.requests ?? []).findLast(
+    (made) => made.kind === kind && forOrder(made, request.submission)
+  )
   return earlier ? statusOf(earlier) : null
 }
 

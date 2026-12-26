@@ -294,7 +294,7 @@ function namingFailedCalls(deps: WorkflowDeps): WorkflowDeps {
     emptyReply: named('emptyReply', deps.emptyReply),
     acknowledgesOnly: named('acknowledgesOnly', deps.acknowledgesOnly),
     addsNothing: named('addsNothing', deps.addsNothing),
-    statesRefundReason: named('statesRefundReason', deps.statesRefundReason),
+    extractEmailChange: named('extractEmailChange', deps.extractEmailChange),
     judgeKnowledge: named('judgeKnowledge', deps.judgeKnowledge),
     answerFromKnowledge: named('answerFromKnowledge', deps.answerFromKnowledge),
     clarify: named('clarify', deps.clarify),

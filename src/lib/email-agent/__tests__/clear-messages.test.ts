@@ -457,6 +457,50 @@ describe('date corrections', () => {
   })
 })
 
+describe('a request like one already made', () => {
+  const PENDING_DATES: CaseRequest = {
+    kind: 'DATES',
+    submissionId: ORDER_ID,
+    proposed: { firstDay: '2026-12-02', lastDay: '2026-12-03' },
+    status: 'PENDING',
+  }
+
+  it('sends Jason the corrected dates while the first ones still wait', async () => {
+    const outcome = await run({
+      tag: 'dates_wrong',
+      body: 'Sorry, it should be December 2 to December 4.',
+      details: {
+        dateChange: 'correction',
+        firstDay: day('2026-12-02'),
+        lastDay: day('2026-12-04'),
+      },
+      requests: [PENDING_DATES],
+      caseState: { status: 'WAITING_DOCTOR', tag: 'dates_wrong', lastReply: 'queued_dates' },
+      addsNothing: 0.1,
+    })
+    expect(outcome.queue).toMatchObject({
+      kind: 'DATES',
+      proposed: { firstDay: '2026-12-02', lastDay: '2026-12-04' },
+    })
+  })
+
+  it('queues the same refund for a second order', async () => {
+    const made: CaseRequest = {
+      kind: 'REFUND',
+      submissionId: 'c0ffee00-0000-4000-8000-000000000009',
+      proposed: { reason: 'no_longer_needed', details: null },
+      status: 'APPROVED',
+    }
+    const outcome = await run({
+      tag: 'refund',
+      body: 'Please refund this one too, I do not need it.',
+      details: { refundRequest: 'asks', refundReason: 'no_longer_needed' },
+      requests: [made],
+    })
+    expect(outcome.queue).toMatchObject({ kind: 'REFUND', submissionId: ORDER_ID })
+  })
+})
+
 describe('where is my note', () => {
   const pending = order({ status: 'PENDING_REVIEW' })
 
