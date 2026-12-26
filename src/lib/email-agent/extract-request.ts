@@ -40,6 +40,7 @@ export type RequestDetails = {
   diagnosisAuthorized: boolean | null
   authorizationQuote: string | null
   refundRequest: (typeof REFUND_REQUESTS)[number] | null
+  newestAsksRefund: boolean | null
   refundReason: RefundReason | null
   refundDetails: string | null
   maybeAnswerSummary: string | null
@@ -62,6 +63,7 @@ export const NO_DETAILS: RequestDetails = {
   diagnosisAuthorized: null,
   authorizationQuote: null,
   refundRequest: null,
+  newestAsksRefund: null,
   refundReason: null,
   refundDetails: null,
   maybeAnswerSummary: null,
@@ -141,6 +143,11 @@ const refundSchema = z.object({
     .describe(
       'Going by the newest message that speaks of a refund, a cancellation or money back: asks (they ask for one, even politely, as a question, or together with a complaint), insists (they ask for one and make clear they want only that and no help with the note, such as "just give me my money back" or "I do not want another note", or they ask again after we offered to help with the note), not_asking (they say they are not asking for one or no longer want one, or want one only if we cannot give them the note), none (no patient message speaks of one). A refund in our messages is not the patient asking.'
     ),
+  newestAsksRefund: z
+    .boolean()
+    .describe(
+      'true if the last patient message itself asks for a refund, a cancellation or money back, or picks the refund when we offered a choice. false if only an earlier message asked.'
+    ),
   refundReason: z
     .enum(['none', ...REFUND_REASONS])
     .describe(
@@ -189,6 +196,7 @@ export function validateRequestDetails(raw: RawDetails, email: InboundEmail): Re
     diagnosisAuthorized: raw.diagnosisAuthorized,
     authorizationQuote: patientWrote(raw.authorizationQuote, email),
     refundRequest: oneOf(REFUND_REQUESTS, raw.refundRequest),
+    newestAsksRefund: raw.newestAsksRefund,
     refundReason: oneOf(REFUND_REASONS, raw.refundReason),
     refundDetails: nonEmpty(raw.refundDetails),
     maybeAnswerSummary: nonEmpty(raw.maybeAnswerSummary),

@@ -202,7 +202,25 @@ describe('pickOrder', () => {
       lastDayOff: new Date('2026-10-06T00:00:00.000Z'),
     })
     const email = { ...EMAIL, bodyText: 'My October 5 note' }
-    expect(pickOrder([fresh, dated], email, 'dates_wrong')).toBe(dated)
+    expect(pickOrder([fresh, dated], email, 'note_status')).toBe(dated)
+    expect(pickOrder([fresh, dated], email, 'dates_wrong')).toBeNull()
+  })
+
+  it('does not take the day after a note as naming that note over a newer order', () => {
+    const past = order('eeeeeee7', {
+      createdAt: hoursBefore(24 * 15),
+      firstDayOff: new Date('2026-12-05T00:00:00.000Z'),
+      lastDayOff: new Date('2026-12-07T00:00:00.000Z'),
+    })
+    const waiting = order('eeeeeee8', { status: 'PENDING_REVIEW', createdAt: hoursBefore(20) })
+    const email = { ...EMAIL, bodyText: 'Where is my note? My boss needs it by December 8.' }
+    expect(pickOrder([waiting, past], email, 'note_status')).not.toBe(past)
+  })
+
+  it('does not fall back to an old order when a newer one was denied', () => {
+    const march = order('eeeeeee9', { createdAt: hoursBefore(24 * 270) })
+    const denied = order('eeeeeeea', { status: 'DENIED', createdAt: hoursBefore(24 * 5) })
+    expect(pickOrder([denied, march], EMAIL, 'note_status')).not.toBe(march)
   })
 
   it('uses the only order that was not denied, except for a refund', () => {

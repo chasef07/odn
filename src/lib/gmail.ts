@@ -333,8 +333,10 @@ const OUTLOOK_FROM = /^(From|De): /
 const OUTLOOK_NEXT = /^(Sent|Date|Enviado|Fecha): /
 const OUTLOOK_RULE = /^_{8,}$/
 const HEADER_LINES = 6
-const QUOTED_TEXT_ON_HEADER_LINE =
-  /(?:^|\s)(?:On|El)\s[^\n<>]*\d[^\n<>]*<[^\s<>]+@[^\s<>]+>\s*(?:wrote|escribi[oó]):/i
+const INLINE_HEADER_END = /<[^\s<>@]{1,100}@[^\s<>@]{1,100}>\s{0,5}(?:wrote|escribi[oó]):/gi
+const INLINE_HEADER_START =
+  /(?:^|\s)(?:On|El)\s+(?=\d|(?:[Mm]on|[Tt]ue|[Ww]ed|[Tt]hu|[Ff]ri|[Ss]at|[Ss]un|[Jj]an|[Ff]eb|[Mm]ar|[Aa]pr|[Mm]ay|[Jj]un|[Jj]ul|[Aa]ug|[Ss]ep|[Oo]ct|[Nn]ov|[Dd]ec|[Ll]un|[Mm]i[eé]|[Jj]ue|[Vv]ie|[Ss][aá]b|[Dd]om))/g
+const INLINE_HEADER_LENGTH = 200
 const YAHOO_BANNER = /^Yahoo Mail: Search, Organize, Conquer$/i
 const OUR_NAME = /online\s?doctor\s?note/i
 
@@ -362,22 +364,41 @@ function quoteStart(lines: string[]): number {
 }
 
 function withQuoteHeaderOnItsOwnLine(body: string): string {
-  const header = QUOTED_TEXT_ON_HEADER_LINE.exec(body)
-  if (!header) return body
-  const end = header.index + header[0].length
-  return `${body.slice(0, header.index)}\n${header[0].trim()}\n${body.slice(end)}`
+  for (const sender of body.matchAll(INLINE_HEADER_END)) {
+    const lineStart = body.lastIndexOf('\n', sender.index) + 1
+    const from = Math.max(lineStart, sender.index - INLINE_HEADER_LENGTH)
+    const start = [...body.slice(from, sender.index).matchAll(INLINE_HEADER_START)].at(-1)
+    if (!start) continue
+    const end = sender.index + sender[0].length
+    const header = body.slice(from + start.index, end).trim()
+    return `${body.slice(0, from + start.index)}\n${header}\n${body.slice(end)}`
+  }
+  return body
 }
 
 export function withoutQuotedReply(body: string): string {
   const lines = withQuoteHeaderOnItsOwnLine(body.replace(/\r\n?/g, '\n')).split('\n')
   const cut = quoteStart(lines.map((line) => line.trim()))
-  const kept = (cut === -1 ? lines : lines.slice(0, cut)).filter(
-    (line) => !line.startsWith('>') && !YAHOO_BANNER.test(line.trim())
-  )
-  const text = kept.join('\n').trim()
-  if (text !== '') return text
-  const quotesUs = cut === -1 || OUR_NAME.test(lines.slice(cut, cut + HEADER_LINES).join('\n'))
-  return quotesUs ? '' : body.trim()
+  const above = unquoted(cut === -1 ? lines : lines.slice(0, cut))
+  if (above !== '' || cut === -1) return above
+  const firstQuoted = lines.findIndex((line, index) => index > cut && line.startsWith('>'))
+  const below = firstQuoted === -1 ? '' : unquoted(lines.slice(firstQuoted))
+  if (below !== '') return below
+  return quotesUs(lines.slice(cut, cut + HEADER_LINES)) ? '' : body.trim()
+}
+
+function unquoted(lines: string[]): string {
+  return lines
+    .filter((line) => !line.startsWith('>') && !YAHOO_BANNER.test(line.trim()))
+    .join('\n')
+    .trim()
+}
+
+function quotesUs(header: string[]): boolean {
+  const end = header.findIndex((line) => QUOTE_HEADER_END.test(line.trim()))
+  const sender =
+    end === -1 ? header.filter((line) => OUTLOOK_FROM.test(line.trim())) : header.slice(0, end + 1)
+  return OUR_NAME.test(sender.join('\n'))
 }
 
 function headerValue(value: string): string {

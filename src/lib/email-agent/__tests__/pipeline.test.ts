@@ -1250,7 +1250,7 @@ describe('processEmail: APPROVED', () => {
 
   it('takes a refund for a note that never arrived down the note-status path', async () => {
     const deps = fakeDeps({ intent: verdict('refund', 0.9), rows: { email: [submission()] } })
-    deps.extractRequest.mockResolvedValue({ ...NO_DETAILS, refundReason: 'no_longer_needed' })
+    deps.extractRequest.mockResolvedValue({ ...NO_DETAILS, refundReason: 'other' })
     const gate = { ...GATE, enabled: [...GATE.enabled, 'refund' as const] }
     const bodyText = "I'd like a refund. I paid but I never received my doctor's note."
     const outcome = await processEmail({ ...EMAIL, bodyText }, deps, { ...live, gate })

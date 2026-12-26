@@ -92,9 +92,9 @@ export async function runQueueRequest(
 }
 
 function withDeclinedRefund(email: InboundEmail, details: RequestDetails): RequestDetails {
-  return DECLINES_REFUND.test(email.bodyText)
-    ? { ...details, refundRequest: 'not_asking' }
-    : details
+  const declines = DECLINES_REFUND.test(email.bodyText)
+  const alsoAsks = ASKS_REFUND.test(email.bodyText.replace(DECLINES_REFUND, ''))
+  return declines && !alsoAsks ? { ...details, refundRequest: 'not_asking' } : details
 }
 
 function asksWhereItIs(
@@ -324,16 +324,20 @@ function diagnosisChange(request: Request): WorkflowResult {
   })
 }
 
-function wantsRefund({ refundRequest }: RequestDetails): boolean {
+function wantsRefund({ refundRequest, newestAsksRefund }: RequestDetails): boolean {
+  if (newestAsksRefund === false) return false
   return refundRequest === 'asks' || refundRequest === 'insists'
 }
 
 function refund(request: Request): WorkflowResult {
   const { refundRequest, refundDetails } = request.details
   if (refundRequest === 'not_asking') {
-    return helpOffered(request.email) && declinedNextStep(request) !== null
-      ? employerDeclined(request)
-      : notAskingForRefund(request)
+    const step = declinedNextStep(request)
+    if (step !== null && helpOffered(request.email)) return employerDeclined(request)
+    if (step === 'change_dates' && request.submission.status === SubmissionStatus.APPROVED) {
+      return dates(request, 'patient keeps the note and asks for other dates', {})
+    }
+    return notAskingForRefund(request)
   }
   if (refundState(request.submission.stripeRefundId) !== 'none') {
     return reply('refund_already_started')
@@ -354,7 +358,8 @@ function refund(request: Request): WorkflowResult {
     refundRequest !== 'insists'
   ) {
     if (!helpOffered(request.email)) return offerHelp(request)
-    if (declinedNextStep(request) !== null) return employerDeclined(request)
+    const answersFeedback = !wantsRefund(request.details) && request.details.employerFeedback
+    if (declinedNextStep(request) !== null || answersFeedback) return employerDeclined(request)
   }
   return queueRefund(request, refundReason, refundDetails)
 }

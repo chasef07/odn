@@ -9,7 +9,7 @@ import {
   todayET,
   type DateOnly,
 } from '@/lib/dates'
-import type { IntentTag } from '@/lib/email-agent/classify'
+import { DATE_TAGS, type IntentTag } from '@/lib/email-agent/classify'
 import { formatReferenceId } from '@/lib/pdf/generate-pdf'
 import type { InboundEmail } from '../types'
 
@@ -44,6 +44,8 @@ const ABOUT_ANY_ORDER: readonly IntentTag[] = [
   'maybe_reply',
   'duplicate_submission',
 ]
+
+const NAMES_NEW_DAYS: readonly IntentTag[] = DATE_TAGS
 
 const YESTERDAY = /\b(yesterday|last night)\b/i
 const TODAY = /\b(today|this morning|tonight|just (now )?(paid|ordered|submitted|purchased))\b/i
@@ -105,11 +107,18 @@ function only<T>(found: T[]): T | null {
   return found.length === 1 ? found[0] : null
 }
 
-function mentionsItsDays(order: MatchableOrder, message: PatientMessage): boolean {
+function mentionsItsDays(
+  order: MatchableOrder,
+  message: PatientMessage,
+  daysAfter: number
+): boolean {
   const bought = todayET(instantOf(order.createdAt))
   const first = dateOnlyFromUtcDate(order.firstDayOff)
   const covered = Math.max(inclusiveDayCount(first, dateOnlyFromUtcDate(order.lastDayOff)), 1)
-  const days = [bought, ...Array.from({ length: covered + 1 }, (_, index) => addDays(first, index))]
+  const days = [
+    bought,
+    ...Array.from({ length: covered + daysAfter }, (_, index) => addDays(first, index)),
+  ]
   if (days.some((day) => mentionsDay(message.text, day))) return true
   if (message.day === null) return false
   if (TODAY.test(message.text) && bought === message.day) return true
@@ -161,15 +170,29 @@ export function pickOrder<T extends MatchableOrder>(
   const messages = patientMessages(email)
   const implied = inImpliedState(newestFirst, tag)
   if (implied && tag !== 'note_status') return implied
-  const named = distinct([
-    only(newestFirst.filter((order) => messages.some((m) => mentionsItsDays(order, m)))),
-    only(newestFirst.filter((order) => messages.some((m) => mentionsItsName(order, m)))),
-  ])
-  if (named.length > 0) return only(named)
+  const mentioned = (daysAfter: number) =>
+    only(newestFirst.filter((order) => messages.some((m) => mentionsItsDays(order, m, daysAfter))))
+  const byName = only(
+    newestFirst.filter((order) => messages.some((m) => mentionsItsName(order, m)))
+  )
   const likely = distinct([implied, newestRecent(newestFirst, email)])
-  if (likely.length > 0) return only(likely)
+  const named = distinct([mentioned(0), byName])
+  if (named.length > 0) {
+    return only(NAMES_NEW_DAYS.includes(tag) ? distinct([...named, ...likely]) : named)
+  }
+  const possible = distinct([mentioned(1), ...likely])
+  if (possible.length > 0) return only(possible)
   if (ABOUT_ANY_ORDER.includes(tag)) return null
-  return only(newestFirst.filter((order) => order.status !== SubmissionStatus.DENIED))
+  return onlyNotDenied(newestFirst)
+}
+
+function onlyNotDenied<T extends MatchableOrder>(newestFirst: T[]): T | null {
+  const denied = (order: T) => order.status === SubmissionStatus.DENIED
+  const found = only(newestFirst.filter((order) => !denied(order)))
+  const latestDenial = newestFirst.find(denied)
+  if (!found || !latestDenial) return found
+  const olderBy = latestDenial.createdAt.getTime() - found.createdAt.getTime()
+  return olderBy <= BOUGHT_TOGETHER_MS ? found : null
 }
 
 function distinct<T>(found: (T | null)[]): T[] {

@@ -112,7 +112,11 @@ async function answerStatus(
 ): Promise<WorkflowResult> {
   switch (submission.status) {
     case SubmissionStatus.APPROVED: {
-      if (requestOpen(email.snapshot)) return replyOnly('still_reviewing')
+      if (requestOpen(email.snapshot)) {
+        return (await deps.addsNothing(email)) >= ADDS_NOTHING_THRESHOLD
+          ? replyOnly('still_reviewing')
+          : wroteAgain(email, submission)
+      }
       return resend(submission, deps, mode)
     }
     case SubmissionStatus.PENDING_REVIEW:
@@ -137,8 +141,11 @@ export async function answerWhileReviewing(
   if (submission.status === SubmissionStatus.PENDING_REVIEW && !hasSent(email, 'awaiting_review')) {
     return replyOnly('awaiting_review')
   }
-  if (!hasSent(email, 'still_reviewing')) return replyOnly('still_reviewing')
   if ((await deps.addsNothing(email)) >= ADDS_NOTHING_THRESHOLD) return replyOnly('still_reviewing')
+  return wroteAgain(email, submission)
+}
+
+function wroteAgain(email: InboundEmail, submission: EmailAgentSubmission): WorkflowResult {
   return {
     ...replyOnly('queued_while_reviewing'),
     queue: {
@@ -231,7 +238,7 @@ async function resend(
   }
 }
 
-function requestOpen(snapshot: PatientSnapshot | undefined): boolean {
+export function requestOpen(snapshot: PatientSnapshot | undefined): boolean {
   return (snapshot?.openCases ?? []).some((found) => found.openRequests.length > 0)
 }
 

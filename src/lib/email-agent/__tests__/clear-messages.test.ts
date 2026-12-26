@@ -74,6 +74,7 @@ type Given = {
   requests?: CaseRequest[]
   caseState?: Partial<CaseState>
   addsNothing?: number
+  openRequests?: string[]
 }
 
 function verdict(tag: IntentTag, top: number) {
@@ -96,8 +97,8 @@ async function run(given: Given): Promise<Outcome> {
       denialEmailSentAt: null,
       refundedAt: null,
     })) as PatientSnapshot['orders'],
-    openCases: [],
-  }
+    openCases: given.openRequests ? [{ id: 'case_2', openRequests: given.openRequests }] : [],
+  } as unknown as PatientSnapshot
   const deps = {
     checkSafety: vi.fn(async () => ({ emergency: 0.01, model: 'fake-safety' })),
     classifyIntent: vi.fn(async () => verdict(given.tag, given.probability ?? 0.95)),
@@ -364,6 +365,127 @@ describe('a trusted refund request while we wait on the patient', () => {
   })
 })
 
+describe('a real refund request is never traded for a note', () => {
+  it.each([
+    [
+      'Please do not send me the note again, I no longer need it. I would like a refund.',
+      { refundReason: 'no_longer_needed' as const },
+      'REFUND',
+    ],
+    [
+      'You did send me the note but my job rejected it. Please refund me.',
+      { refundReason: 'not_accepted' as const },
+      undefined,
+    ],
+  ])('%s', async (body, reason, kind) => {
+    const outcome = await run({
+      tag: 'refund',
+      body,
+      details: { refundRequest: 'asks', newestAsksRefund: true, ...reason },
+    })
+    expect(outcome.actions).toEqual([])
+    expect(outcome.queue?.kind).toBe(kind)
+    if (!kind) expect(outcome.reply?.templateId).toBe('employer_feedback')
+  })
+
+  it.each(['PENDING_REVIEW', 'APPROVED'] as const)(
+    'takes "I still do not have it" as the reason we asked for, order %s',
+    async (status) => {
+      const outcome = await run({
+        tag: 'note_status',
+        body: "Because it has been two days and I still don't have the note.",
+        orders: [order({ status })],
+        details: { refundRequest: 'asks', newestAsksRefund: false, refundReason: 'other' },
+        caseState: { status: 'WAITING_PATIENT', tag: 'refund', lastReply: 'ask_refund_reason' },
+        history: [
+          { from: 'patient', text: 'Refund please', sentAt: '2026-12-07T10:00:00.000Z' },
+          {
+            from: 'us',
+            text: 'Why?',
+            sentAt: '2026-12-07T11:00:00.000Z',
+            templateId: 'ask_refund_reason',
+          },
+        ],
+      })
+      expect(outcome.queue?.kind).toBe('REFUND')
+    }
+  )
+
+  it('is not hidden by a request open on another case', async () => {
+    const outcome = await run({
+      tag: 'refund',
+      body: 'I never received my note. I want a refund.',
+      openRequests: ['DATES'],
+      details: { refundRequest: 'asks', newestAsksRefund: true, refundReason: 'other' },
+    })
+    expect(outcome.queue?.kind).toBe('REFUND')
+  })
+
+  it('counts when they say they had not asked before', async () => {
+    const outcome = await run({
+      tag: 'refund',
+      body: "I didn't ask for a refund before, but now I need my money back.",
+      details: { refundRequest: 'insists', newestAsksRefund: true, refundReason: 'other' },
+    })
+    expect(outcome.queue?.kind).toBe('REFUND')
+  })
+})
+
+describe('an earlier refund request does not carry over', () => {
+  it('to the answer about what the employer said', async () => {
+    const outcome = await run({
+      tag: 'employer_declined',
+      body: "They said it needs the doctor's license number.",
+      details: {
+        refundRequest: 'asks',
+        newestAsksRefund: false,
+        refundReason: 'not_accepted',
+        employerFeedback: "needs the doctor's license number",
+      },
+      caseState: {
+        status: 'WAITING_PATIENT',
+        tag: 'employer_declined',
+        lastReply: 'employer_feedback',
+      },
+    })
+    expect(outcome.queue?.kind).not.toBe('REFUND')
+  })
+
+  it('to the answer about a Maybe order', async () => {
+    const outcome = await run({
+      tag: 'maybe_reply',
+      body: 'OK, 3 days from December 1 is fine.',
+      orders: [
+        order({
+          status: 'MAYBE',
+          maybeReason: 'DATES_EXCEED_ALLOWED_RANGE',
+          maybeApprovedDays: 3,
+          maybeEmailSentAt: new Date('2026-12-06T15:00:00.000Z'),
+        }),
+      ],
+      details: {
+        refundRequest: 'asks',
+        newestAsksRefund: false,
+        firstDay: day('2026-12-01'),
+        lastDay: day('2026-12-03'),
+        maybeAnswerSummary: 'Accepts 3 days from December 1',
+      },
+      requests: [
+        {
+          kind: 'REFUND',
+          submissionId: ORDER_ID,
+          proposed: { reason: 'other' },
+          status: 'DECLINED',
+        },
+      ],
+    })
+    expect(outcome.queue).toMatchObject({
+      kind: 'MAYBE_REPLY',
+      proposed: { firstDay: '2026-12-01', lastDay: '2026-12-03' },
+    })
+  })
+})
+
 describe('date corrections', () => {
   const both = { firstDay: day('2026-12-01'), lastDay: day('2026-12-05') }
 
@@ -549,6 +671,28 @@ describe('where is my note', () => {
     expect(sees(outcome)).toEqual({ reply: 'queued_while_reviewing', queue: 'REVIEW' })
   })
 
+  it.each([
+    ['another request is open', { openRequests: ['DATES'] }],
+    ['the order is under review', { orders: [order({ status: 'PENDING_REVIEW' })] }],
+  ])('tells Jason about something new when %s', async (_name, given) => {
+    const outcome = await run({
+      tag: 'note_status',
+      body: 'Any update? I also need it to cover December 9, my fever is back.',
+      history: [
+        { from: 'patient', text: 'Any update?', sentAt: '2026-12-05T10:00:00.000Z' },
+        {
+          from: 'us',
+          text: 'Still in review.',
+          sentAt: '2026-12-05T11:00:00.000Z',
+          templateId: 'awaiting_review',
+        },
+      ],
+      addsNothing: 0.1,
+      ...given,
+    })
+    expect(outcome.queue?.kind).toBe('REVIEW')
+  })
+
   it('reads an employer who wants the note as a status question while it is under review', async () => {
     const outcome = await run({
       tag: 'employer_declined',
@@ -620,6 +764,38 @@ describe('a corrected email address', () => {
       body: 'I never got my note, and hr@example.org wants it.',
     })
     expect(outcome.reply?.templateId).toBe('note_resent')
+  })
+})
+
+describe('a new address inside another request', () => {
+  const change = { correctEmail: 'robin.new@example.com' }
+
+  it('stops the resend a refund for a missing note would make', async () => {
+    const outcome = await run({
+      tag: 'refund',
+      body: 'I never received my note. My email is robin.new@example.com, I typed the wrong one. Otherwise refund me.',
+      details: { refundRequest: 'asks', newestAsksRefund: true, refundReason: 'other' },
+      change,
+    })
+    expect(outcome.actions).toEqual([])
+    expect(outcome.queue?.summary).toContain('robin.new@example.com')
+  })
+
+  it('is on the item for new dates', async () => {
+    const outcome = await run({
+      tag: 'dates_wrong',
+      body: 'Dates should be December 1 to 4, and send it to robin.new@example.com, my email was wrong.',
+      details: {
+        dateChange: 'correction',
+        firstDay: day('2026-12-01'),
+        lastDay: day('2026-12-04'),
+      },
+      change,
+    })
+    expect(outcome.queue).toMatchObject({
+      kind: 'DATES',
+      proposed: { correctEmail: 'robin.new@example.com' },
+    })
   })
 })
 

@@ -2181,6 +2181,39 @@ export const CONVERSATIONS: Conversation[] = [
     ],
   },
   {
+    id: 'wrong-email-while-dates-pending',
+    tag: 'wrong_email',
+    title: 'A corrected address reaches Jason while a dates request still waits',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Dates on my note',
+        body: 'My note has the wrong dates. I was out {daysAgo:3} through {daysAgo:2}.',
+        classified: { tag: 'dates_wrong', probability: 0.95 },
+        extracted: { firstDay: '{daysAgo:3}', lastDay: '{daysAgo:2}' },
+        expect: {
+          tag: 'dates_wrong',
+          actions: [],
+          reply: 'queued_dates',
+          queue: 'DATES',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+      {
+        subject: 'Re: Dates on my note',
+        body: 'Also, my email on the order is wrong. The right one is fake.approved.new@example.com.',
+        extracted: { correctEmail: 'fake.approved.new@example.com' },
+        expect: {
+          tag: 'wrong_email',
+          actions: [],
+          reply: 'queued_review',
+          queue: 'REVIEW',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
     id: 'wrong-email-order-elsewhere',
     tag: 'wrong_email',
     title: 'Unknown sender says the order has a mistyped address: Jason checks it is theirs',

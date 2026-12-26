@@ -231,6 +231,45 @@ describe('withoutQuotedReply', () => {
     expect(withoutQuotedReply(body)).toBe(kept)
   })
 
+  it.each([
+    [
+      'a date first',
+      'On December 1 I was sick but the note says December 2, please fix it.',
+      '   On Monday, December 14, 2026 at 09:00 AM EST, Support <hello@onlinedoctornote.com> wrote:   What dates?',
+    ],
+    [
+      'a date later',
+      'I was out on December 1 and 2, not 3. Please fix it.',
+      '   On Monday, December 14, 2026 at 09:00 AM EST, Support <hello@onlinedoctornote.com> wrote:   What dates?',
+    ],
+    [
+      'a Spanish date first',
+      'El 3 de diciembre estuve enferma, no el 4.',
+      '  El lunes, 14 de diciembre de 2026, Support <hello@onlinedoctornote.com> escribió: Hola',
+    ],
+  ])('keeps the words before a header on the same line: %s', (_name, words, quote) => {
+    expect(withoutQuotedReply(words + quote)).toBe(words)
+  })
+
+  it('keeps an answer typed below the quote', () => {
+    const quote =
+      'On Mon, Dec 14, 2026 at 9:00 AM Support <hello@onlinedoctornote.com> wrote:\n> What are the correct dates?'
+    expect(withoutQuotedReply(`${quote}\n\nDecember 1 to December 4 please.`)).toBe(
+      'December 1 to December 4 please.'
+    )
+  })
+
+  it("keeps an employer's forwarded email about our note", () => {
+    const body =
+      'From: HR <hr@example.test>\nSent: Monday\nTo: Sam\nSubject: Your OnlineDoctorNote note\n\nWe cannot accept this note.'
+    expect(withoutQuotedReply(body)).toBe(body)
+  })
+
+  it('reads a very long line quickly', { timeout: 1000 }, () => {
+    const body = 'I was out on 12/01/2026 and need it. On 1 '.repeat(1000).trim()
+    expect(withoutQuotedReply(body)).toBe(body)
+  })
+
   it('keeps what the patient says someone wrote', () => {
     const body = 'On December 14, 2026 my manager wrote: this note is not valid. Can you help?'
     expect(withoutQuotedReply(body)).toBe(body)
