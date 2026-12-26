@@ -443,8 +443,16 @@ function namesChange({ proposed }: Pick<Asked, 'proposed'>): boolean {
   )
 }
 
+export const REFUND_ASKED_NOTE = 'also asked for a refund'
+export const REFUND_MENTIONED_NOTE = 'also mentions a refund'
+
+function refundNote({ summary }: Pick<Asked, 'summary'>): string | null {
+  return [REFUND_ASKED_NOTE, REFUND_MENTIONED_NOTE].find((note) => summary.includes(note)) ?? null
+}
+
 function covers(open: Asked, wanted: Asked, ownItem: boolean): boolean {
   if (open.kind !== wanted.kind) return false
+  if (refundNote(wanted) !== null && refundNote(open) === null) return false
   if (wanted.kind !== 'REVIEW' || namesChange(wanted)) {
     return (
       open.submissionId === wanted.submissionId && isDeepStrictEqual(open.proposed, wanted.proposed)
@@ -476,9 +484,11 @@ async function saveRequest(
   if (corrected) {
     await tx.affected(sql`DELETE FROM change_requests WHERE id = ${corrected.id}`)
   }
+  const lostNote = corrected && refundNote(wanted) === null ? refundNote(corrected) : null
   return tx.one(
     sql`${insert(changeRequests, {
       ...wanted,
+      summary: lostNote === null ? wanted.summary : `${wanted.summary}; ${lostNote}`,
       caseId,
       status: CHANGE_REQUEST_STATUS.PENDING,
       createdAt: corrected?.createdAt ?? at,

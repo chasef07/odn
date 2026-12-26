@@ -92,7 +92,7 @@ export async function runQueueRequest(
   return { ...runQueueRequestFor(tag, email, submission, answered), submissionId: submission.id }
 }
 
-function withDeclinedRefund(email: InboundEmail, details: RequestDetails): RequestDetails {
+export function withDeclinedRefund(email: InboundEmail, details: RequestDetails): RequestDetails {
   const declines = DECLINES_REFUND.test(email.bodyText)
   const alsoAsks = ASKS_REFUND.test(email.bodyText.replace(DECLINES_REFUND, ''))
   return declines && !alsoAsks ? { ...details, refundRequest: 'not_asking' } : details
@@ -185,7 +185,7 @@ export function runQueueRequestFor(
   details: RequestDetails
 ): WorkflowResult {
   const request = { tag, email, submission, details }
-  const result = alsoRefund(request, runTag(request))
+  const result = runTag(request)
   return statusFollowUp(request, result) ?? result
 }
 
@@ -520,14 +520,6 @@ function declinedNextStep(request: Request): ChangeStep | null {
 
 export function mentionsRefund(email: InboundEmail): boolean {
   return ASKS_REFUND.test(email.bodyText.replace(DECLINES_REFUND, ''))
-}
-
-function alsoRefund({ email, details }: Request, result: WorkflowResult): WorkflowResult {
-  const { queue: item } = result
-  if (!item || item.kind === 'REFUND' || item.proposed.reason === 'duplicate_charge') return result
-  if (!wantsRefund(details) && !mentionsRefund(email)) return result
-  const refund = wantsRefund(details) ? 'also asked for a refund' : 'also mentions a refund'
-  return { ...result, queue: { ...item, summary: `${item.summary}; ${refund}` } }
 }
 
 function employerDeclined(request: Request): WorkflowResult {

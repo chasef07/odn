@@ -762,6 +762,20 @@ describe('recordCaseTurn', () => {
       ).toEqual({ ok: false, refusal: { reason: 'missing' } })
     })
 
+    it('saves the same dates again when a refund was asked for this time, and keeps saying so', async () => {
+      const { caseId } = await waitingOn(dates)
+      const withRefund = { ...dates, summary: `${dates.summary}; also asked for a refund` }
+      const corrected = { ...dates, proposed: { endDate: '2026-12-12' }, summary: 'To Dec 12' }
+
+      await recordCaseTurn({ caseId }, turn({ request: withRefund, at: later }))
+      expect((await pendingOn(caseId)).map((made) => made.summary)).toEqual([withRefund.summary])
+
+      await recordCaseTurn({ caseId }, turn({ request: corrected, at: later }))
+      expect((await pendingOn(caseId)).map((made) => made.summary)).toEqual([
+        'To Dec 12; also asked for a refund',
+      ])
+    })
+
     it('leaves a decided request alone when the patient asks for the same kind again', async () => {
       const { caseId, first } = await waitingOn(dates)
       await waitingOn(refund)

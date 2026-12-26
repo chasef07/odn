@@ -63,6 +63,7 @@ import {
   requestOpen,
 } from './workflows/note-status'
 import { runWrongEmail } from './workflows/wrong-email'
+import { ASKS_NOTHING, keepRefund, refundAtOnce, withNote } from './keep-refund'
 import { REPLY_EFFECT, repliesThat } from './reply-effects'
 import { isQueueTag, mentionsRefund, runQueueRequest, wantsRefund } from './workflows/queue'
 import { NO_RESTRICTIONS, runReplyOnly, writeFromKnowledge } from './workflows/reply-only'
@@ -222,7 +223,7 @@ export async function processEmail(
 ): Promise<Outcome> {
   const snapshot = await deps.loadSnapshot(senderAddress(email.from))
   const known = withMaybeQuestion({ ...email, snapshot })
-  return handOff(known, await decide(known, deps, opts))
+  return handOff(known, await decide(known, deps, opts), deps)
 }
 
 function sentMaybe(email: InboundEmail): (SnapshotOrder & { maybeEmailSentAt: Date }) | null {
@@ -276,19 +277,34 @@ function waitingOn(email: InboundEmail): WaitingOn {
   return 'nobody'
 }
 
-function handOff(email: InboundEmail, { quiet: asksNothing, ...given }: Decided): Outcome {
+async function handOff(
+  email: InboundEmail,
+  { quiet: asksNothing, ...given }: Decided,
+  deps: WorkflowDeps
+): Promise<Outcome> {
   const { quiet, ...sent } = communicate(email, given, waitingOn(email))
-  const decided = { ...given, ...sent }
-  const tag = decided.workflow?.tag ?? decided.intent?.tag ?? null
-  const queue =
-    decided.queue ??
-    (decided.toJason ? review(email, decided.toJason.reason, tag, decided.submissionId) : null)
+  const settled = { ...given, ...sent }
+  const tag = settled.workflow?.tag ?? settled.intent?.tag ?? null
+  const asReview = (reason: string) => review(email, reason, tag, settled.submissionId)
+  const item = settled.queue ?? (settled.toJason ? asReview(settled.toJason.reason) : null)
+  const isAd = asksNothing && settled.intent?.tag === 'not_patient'
+  const emergency = settled.safety.emergency >= EMERGENCY_THRESHOLD
+  const decided = {
+    ...settled,
+    queue: item,
+    ...(!isAd &&
+      !emergency &&
+      (await keepRefund(email, { ...settled, queue: item }, deps, asReview))),
+  }
+  const { queue } = decided
   return {
     ...decided,
     queue,
     knowledgeGap: decided.knowledgeGap ?? null,
     snapshot: email.snapshot ?? null,
-    patientCase: { status: asksNothing || quiet ? 'CLOSED' : caseStatus(decided, queue) },
+    patientCase: {
+      status: !queue && (asksNothing || quiet) ? 'CLOSED' : caseStatus(decided, queue),
+    },
   }
 }
 
@@ -337,17 +353,6 @@ const REFUND_OFFERS: readonly TemplateId[] = [
   'school_feedback',
   'offer_note_help',
 ]
-
-async function firstRefundRequest(email: InboundEmail, deps: WorkflowDeps): Promise<boolean> {
-  const here = (email.requests ?? []).some(
-    (made) => made.kind === 'REFUND' && (made.status === 'PENDING' || made.status === 'NEEDS_INFO')
-  )
-  const elsewhere = (email.snapshot?.openCases ?? []).some((open) =>
-    open.openRequests.some((request) => request.kind === 'REFUND')
-  )
-  if (here || elsewhere || !mentionsRefund(email)) return false
-  return wantsRefund(await deps.extractRequest(email))
-}
 
 function addsNoRequest(email: InboundEmail, { kind, submissionId }: QueueRequest): boolean {
   if (kind === 'REVIEW') return true
@@ -470,17 +475,6 @@ async function besideEmergency(
   }
 }
 
-function withNote(item: QueueRequest, note: string | null): QueueRequest {
-  return note === null ? item : { ...item, summary: `${item.summary}. ${note}` }
-}
-
-const ASKS_NOTHING_OF_JASON: readonly IntentTag[] = [
-  'note_status',
-  'general_question',
-  'not_patient',
-  'other',
-]
-
 async function alsoAsked(
   email: InboundEmail,
   deps: WorkflowDeps,
@@ -494,7 +488,7 @@ async function alsoAsked(
   const refunds = wantsRefund(details)
   const also =
     ownItem(email, usual.queue) ??
-    (refunds ? ownItem(email, await refundAtOnce(email, details, deps)) : null)
+    (refunds ? ownItem(email, (await refundAtOnce(email, details, deps)).queue) : null)
   return { also, note: unsavedRequest(email, usual, details, also) }
 }
 
@@ -513,7 +507,7 @@ function unsavedRequest(
   const tag = usual.intent?.tag
   const asks =
     tag &&
-    !ASKS_NOTHING_OF_JASON.includes(tag) &&
+    !ASKS_NOTHING.includes(tag) &&
     (tag !== 'maybe_reply' || usual.queue?.kind === 'MAYBE_REPLY')
   if (asks) return `May also be about: ${TAG_LABELS[tag]}`
   const dropped = usual.queue?.kind === 'REVIEW' && namesValues(usual.queue)
@@ -529,21 +523,6 @@ function ownItem(email: InboundEmail, queue: QueueRequest | null | undefined): Q
   if (queue.kind !== 'REVIEW') return addsNoRequest(email, queue) ? null : queue
   const { reason, requestedChange } = queue.proposed
   return reason === 'duplicate_charge' || requestedChange ? queue : null
-}
-
-async function refundAtOnce(
-  email: InboundEmail,
-  details: RequestDetails,
-  deps: WorkflowDeps
-): Promise<QueueRequest | null> {
-  const asked = {
-    ...details,
-    refundRequest: 'insists' as const,
-    refundReason: details.refundReason ?? ('other' as const),
-  }
-  const identity = await deps.extract(email)
-  const { queue } = await runQueueRequest('refund', email, identity, asked, deps)
-  return queue ?? null
 }
 
 async function decide(
@@ -612,11 +591,6 @@ async function decideRequest(
     }
   }
   if (routed.kind === 'pending') {
-    if (await firstRefundRequest(email, deps)) {
-      const workflow: Workflow = { tag: 'refund', by: 'rule' }
-      const mode = await actingMode(workflow.tag, opts)
-      return { ...classified, ...(await runWorkflow(workflow, 'refund', email, deps, mode)) }
-    }
     const pending = { ...classified, workflow: routed.workflow, extracted: null, actions: [] }
     if ((await deps.addsNothing(email)) >= ADDS_NOTHING_THRESHOLD) {
       return { ...pending, reply: renderTemplate('request_pending'), toJason: null }
@@ -682,35 +656,6 @@ async function ownNewAddress(email: InboundEmail, deps: WorkflowDeps): Promise<E
   const isNew =
     change.correctEmail !== null && (change.correctEmail !== sender || change.wrongEmail !== null)
   return isNew ? change : null
-}
-
-async function resendAndRefund(
-  resent: Ran,
-  workflow: Workflow,
-  email: InboundEmail,
-  identity: NoteStatusExtraction,
-  details: RequestDetails,
-  deps: WorkflowDeps
-): Promise<Ran> {
-  if (resent.workflow?.tag === 'wrong_email') return resent
-  const wanted: RequestDetails = {
-    ...details,
-    refundRequest: 'insists',
-    refundReason: details.refundReason ?? 'other',
-    refundDetails: details.refundDetails ?? 'The note never arrived.',
-  }
-  const refund = await runQueueRequest('refund', email, identity, wanted, deps)
-  const extracted = { ...identity, ...wanted }
-  if (!refund.queue || resent.reply?.templateId !== 'note_resent') {
-    return { workflow, extracted, ...refund, actions: resent.actions }
-  }
-  return {
-    workflow,
-    extracted,
-    ...refund,
-    actions: resent.actions,
-    reply: renderTemplate('queued_refund_resent', resent.reply.slots),
-  }
 }
 
 async function neverArrived(
@@ -841,8 +786,9 @@ async function runTag(
     if (missingNote || asksStatusInstead(email, modelTag, details)) {
       const status: Workflow = { tag: 'note_status', by: 'rule' }
       const ran = await runStatus(status, email, identity, deps, mode)
-      if (!missingNote || details.refundRequest === 'not_asking') return ran
-      return resendAndRefund(ran, workflow, email, identity, details, deps)
+      const refundDetails =
+        details.refundDetails ?? (missingNote ? 'The note never arrived.' : null)
+      return { ...ran, extracted: { ...ran.extracted, ...details, refundDetails } }
     }
     const result = await runQueueRequest(tag, email, identity, details, deps)
     return { workflow, extracted: { ...identity, ...details }, ...result }
