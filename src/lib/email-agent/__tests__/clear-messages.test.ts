@@ -309,6 +309,35 @@ describe('a refund because the note was not accepted', () => {
   })
 })
 
+describe('a refund and other days in one message about a note that was not accepted', () => {
+  const asked = {
+    refundRequest: 'asks',
+    newestAsksRefund: true,
+    refundReason: 'not_accepted',
+    firstDay: day('2026-12-02'),
+    lastDay: day('2026-12-02'),
+  } as const
+
+  it('is about the refund when no change is asked', async () => {
+    const outcome = await run({
+      tag: 'employer_declined',
+      body: 'I was out sick today and my job did not take the note. Could I get a refund?',
+      details: { ...asked, employerNextStep: 'refund' },
+    })
+    expect(sees(outcome)).toEqual({ reply: 'employer_feedback', queue: null })
+  })
+
+  it('tells Jason about the refund when the patient also asks for other days', async () => {
+    const outcome = await run({
+      tag: 'employer_declined',
+      body: 'My job did not take it. Change it to December 2 only, or refund me.',
+      details: { ...asked, employerNextStep: 'change_dates' },
+    })
+    expect(outcome.queue?.kind).toBe('DATES')
+    expect(outcome.queue?.summary).toContain('also asked for a refund')
+  })
+})
+
 describe('a refund for a note that never arrived', () => {
   const body = 'I never received my note. I want a refund.'
   const details = { refundRequest: 'asks', refundReason: 'other' } as const

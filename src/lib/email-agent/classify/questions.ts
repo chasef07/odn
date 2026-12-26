@@ -45,7 +45,7 @@ export type SafetyVerdict = { emergency: number; model: string }
 
 export const INTENT_CRITERIA: Record<IntentTag, string> = {
   note_status:
-    'Asks for the note they paid for, asks where it is, when they will get the note they have already requested or paid for, how much longer it will take, whether it has been reviewed or issued, only checks in or asks for an update without naming a change, an extension, a refund or a form, says they did not receive it, or asks us to resend it or send a copy.',
+    'Asks for the note they paid for, asks where it is, when they will get the note they have already requested or paid for, how much longer it will take, how long a note normally takes when they say how long they have been waiting, whether it has been reviewed or issued, asks for the status with only a reference number, only checks in or asks for an update without naming a change, an extension, a refund or a form, says they did not receive it, or asks us to resend it or send a copy.',
   issue_or_eval_date:
     'Asks about or asks to change the date the note was issued or the evaluation date printed on it, not the days the note excuses.',
   date_over_7_days:

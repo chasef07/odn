@@ -498,8 +498,15 @@ function declinedNextStep(request: Request): ChangeStep | null {
   if (employerNextStep !== null && employerNextStep !== 'refund' && !unsupported) {
     return employerNextStep
   }
-  if (namesNewDays && firstDay !== null && lastDay !== null) return 'change_dates'
+  const bothDays = firstDay !== null && lastDay !== null
+  if (namesNewDays && bothDays && !wantsRefund(details)) return 'change_dates'
   return changeAsked(details) === null ? null : 'other_change'
+}
+
+function alsoRefund(details: RequestDetails, result: WorkflowResult): WorkflowResult {
+  if (!result.queue || !wantsRefund(details)) return result
+  const summary = `${result.queue.summary}; also asked for a refund`
+  return { ...result, queue: { ...result.queue, summary } }
 }
 
 function employerDeclined(request: Request): WorkflowResult {
@@ -542,17 +549,23 @@ function employerDeclined(request: Request): WorkflowResult {
     case 'add_diagnosis':
       return diagnosisChange(request)
     case 'change_dates':
-      return dates(request, 'the note was not accepted; patient asks for new dates', {
-        employerFeedback,
-      })
+      return alsoRefund(
+        details,
+        dates(request, 'the note was not accepted; patient asks for new dates', {
+          employerFeedback,
+        })
+      )
     case 'other_change':
       if (requestedChange === null) return ask(request, 'ask_employer_change')
-      return queue(request, 'queued_review', {
-        kind: 'REVIEW',
-        proposed: { employerFeedback, requestedChange },
-        summary: `Note not accepted; patient asks: ${requestedChange}`,
-        reason: 'the note was not accepted; patient asks for a change',
-      })
+      return alsoRefund(
+        details,
+        queue(request, 'queued_review', {
+          kind: 'REVIEW',
+          proposed: { employerFeedback, requestedChange },
+          summary: `Note not accepted; patient asks: ${requestedChange}`,
+          reason: 'the note was not accepted; patient asks for a change',
+        })
+      )
     case null:
       return ask(request, 'ask_employer_change')
   }
