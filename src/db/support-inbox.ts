@@ -4,6 +4,7 @@ import { select, selectAll } from './table'
 import { supportCaseMessages, supportCases } from './tables'
 import {
   CHANGE_REQUEST_STATUS,
+  PASSED_TO_TEAM,
   SUPPORT_CASE_STATUS,
   type JsonValue,
   type SupportCase,
@@ -69,7 +70,7 @@ function matching(search: string): Sql | null {
 
 async function listCases(where: Sql, order: Sql, limit: number | null): Promise<InboxCase[]> {
   return db.rows(
-    sql`SELECT ${selectAll(supportCases, { alias: 'c' })}, ${select(supportCaseMessages, ['from', 'direction', 'body', 'sentAt'], { alias: 'last', prefix: 'last' })}, ${select(supportCaseMessages, ['outcome'], { alias: 'turn', prefix: 'last' })}, ${decisions}, ${oldestDecisionAt}, ${handOffs}, ${reviewReason} FROM support_cases c LEFT JOIN LATERAL (SELECT * FROM support_case_messages m WHERE m.case_id = c.id ORDER BY m.sent_at DESC, m.created_at DESC LIMIT 1) last ON TRUE LEFT JOIN LATERAL (SELECT * FROM support_case_messages m WHERE ${and(sql`m.case_id = c.id`, sql`m.outcome IS NOT NULL`)} ORDER BY m.sent_at DESC, m.created_at DESC LIMIT 1) turn ON TRUE WHERE ${where} ORDER BY ${order}${limit === null ? sql`` : sql` LIMIT ${limit}`}`
+    sql`SELECT ${selectAll(supportCases, { alias: 'c' })}, ${select(supportCaseMessages, ['from', 'direction', 'body', 'sentAt'], { alias: 'last', prefix: 'last' })}, ${select(supportCaseMessages, ['outcome'], { alias: 'turn', prefix: 'last' })}, ${decisions}, ${oldestDecisionAt}, ${handOffs}, ${reviewReason} FROM support_cases c LEFT JOIN LATERAL (SELECT * FROM support_case_messages m WHERE ${and(sql`m.case_id = c.id`, sql`m.template_id IS DISTINCT FROM ${PASSED_TO_TEAM}`)} ORDER BY m.sent_at DESC, m.created_at DESC LIMIT 1) last ON TRUE LEFT JOIN LATERAL (SELECT * FROM support_case_messages m WHERE ${and(sql`m.case_id = c.id`, sql`m.outcome IS NOT NULL`)} ORDER BY m.sent_at DESC, m.created_at DESC LIMIT 1) turn ON TRUE WHERE ${where} ORDER BY ${order}${limit === null ? sql`` : sql` LIMIT ${limit}`}`
   )
 }
 

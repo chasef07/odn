@@ -19,6 +19,9 @@ export const SIGN_OFFS: Record<Language, string> = {
   es: `Gracias,\nEl equipo de OnlineDoctorNote.com\n${CONTACT}\n\n${CONFIDENTIAL}`,
 }
 
+const TEAM_HAS_YOUR_MESSAGE =
+  "Thank you. We've passed your message to our team for review. We'll email you once it has been reviewed."
+
 export const TEMPLATES = {
   emergency: {
     body: "We're concerned about what you shared. If you or someone else is in danger, please go to the closest Emergency Room or call 911 right away. If you're having thoughts of harming yourself, here is an excellent resource: Dial 988 from your phone or visit https://988lifeline.org.\n\nA member of our team will follow up with you as soon as possible.",
@@ -145,7 +148,11 @@ export const TEMPLATES = {
     status: DRAFT,
   },
   queued_review: {
-    body: "Thank you. We've passed your message to our team for review. We'll email you once it has been reviewed.",
+    body: TEAM_HAS_YOUR_MESSAGE,
+    status: DRAFT,
+  },
+  passed_to_team: {
+    body: TEAM_HAS_YOUR_MESSAGE,
     status: DRAFT,
   },
   cannot_modify: {

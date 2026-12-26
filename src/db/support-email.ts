@@ -127,6 +127,22 @@ export async function findThreadCaseId(gmailThreadId: string): Promise<string | 
   return row?.caseId ?? null
 }
 
+export async function teamWroteAfter(
+  gmailThreadId: string,
+  patientEmail: string,
+  receivedAt: Date
+): Promise<boolean> {
+  const row = await db.one(
+    sql`SELECT ${select(supportEmailMessages, ['id'])} FROM support_email_messages WHERE ${and(
+      sql`gmail_thread_id = ${gmailThreadId}`,
+      sql`kind = ${'TEAM'}`,
+      sql`strpos(lower(to_address), lower(${patientEmail})) > 0`,
+      sql`received_at > ${receivedAt}`
+    )} LIMIT 1`
+  )
+  return row !== null
+}
+
 export async function findOpenEmailCaseId(patientEmail: string): Promise<string | null> {
   const row = await db.one(
     sql`SELECT ${select(supportCases, ['id'])} FROM support_cases WHERE ${and(

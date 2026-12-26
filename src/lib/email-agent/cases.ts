@@ -14,6 +14,7 @@ import {
   listEarlierCases,
 } from '@/db/support-cases'
 import { PATIENT_WROTE_AGAIN_REASON } from '@/db/support-case-lifecycle'
+import { PASSED_TO_TEAM } from '@/db/types'
 import type {
   ChangeRequest,
   JsonObject,
@@ -95,7 +96,7 @@ export async function handleCaseMessage(
     const refusal = refuse(caseId, existing, sender)
     if (refusal) return { ok: false, refusal }
   }
-  const messages = existing ? await listCaseMessages(existing.id) : []
+  const messages = existing ? await listConversation(existing.id) : []
   const caseRequests = existing ? await listCaseChangeRequests(existing.id) : []
   const caseState = existing ? toCaseState(existing, messages) : undefined
   const sentAt = receivedAt(message)
@@ -218,6 +219,14 @@ function answerToTeam(
   )
 }
 
+export function isPassedOn(message: Pick<SupportCaseMessage, 'templateId'>): boolean {
+  return message.templateId === PASSED_TO_TEAM
+}
+
+async function listConversation(caseId: string): Promise<SupportCaseMessage[]> {
+  return (await listCaseMessages(caseId)).filter((message) => !isPassedOn(message))
+}
+
 async function loadEarlierCases(
   patientEmail: string,
   exceptCaseId: string | null,
@@ -235,7 +244,7 @@ async function loadEarlierCases(
   return Promise.all(
     found.map(async (earlier) => {
       const [messages, requests] = await Promise.all([
-        listCaseMessages(earlier.id),
+        listConversation(earlier.id),
         listCaseChangeRequests(earlier.id),
       ])
       const last = messages.findLast((message) => message.direction === 'OUTBOUND')
@@ -299,6 +308,13 @@ function onlyThanks(message: Pick<CaseMessage, 'bodyText' | 'from'>): boolean {
       .toLowerCase()
       .match(/[\p{L}\p{N}]+/gu) ?? []
   return rest.every((word) => names.includes(word))
+}
+
+const SAYS_THANKS =
+  /\b(thank(s| you)|thx|ty|gracias|appreciated?|ok|okay|great|perfect|awesome|wonderful|got it|no (problem|worries|rush))\b/i
+
+export function isPlainThanks(message: Pick<CaseMessage, 'bodyText' | 'from'>): boolean {
+  return SAYS_THANKS.test(message.bodyText) && onlyThanks(message)
 }
 
 export function asksPatient(text: string): boolean {

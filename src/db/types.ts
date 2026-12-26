@@ -428,6 +428,8 @@ export type SupportCase = {
   updatedAt: Date
 }
 
+export const PASSED_TO_TEAM = 'passed_to_team'
+
 export const SUPPORT_MESSAGE_DIRECTION = { INBOUND: 'INBOUND', OUTBOUND: 'OUTBOUND' } as const
 
 export type SupportMessageDirection =

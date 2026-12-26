@@ -36,6 +36,7 @@ export const REPLY_EFFECT: Record<TemplateId, ReplyEffect> = {
   still_reviewing: 'resolves',
   queued_while_reviewing: 'queues',
   queued_review: 'queues',
+  passed_to_team: 'queues',
   cannot_modify: 'resolves',
   cannot_excuse: 'resolves',
   not_able_to_include: 'asks',

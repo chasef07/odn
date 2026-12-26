@@ -4,6 +4,7 @@ import { select } from './table'
 import { changeRequests, submissions, supportCaseMessages, supportCases } from './tables'
 import {
   CHANGE_REQUEST_STATUS,
+  PASSED_TO_TEAM,
   SUPPORT_CASE_STATUS,
   SUPPORT_MESSAGE_DIRECTION,
   type ChangeRequest,
@@ -70,7 +71,7 @@ export async function loadPatientSnapshot(email: string): Promise<PatientSnapsho
     sql`SELECT ${select(changeRequests, ['caseId', 'kind', 'status', 'summary', 'createdAt'])} FROM change_requests WHERE ${and(sql`case_id = ANY(${ids})`, sql`status = ANY(${array(OPEN_REQUEST_STATUSES)})`)} ORDER BY created_at`
   )
   const replies: SnapshotReply[] = await db.rows(
-    sql`SELECT ${select(supportCaseMessages, ['caseId', 'from', 'subject', 'sentAt'])} FROM support_case_messages WHERE ${and(sql`case_id = ANY(${ids})`, sql`direction = ${SUPPORT_MESSAGE_DIRECTION.OUTBOUND}`)} ORDER BY sent_at DESC LIMIT ${SNAPSHOT_REPLIES}`
+    sql`SELECT ${select(supportCaseMessages, ['caseId', 'from', 'subject', 'sentAt'])} FROM support_case_messages WHERE ${and(sql`case_id = ANY(${ids})`, sql`direction = ${SUPPORT_MESSAGE_DIRECTION.OUTBOUND}`, sql`template_id IS DISTINCT FROM ${PASSED_TO_TEAM}`)} ORDER BY sent_at DESC LIMIT ${SNAPSHOT_REPLIES}`
   )
   return {
     email,

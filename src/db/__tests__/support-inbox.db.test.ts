@@ -4,7 +4,7 @@ import { sql } from '../sql'
 import { insert, set } from '../table'
 import { changeRequests, supportCaseMessages, supportCases } from '../tables'
 import { openSupportCase } from '../support-case-lifecycle'
-import { findSupportCase } from '../support-cases'
+import { addCaseMessage, findSupportCase } from '../support-cases'
 import {
   CLOSED_LIMIT,
   closedMetrics,
@@ -13,6 +13,7 @@ import {
   listClosedCases,
   tagVolume,
 } from '../support-inbox'
+import { PASSED_TO_TEAM } from '../types'
 import type { ChangeRequestStatus, JsonValue, SupportCase, SupportCaseStatus } from '../types'
 import { seedSubmission } from './seed'
 
@@ -131,6 +132,25 @@ describe('listActiveCases', () => {
       handOffs: 0,
       reviewReason: null,
     })
+  })
+
+  it("keeps showing the patient's words after the line that the team has them", async () => {
+    const found = await caseOf('a@example.com')
+    await message(found.id, minutes(1), { body: 'It is about my order' })
+    await addCaseMessage({
+      caseId: found.id,
+      direction: 'OUTBOUND',
+      from: 'Support',
+      subject: 'Re: Hi',
+      body: 'The team has it.',
+      sentAt: minutes(2),
+      outcome: null,
+      templateId: PASSED_TO_TEAM,
+    })
+
+    expect(await listActiveCases()).toEqual([
+      expect.objectContaining({ lastDirection: 'INBOUND', lastBody: 'It is about my order' }),
+    ])
   })
 
   it('takes the later of two agent turns sent at the same time', async () => {

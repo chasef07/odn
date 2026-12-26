@@ -351,7 +351,7 @@ describe('support case page', () => {
     })
     const note = page.querySelector(`section[aria-label="Agent's suggestion"]`)
 
-    expect(note?.textContent).toContain('Nothing was sent. The agent suggests: note resent')
+    expect(note?.textContent).toContain('Not answered yet. The agent suggests: note resent')
     expect(note?.textContent).toContain('Only the team sees this.')
     expect(note?.textContent).toContain(
       'This reply says the note was resent, but the agent did not resend it.'

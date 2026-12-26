@@ -4,8 +4,8 @@ The email agent reads a Google Workspace mailbox, turns each patient email into 
 turn on a support case, and sends replies from that mailbox in the patient's own
 Gmail thread. Production uses `hello@onlinedoctornote.com`; staging uses a demo
 inbox. A reply the agent is confident in sends at once; when it is unsure it
-sends nothing, keeps its suggested reply on the case as a team-only note, and
-flags the case (`draftsReply` in `src/lib/email-agent/cases.ts`). The global pause on `/admin/inbox` holds every
+keeps its suggested reply on the case as a team-only note, tells the patient only
+that the team has their message (step 4), and flags the case (`draftsReply` in `src/lib/email-agent/cases.ts`). The global pause on `/admin/inbox` holds every
 automatic send.
 
 ## How it works
@@ -53,7 +53,7 @@ Every minute Cloud Scheduler calls `GET /api/cron/poll-gmail`
      is not authenticated.
    - **Patient email** → `handleCaseMessage`. A confident reply is recorded
      and sent from Gmail at once; an unsure one is kept as a team-only
-     suggestion and nothing is sent.
+     suggestion.
    - **Poison guard.** A failure puts the row back to `PENDING` with
      `last_error`. On the third failure it is `PARKED`: the message goes on its
      case with the reason `import failed 3 times: <model call>: …` and a
@@ -61,7 +61,27 @@ Every minute Cloud Scheduler calls `GET /api/cron/poll-gmail`
      Jason but is not taken over, so the agent still answers the next email. A
      row still `CLAIMED` 10 minutes later (the process died mid-turn) is parked
      the same way instead of being run twice.
-4. **Send** (`src/lib/email-agent/gmail/send.ts`):
+4. **Tell the patient the team has it** (`acknowledgeHandOff` in
+   `src/lib/email-agent/gmail/acknowledge.ts`). When a patient's email waits on
+   Jason and no reply went out, the patient gets "We've passed your message to our
+   team for review" (`passed_to_team`). After a failure this happens only when the
+   last try is parked.
+   - **Once** until a person writes to the patient or decides a request. An agent
+     reply that already said the team or the doctor has it counts.
+   - **Never** while the agent is paused or a person has taken over the case
+     (`NEEDS_HUMAN`, which an undelivered reply also sets), after a person already
+     answered in the Gmail thread, without `dmarc=pass`, for a plain
+     thank-you, while a decision reply waits to go out, on a thread that belongs to
+     another patient, or when an import stopped after a reply may have gone out.
+   - **Never to ads and alerts.** The sender must have an order under that address,
+     have had an email from us on the case, or be asking for something the
+     classifier knows (any tag but `other`). A patient who writes from an address
+     with no order, and whose request reads as `other`, is therefore not told.
+   - It changes nothing for Jason: the item, the case status, the unsent question
+     and the unread mark in Gmail stay. Only a held reply that says the same is
+     dropped. The agent and the Inbox row skip this message, so the patient's next
+     email still counts as an answer to whatever Jason asked.
+5. **Send** (`src/lib/email-agent/gmail/send.ts`):
    - Jason's decisions in Customer support issues, admin **Reply**, and
      auto-sent agent replies all
      go through `mailCase`: From `<name> <mailbox>`, To the case's patient
@@ -69,8 +89,9 @@ Every minute Cloud Scheduler calls `GET /api/cron/poll-gmail`
      `In-Reply-To` / `References` from the newest message of that thread. It
      shows in the mailbox's Sent folder and in the patient's thread.
    - **Never twice.** Each send claims a row in `gmail_sends` by key before
-     calling Gmail: `draft:<case>:<drafted at>`, `message:<case message id>`, or
-     `team:<case>:<hash of the text>`. A key already `SENT` or still `SENDING` is
+     calling Gmail: `draft:<case>:<drafted at>`, `message:<case message id>`,
+     `team:<case>:<hash of the text>`, or `passed-on:<case>:<last time a person
+wrote or decided>`. A key already `SENT` or still `SENDING` is
      refused. Gmail answering 4xx marks it `FAILED` (nothing was sent; it can be
      sent again). A timeout or 5xx leaves it `SENDING`, because Gmail may have
      sent it: check Sent in Gmail before writing again.
@@ -83,7 +104,7 @@ Every minute Cloud Scheduler calls `GET /api/cron/poll-gmail`
      before. A Gmail case while `GMAIL_AGENT_ENABLED` is off is refused, not
      silently recorded.
 
-5. **Close in sync** (`syncClosedRequests` in `src/lib/close-sync.ts`), with the
+6. **Close in sync** (`syncClosedRequests` in `src/lib/close-sync.ts`), with the
    agent on. Each email case or SMS ticket closed in the last 24 hours that no
    check in `close_links` covers is compared with the other channel's open
    requests that were opened before it closed and active in the 72 hours before.

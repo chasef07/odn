@@ -23,7 +23,7 @@ includes:
   request to the doctor"). The request then waits in Customer support issues.
 - **Emergencies**: the emergency reply goes out at once and the case is flagged.
 
-When the agent is unsure, or nothing fits, it sends nothing. The case goes to **Flagged** in the
+When the agent is unsure, or nothing fits, it answers nothing and tells the patient once that the team has their message. The case goes to **Flagged** in the
 Inbox. The reply the agent would have written is shown on the case as a note for the team only;
 the patient never sees it.
 
@@ -124,7 +124,7 @@ issues still send, because a person pressed them.
 | **Knowledge gaps**     | Questions the agent could not answer from the knowledge base.                                                                                                        |
 
 Each row says in plain words what is waiting, for example "Needs a look: Unsure what the patient
-wants" or "Nothing sent. Agent suggests: asked a clarifying question". Click a row to open the
+wants" or "Not answered. Agent suggests: asked a clarifying question". Click a row to open the
 case.
 
 The links at the top of the Inbox are **Customer support issues**, **Knowledge base** and the
@@ -137,7 +137,7 @@ A case page shows, from top to bottom:
 
 1. **Waiting on a decision**, if a request is waiting on Jason, with the same buttons as Customer
    support issues.
-2. **Nothing was sent. The agent suggests…**, if the agent held a reply. Only the team sees it. It
+2. **Not answered yet. The agent suggests…**, if the agent held a reply. Only the team sees it. It
    is copied into the reply box, so you can edit and send it, or write your own.
 3. **Conversation**: every email in and out, oldest first.
 4. On the right, the **Patient** panel: this email's phone numbers, its orders (status, order

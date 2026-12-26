@@ -26,7 +26,8 @@ describe('reply effects', () => {
     expect(
       repliesThat('queues').every(
         (id) =>
-          ['emergency', 'info_received', 'request_pending'].includes(id) || id.startsWith('queued_')
+          ['emergency', 'info_received', 'passed_to_team', 'request_pending'].includes(id) ||
+          id.startsWith('queued_')
       )
     ).toBe(true)
   })

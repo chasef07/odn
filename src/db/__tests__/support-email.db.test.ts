@@ -20,6 +20,7 @@ import {
   releaseClaimedEmail,
   saveGmailHistoryId,
   storeSupportEmail,
+  teamWroteAfter,
   type NewSupportEmail,
 } from '../support-email'
 
@@ -585,6 +586,32 @@ describe('findThreadCaseId', () => {
     await storeSupportEmail(newEmail({ gmailMessageId: 'msg_2', gmailThreadId: 'thread_m' }))
 
     expect(await findThreadCaseId('thread_m')).toBeNull()
+  })
+})
+
+describe('teamWroteAfter', () => {
+  const wrote = new Date('2026-12-05T10:05:00.000Z')
+  const before = new Date('2026-12-05T10:04:00.000Z')
+  const asked = (thread = 'thread_1', patient = 'patient@example.test', at = before) =>
+    teamWroteAfter(thread, patient, at)
+
+  it('sees a team email to that patient on that thread after that time, and nothing else', async () => {
+    await storeSupportEmail(newEmail({ toAddress: 'patient@example.test', receivedAt: wrote }))
+    expect(await asked()).toBe(false)
+
+    await storeSupportEmail(
+      newEmail({
+        gmailMessageId: 'team',
+        kind: 'TEAM',
+        toAddress: 'Pat <Patient@Example.test>',
+        receivedAt: wrote,
+      })
+    )
+    expect(await asked()).toBe(true)
+    expect(await asked('thread_1', 'PATIENT@example.test')).toBe(true)
+    expect(await asked('thread_2')).toBe(false)
+    expect(await asked('thread_1', 'other@example.test')).toBe(false)
+    expect(await asked('thread_1', 'patient@example.test', wrote)).toBe(false)
   })
 })
 

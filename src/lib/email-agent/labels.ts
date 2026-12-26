@@ -71,6 +71,7 @@ export const TEMPLATE_LABELS: Record<TemplateId, string> = {
   still_reviewing: 'doctor is still reviewing',
   queued_while_reviewing: 'message passed to the doctor during review',
   queued_review: 'message passed to the team',
+  passed_to_team: 'told them the team has their message',
   cannot_modify: 'issue date cannot change',
   cannot_excuse: 'cannot excuse dates over 7 days back',
   not_able_to_include: 'cannot add accommodations',
