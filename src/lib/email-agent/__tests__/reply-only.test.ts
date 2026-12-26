@@ -198,7 +198,7 @@ describe('issue_or_eval_date', () => {
   })
 
   it('answers cannot_modify when the subject or body names the issue or evaluation date', async () => {
-    const given = { firstDay: day('2026-12-02'), lastDay: day('2026-12-03') }
+    const given = { firstDay: day('2026-12-02'), lastDay: day('2026-12-02') }
     for (const [subject, bodyText, request] of [
       ['My note', 'What is the evaluation date on my note?', {}],
       ['Evaluation date', 'Can you change this to yesterday?', {}],

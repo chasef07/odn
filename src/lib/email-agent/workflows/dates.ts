@@ -33,7 +33,8 @@ export async function runDates(
     details.aboutIssueDate === true ||
     (details.aboutIssueDate === null &&
       NAMES_ISSUE_DATE.test(`${email.subject}\n${email.bodyText}`))
-  if (issueDate && (tag === 'issue_or_eval_date' || !asked)) {
+  const namesDaysOff = details.lastDay !== null && details.lastDay !== details.firstDay
+  if (issueDate && (!asked || (tag === 'issue_or_eval_date' && !namesDaysOff))) {
     const result = await runReplyOnly('issue_or_eval_date', email, deps)
     return {
       ...result,
