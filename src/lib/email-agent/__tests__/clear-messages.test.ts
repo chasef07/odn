@@ -1052,7 +1052,7 @@ describe('a refund the patient asks for is never lost', () => {
     const outcome = await run({
       tag: 'note_status',
       body: 'You charged me twice',
-      details: { refundReason: 'duplicate_charge', newestAsksRefund: false },
+      details: { refundReason: 'duplicate_charge', newestAsksRefund: true },
     })
     expect(outcome.queue?.proposed).toMatchObject({ reason: 'duplicate_charge' })
   })
@@ -1090,7 +1090,50 @@ describe('a refund the patient asks for is never lost', () => {
       expect(outcome.queue?.kind).toBe('REVIEW')
       expect(seen(outcome)).toBe(true)
       expect(outcome.reply?.templateId).not.toBe('refund_already_started')
+      if (given.orders) expect(outcome.queue?.submissionId).toBeNull()
     })
+  })
+
+  it.each([
+    "I can't request a refund on your website. Please cancel my order.",
+    "I don't want a refund as store credit, I want my money.",
+    "I don't need a refund for the first one, just for the second one.",
+  ])('does not take "%s" for a patient who wants none', async (body) => {
+    const details = { ...ASKS, refundReason: 'no_longer_needed' as const }
+    const outcome = await run({ tag: 'refund', body, details })
+    expect(outcome.queue?.kind).toBe('REFUND')
+  })
+
+  it('queues the refund when the same dates were approved before', async () => {
+    const outcome = await run({
+      tag: 'dates_wrong',
+      body: 'It should say December 2 to 4. I also want a refund.',
+      details: {
+        ...ASKS,
+        refundReason: 'no_longer_needed',
+        firstDay: day('2026-12-02'),
+        lastDay: day('2026-12-04'),
+      },
+      requests: [
+        {
+          kind: 'DATES',
+          submissionId: ORDER_ID,
+          proposed: { firstDay: '2026-12-02', lastDay: '2026-12-04' },
+          status: 'APPROVED',
+        },
+      ],
+    })
+    expect(outcome.queue?.kind).toBe('REFUND')
+  })
+
+  it('adds no refund when the patient only asks not to void the note', async () => {
+    const outcome = await run({
+      tag: 'dates_wrong',
+      body: "Please don't void my note. It should say December 2 to 3.",
+      details: { ...NOTE_DAYS, refundRequest: 'not_asking', newestAsksRefund: false },
+    })
+    expect(outcome.queue?.summary ?? '').not.toContain('refund')
+    expect(outcome.queue?.reason ?? '').not.toContain('refund')
   })
 
   it('does not resend a note that was refunded', async () => {
@@ -1177,7 +1220,7 @@ describe('a refund the patient asks for is never lost', () => {
   it('tells Jason when it could not check, and keeps the note it resent', async () => {
     const outcome = await run({ tag: 'note_status', body: WITH_REFUND, failsReading: true })
     expect(outcome.reply?.templateId).toBe('note_resent')
-    expect(outcome.queue?.summary).toContain('could not check')
+    expect(outcome.queue?.reason).toContain('could not check')
   })
 
   it.each<[string, Partial<Given>]>([

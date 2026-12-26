@@ -14,6 +14,7 @@ import {
   listEarlierCases,
 } from '@/db/support-cases'
 import { PATIENT_WROTE_AGAIN_REASON } from '@/db/support-case-lifecycle'
+import { REFUND_UNREAD_REASON } from './keep-refund'
 import { PASSED_TO_TEAM } from '@/db/types'
 import type {
   ChangeRequest,
@@ -353,6 +354,8 @@ export function answersTeam(
   return asked && (!answeredBefore || requests.some((request) => isUndecided(request.status)))
 }
 
+const SENDS_REPLY = [PATIENT_WROTE_AGAIN_REASON, REFUND_UNREAD_REASON]
+
 export function draftsReply(
   outcome: Outcome,
   existing: SupportCase | null,
@@ -365,7 +368,7 @@ export function draftsReply(
   if (outcome.toJason?.reason === 'emergency') return false
   if (hold.teamAsked || existing?.status === 'NEEDS_HUMAN') return true
   if (outcome.toJason) return true
-  if (outcome.queue?.kind === 'REVIEW' && outcome.queue.reason !== PATIENT_WROTE_AGAIN_REASON) {
+  if (outcome.queue?.kind === 'REVIEW' && !SENDS_REPLY.includes(outcome.queue.reason)) {
     return true
   }
   if (outcome.actions.some((action) => action.executed === false)) return true

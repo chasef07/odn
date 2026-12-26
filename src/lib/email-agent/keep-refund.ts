@@ -20,13 +20,19 @@ import type {
   WorkflowDeps,
   WorkflowResult,
 } from './types'
-import { declinesRefund, mentionsRefund, runQueueRequest, wantsRefund } from './workflows/queue'
+import {
+  declinesRefund,
+  mentionedRefundBefore,
+  mentionsRefund,
+  runQueueRequest,
+  wantsRefund,
+} from './workflows/queue'
 
 export const REFUND_ASKED_REASON = 'patient asked for a refund'
 
-const REFUND_UNREAD = 'may ask for a refund, the agent could not check'
+export const REFUND_UNREAD_REASON = 'may ask for a refund, the agent could not check'
 
-export const READ_REFUND_MS = 30_000
+export const READ_REFUND_MS = 15_000
 
 const REFUND_TAGS: readonly IntentTag[] = ['refund', 'employer_declined']
 
@@ -97,7 +103,7 @@ function ordersWaiting({ requests, snapshot }: InboundEmail): (string | null)[] 
 }
 
 function refundHandled(email: InboundEmail, { reply, submissionId }: Settled): boolean {
-  if (reply && REFUND_DONE.includes(reply.templateId)) return true
+  if (reply?.templateId === 'refund_already_started') return true
   const oneOrder = (email.snapshot?.orders ?? []).length <= 1
   return ordersWaiting(email).some(
     (order) => order === null || order === submissionId || (!submissionId && oneOrder)
@@ -189,7 +195,9 @@ export async function keepRefund(
       failed('Reading a refund request', error)
     ))
   if (details) return settle(email, decided, details, deps, asReview)
-  const unread = withNote(item ?? asReview(REFUND_UNREAD), 'The agent could not check for a refund')
+  const unread = item
+    ? withNote(item, 'The agent could not check for a refund')
+    : asReview(REFUND_UNREAD_REASON)
   return {
     ...decided,
     queue: mentionsRefund(email) ? noted(unread, REFUND_MENTIONED_NOTE) : unread,
@@ -201,7 +209,7 @@ function asksRefund(email: InboundEmail, decided: Settled, details: RequestDetai
   if (declinesRefund(email) || refundRequest === 'not_asking') return false
   if (wantsRefund(details)) return true
   if (refundRequest === null && surelyRefund(decided)) return true
-  const chargedTwice = refundReason === 'duplicate_charge'
+  const chargedTwice = refundReason === 'duplicate_charge' && details.newestAsksRefund !== false
   if (refundRequest === null && !chargedTwice) return false
   const answered = (email.requests ?? []).some(({ kind, proposed }) =>
     isRefund({ kind, proposed: Object(proposed) })
@@ -212,11 +220,12 @@ function asksRefund(email: InboundEmail, decided: Settled, details: RequestDetai
   )
 }
 
-function wantsRefundOtherwise(email: InboundEmail, { refundRequest }: RequestDetails): boolean {
+function wantsRefundOtherwise(email: InboundEmail, details: RequestDetails): boolean {
   if (mentionsRefund(email)) return true
   const helpTaken = email.caseState?.tag != null && REFUND_TAGS.includes(email.caseState.tag)
   return (
-    refundRequest === 'not_asking' &&
+    details.refundRequest === 'not_asking' &&
+    (details.newestAsksRefund === true || mentionedRefundBefore(email)) &&
     !declinesRefund(email) &&
     !helpTaken &&
     (email.requests ?? []).length === 0 &&
@@ -290,9 +299,10 @@ async function settle(
     const done = refund?.reply && REFUND_DONE.includes(refund.reply.templateId)
     if (done && !hasOtherOrder(email, refund.submissionId)) return decided
   }
+  const review = { ...asReview(REFUND_ASKED_REASON), ...(handled && { submissionId: null }) }
   return {
     ...decided,
     reply: reply && REFUND_DONE.includes(reply.templateId) ? null : reply,
-    queue: noted(item ?? asReview(REFUND_ASKED_REASON), REFUND_ASKED_NOTE),
+    queue: noted(item ?? review, REFUND_ASKED_NOTE),
   }
 }
