@@ -271,8 +271,10 @@ export function SupportIssueButtons({
     return !refundRecorded && written !== askText && mentionsRefund(written)
   }
 
+  const approvalMessage = isManual ? '' : extra
+
   function sendApproval() {
-    if (noteEdits) run('approve', extra, { noteEdits })
+    if (noteEdits) run('approve', approvalMessage, { noteEdits })
   }
 
   function sendWritten() {
@@ -490,7 +492,7 @@ export function SupportIssueButtons({
       return
     }
     if (noteEdits) {
-      if (promisesRefund(extra)) setPromised('approve')
+      if (promisesRefund(approvalMessage)) setPromised('approve')
       else sendApproval()
       return
     }
