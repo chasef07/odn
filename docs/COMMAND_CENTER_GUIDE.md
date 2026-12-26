@@ -41,7 +41,7 @@ case, and **Review one at a time** opens the cases in turn. A case is one screen
   else it settles on that order. A refund request warns when the patient wrote again after asking.
 - **The chart**, which can be edited there. **Approve** on a date or note change saves the edits and
   sends the note. On any other request, open **Edit chart**: **Save chart only** sends nothing, and
-  **Save and send updated note** also marks "needs a look" on that order as handled.
+  **Save and send updated note** leaves the request open for you to decide.
 - **The order.** If none is linked, choose one of the patient's orders or search by name, email or
   order number. **Wrong order?** changes a linked one.
 

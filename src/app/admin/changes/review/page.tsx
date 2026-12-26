@@ -11,6 +11,7 @@ import { PatientPanel } from '@/components/admin/inbox/PatientPanel'
 import { UnsentDecisionReply } from '@/components/admin/inbox/UnsentDecisionReply'
 import { Button } from '@/components/ui/button'
 import { loadPatientPanel } from '@/db/patient-panel'
+import { listOpenRefundRequests } from '@/db/refund-requests'
 import { isUndecided } from '@/db/support-case-lifecycle'
 import {
   findChangeRequest,
@@ -51,6 +52,7 @@ export default async function ReviewSupportIssuePage({
   const { id, after, next: planned } = await searchParams
   const cases = await listCaseIssues()
   if (after) redirect(await afterDecision(cases, after, planned))
+  if (!id && cases.length > 0) redirect(reviewHref(cases[0].requests[0].id))
 
   const holds = (issue: string) =>
     cases.findIndex((found) => found.requests.some((request) => request.id === issue))
@@ -90,7 +92,10 @@ export default async function ReviewSupportIssuePage({
     notesFor(undecided),
     loadPatientPanel(supportCase.patientEmail, supportCase.submissionId),
   ])
-  const emailed = await ordersOf(supportCase, onCase, panel)
+  const [emailed, refunds] = await Promise.all([
+    ordersOf(supportCase, onCase, panel),
+    listOpenRefundRequests(supportCase.patientEmail, [...orders.keys()]),
+  ])
 
   return (
     <AdminPageShell
@@ -98,7 +103,7 @@ export default async function ReviewSupportIssuePage({
       email={admin.email}
       back={{ href: '/admin/changes', label: 'Back to Customer support issues' }}
     >
-      <DecisionNotices>
+      <DecisionNotices key={caseId}>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
           <div className="min-w-0">
             <h1 className="text-2xl font-bold text-blue-600">
@@ -117,7 +122,8 @@ export default async function ReviewSupportIssuePage({
         </div>
         {chosen && (
           <p role="status" className="mb-4 rounded-md border bg-white p-3 text-sm">
-            Already decided: {decidedText(chosen)}. This case still has something open.
+            {isUndecided(chosen.status) ? 'Waiting on the patient' : 'Already decided'}:{' '}
+            {decidedText(chosen)}. This case still has something open.
           </p>
         )}
         <UnsentDecisionReply supportCase={supportCase} />
@@ -132,6 +138,7 @@ export default async function ReviewSupportIssuePage({
                 orders={orders}
                 messages={messages}
                 panel={panel}
+                refunds={refunds}
                 nextHref={(request) =>
                   `${REVIEW_PATH}?after=${request.id}${nextId ? `&next=${nextId}` : ''}`
                 }
@@ -168,7 +175,7 @@ async function decidedIssue(
       email={email}
       back={{ href: '/admin/changes', label: 'Back to Customer support issues' }}
     >
-      <DecisionNotices>
+      <DecisionNotices key={request?.caseId}>
         <h1 className="mb-2 text-2xl font-bold">
           {!request
             ? 'This issue was not found'
@@ -176,7 +183,11 @@ async function decidedIssue(
               ? 'Waiting on the patient'
               : 'This issue is decided'}
         </h1>
-        {request && <p className="text-muted-foreground mb-4 text-sm">{decidedText(request)}</p>}
+        <p className="text-muted-foreground mb-4 text-sm">
+          {request
+            ? decidedText(request)
+            : 'If the patient corrected their request, the new one is in the list.'}
+        </p>
         {supportCase && <UnsentDecisionReply supportCase={supportCase} />}
         {waiting.length > 0 && (
           <div className="mb-4 rounded-md border bg-white p-3 text-sm">

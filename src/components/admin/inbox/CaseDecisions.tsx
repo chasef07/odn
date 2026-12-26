@@ -7,6 +7,7 @@ import { MaybeFacts } from '@/components/admin/inbox/MaybeFacts'
 import { MaybeReasonNote } from '@/components/admin/inbox/MaybeReasonNote'
 import { OrderLine } from '@/components/admin/inbox/OrderLine'
 import { OrderPicker } from '@/components/admin/inbox/OrderPicker'
+import { RefundAsked } from '@/components/admin/inbox/RefundAsked'
 import { PatientChartSection } from '@/components/admin/inbox/PatientChartSection'
 import type { PatientPanel } from '@/db/patient-panel'
 import {
@@ -38,14 +39,14 @@ function sendChoice(order: Submission): { label: string; explains: string } | nu
       return {
         label: 'Save and send updated note',
         explains:
-          'Sends the updated note in the normal note email, and marks "needs a look" on this order as handled.',
+          'Sends the updated note in the normal note email. The request above stays open until you decide it.',
       }
     case SubmissionStatus.PENDING_REVIEW:
     case SubmissionStatus.MAYBE:
       return {
         label: 'Approve order and send note',
         explains:
-          'Approves the order, sends the normal note email, and marks "needs a look" on this order as handled.',
+          'Approves the order and sends the normal note email. The request above stays open until you decide it.',
       }
     default:
       return null
@@ -57,6 +58,7 @@ export function CaseDecisions({
   orders,
   messages,
   panel,
+  refunds,
   nextHref,
   actionsFor,
 }: {
@@ -64,20 +66,21 @@ export function CaseDecisions({
   orders: Map<string, Submission>
   messages: SupportCaseMessage[]
   panel: PatientPanel
+  refunds: ChangeRequest[]
   nextHref: (request: ChangeRequest) => string | null
   actionsFor?: (request: ChangeRequest) => ReactNode
 }) {
-  const inbound = messages.filter((message) => message.direction === 'INBOUND')
   return (
     <div className="flex flex-col gap-6">
       {byOrder(requests).map((group) => (
         <OrderDecisions
-          key={group.requests[0].id}
+          key={group.orderId ?? 'unlinked'}
           group={group}
           order={group.orderId ? (orders.get(group.orderId) ?? null) : null}
           elsewhere={requests.length - group.requests.length}
-          inbound={inbound}
+          messages={messages}
           panel={panel}
+          refunds={refunds}
           nextHref={nextHref}
           actionsFor={actionsFor}
         />
@@ -90,20 +93,23 @@ function OrderDecisions({
   group: { orderId, requests },
   order,
   elsewhere,
-  inbound,
+  messages,
   panel,
+  refunds,
   nextHref,
   actionsFor,
 }: {
   group: OrderGroup
   order: Submission | null
   elsewhere: number
-  inbound: SupportCaseMessage[]
+  messages: SupportCaseMessage[]
   panel: PatientPanel
+  refunds: ChangeRequest[]
   nextHref: (request: ChangeRequest) => string | null
   actionsFor?: (request: ChangeRequest) => ReactNode
 }) {
   const [first] = requests
+  const inbound = messages.filter((message) => message.direction === 'INBOUND')
   const seen: SeenOnScreen = {
     orderId,
     orderUpdatedAt: order?.updatedAt.toISOString() ?? null,
@@ -114,8 +120,9 @@ function OrderDecisions({
     lastDay: dateOnlyFromUtcDate(order.lastDayOff),
   }
   const answered =
-    order && chartDates ? latestPatientDates(inbound, chartDates, order.maybeEmailSentAt) : null
+    order && chartDates ? latestPatientDates(messages, chartDates, order.maybeEmailSentAt) : null
   const withForm = order ? requests.find((request) => isNoteIssue(request.kind)) : undefined
+  const send = order && !withForm ? sendChoice(order) : null
   const guessed = requests.some((request) => guessedOrder(request.proposed))
   const otherEmail = order !== null && order.email.toLowerCase() !== panel.email.toLowerCase()
 
@@ -178,11 +185,19 @@ function OrderDecisions({
       </details>
       {order ? (
         <ChartEditsProvider
-          orderId={order.id}
           saved={savedChart(order)}
           requested={requestedChart(savedChart(order), requests, answered)}
         >
           <MaybeReasonNote order={order} />
+          {(withForm || send) && (
+            <RefundAsked
+              refunds={refunds.filter(
+                (refund) => withForm || !requests.some(({ id }) => id === refund.id)
+              )}
+              orderId={order.id}
+              caseId={first.caseId}
+            />
+          )}
           {cards}
           <PatientChartSection submission={order} issueId={first.id}>
             {!withForm && (
@@ -191,7 +206,7 @@ function OrderDecisions({
                 <ChartForm
                   requestId={first.id}
                   seen={seen}
-                  send={sendChoice(order)}
+                  send={send}
                   nextHref={nextHref(first)}
                 />
               </details>

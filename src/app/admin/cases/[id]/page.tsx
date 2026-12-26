@@ -15,6 +15,7 @@ import { listLinkedCloses } from '@/db/close-links'
 import { agentPause } from '@/db/email-agent-pause'
 import { listKnowledgeGaps } from '@/db/knowledge-gaps'
 import { loadPatientPanel, type PatientPanel as Panel } from '@/db/patient-panel'
+import { listOpenRefundRequests } from '@/db/refund-requests'
 import { holdsDecisionReply, isUndecided } from '@/db/support-case-lifecycle'
 import {
   findSupportCase,
@@ -58,6 +59,7 @@ export default async function SupportCasePage({ params }: { params: Promise<{ id
   ])
   const undecided = requests.filter((r) => isUndecided(r.status))
   const notes = await notesFor(undecided)
+  const refunds = await listOpenRefundRequests(supportCase.patientEmail, [...notes.keys()])
   const caseGaps = gaps.filter((gap) => gap.caseId === id)
   const gapCase = caseGaps.length > 0
   const gapActions = (
@@ -148,6 +150,7 @@ export default async function SupportCasePage({ params }: { params: Promise<{ id
               orders={notes}
               messages={messages}
               panel={panel}
+              refunds={refunds}
               nextHref={() => null}
               actionsFor={(request) =>
                 gapCase && request.kind === 'REVIEW' ? gapActions : undefined

@@ -16,23 +16,19 @@ export function useChart(): Chart | null {
 }
 
 export function ChartEditsProvider({
-  orderId,
   saved,
   requested,
   children,
 }: {
-  orderId: string
   saved: ChartEdits
   requested: ChartEdits
   children: ReactNode
 }) {
-  const [shown, setShown] = useState(orderId)
   const [from, setFrom] = useState(requested)
   const [edits, setEdits] = useState(requested)
-  if (orderId !== shown || JSON.stringify(from) !== JSON.stringify(requested)) {
-    setShown(orderId)
+  if (JSON.stringify(from) !== JSON.stringify(requested)) {
     setFrom(requested)
-    setEdits(orderId === shown ? carryEdits(edits, from, requested) : requested)
+    setEdits(carryEdits(edits, from, requested))
   }
   return (
     <ChartContext

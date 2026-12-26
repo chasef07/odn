@@ -38,13 +38,14 @@ vi.mock('@/db/support-cases', () => ({
   listCaseChangeRequests: db.listCaseChangeRequests,
 }))
 vi.mock('@/db/submissions', () => ({ findSubmissionById: db.findSubmissionById }))
+vi.mock('@/db/refund-requests', () => ({ listOpenRefundRequests: vi.fn(async () => []) }))
 vi.mock('@/db/patient-panel', () => ({ loadPatientPanel: db.loadPatientPanel }))
 
 const { default: ReviewSupportIssuePage } = await import('./page')
 
 const LATER = new Date('2026-12-02T15:00:00.000Z')
 
-async function render(params: { id?: string; after?: string; next?: string } = {}) {
+async function render(params: { id?: string; after?: string; next?: string } = { id: 'dates' }) {
   const container = document.createElement('div')
   container.innerHTML = renderToString(
     await ReviewSupportIssuePage({ searchParams: Promise.resolve(params) })
@@ -150,7 +151,7 @@ describe('reviewing customer support cases one at a time', () => {
     db.loadPatientPanel.mockResolvedValue({ ...PANEL, orders: [ORDER] })
     db.findSubmissionById.mockResolvedValue({ ...ORDER, denialEmailSentAt: LATER })
 
-    const page = await render()
+    const page = await render({ id: 'look' })
 
     expect(page.querySelector('[data-order-email]')?.textContent).toContain('Denial email sent')
     expect(page.querySelector('section[aria-label="Patient chart"]')).toBeNull()
@@ -166,6 +167,10 @@ describe('reviewing customer support cases one at a time', () => {
     for (const link of links) {
       expect(link.getAttribute('href')).toBe(`/admin/search/${ORDER.id}?issue=dates`)
     }
+  })
+
+  it('puts the first case in the address, so a decision never swaps in another patient', async () => {
+    await expect(render({})).rejects.toThrow('redirect /admin/changes/review?id=dates')
   })
 
   it('opens the case of any request it is given', async () => {
@@ -276,7 +281,7 @@ describe('reviewing customer support cases one at a time', () => {
   it('says when every issue is decided', async () => {
     requests = []
 
-    const page = await render()
+    const page = await render({})
 
     expect(page.querySelector('h1')?.textContent).toBe('All customer support issues are decided')
   })

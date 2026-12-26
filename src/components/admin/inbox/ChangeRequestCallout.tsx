@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import type { SeenOnScreen } from '@/app/admin/changes/actions'
 import { SupportIssueButtons } from '@/components/admin/SupportIssueButtons'
+import { refundState } from '@/db/submission-lifecycle'
 import {
   SubmissionStatus,
   type ChangeRequest,
@@ -74,8 +75,13 @@ export function ChangeRequestCallout({
           lastDayOff: dateOnlyFromUtcDate(note.lastDayOff),
         }
       )
+  const alreadyRefunded =
+    kind === 'refund' &&
+    Boolean(note?.paymentAmount) &&
+    refundState(note?.stripeRefundId ?? null) === 'refunded'
   const canRefund =
-    (kind === 'refund' || note?.status === SubmissionStatus.MAYBE) && isRefundable(note)
+    alreadyRefunded ||
+    ((kind === 'refund' || note?.status === SubmissionStatus.MAYBE) && isRefundable(note))
 
   return (
     <article
@@ -144,6 +150,7 @@ export function ChangeRequestCallout({
             elsewhere={elsewhere}
             wroteSince={kind === 'refund' ? wroteSince : 0}
             canRefund={canRefund}
+            alreadyRefunded={alreadyRefunded}
             orderGuessed={guessedOrder(request.proposed)}
             canAskForInfo={request.status === 'PENDING'}
             askText={askForInfo(request.kind, request.proposed)}

@@ -486,6 +486,30 @@ describe('resolveIssue', () => {
     }
   })
 
+  it('decides nothing while an earlier decision email on the case is unsent, so that email is not lost', async () => {
+    m.findCase.mockResolvedValue({
+      id: 'case_1',
+      status: 'WAITING_DOCTOR',
+      draftedAt: loadedAt,
+      draftTemplateId: 'decision_refund_issued',
+    })
+
+    expect(await resolveIssue('req_1', 'approve')).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('was not sent'),
+    })
+    expect(m.refund).not.toHaveBeenCalled()
+    expect(m.decide).not.toHaveBeenCalled()
+  })
+
+  it('refuses to decline an order that needs a denial reason without one', async () => {
+    m.findRequest.mockResolvedValue(request({ kind: 'DATES' }))
+    m.findSubmission.mockResolvedValue(order({ status: SubmissionStatus.MAYBE }))
+
+    expect(await resolveIssue('req_1', 'deny', 'Sorry, no.')).toMatchObject({ ok: false })
+    expect(m.decide).not.toHaveBeenCalled()
+  })
+
   it('refuses an action that does not fit, an unknown one, or a decided request', async () => {
     expect(await resolveIssue('req_1', 'handled')).toEqual({
       ok: false,
@@ -500,7 +524,7 @@ describe('resolveIssue', () => {
     m.findRequest.mockResolvedValue(null)
     expect(await resolveIssue('req_1', 'approve')).toEqual({
       ok: false,
-      error: 'Not updated: the request was not found',
+      error: expect.stringContaining('no longer here'),
     })
     expect(m.refund).not.toHaveBeenCalled()
     expect(m.decide).not.toHaveBeenCalled()
@@ -522,7 +546,7 @@ describe('resolveIssue', () => {
     expect(await resolveIssue('req_1', 'deny')).toEqual({
       ok: true,
       warning:
-        'Decision saved, but the email to the patient was not sent: Not sent: Gmail refused it (400).',
+        'The email to the patient was not sent: Not sent: Gmail refused it (400).',
     })
     expect(m.decide).toHaveBeenCalledOnce()
   })

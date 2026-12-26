@@ -17,7 +17,7 @@ import { Button } from '@/components/ui/button'
 import { Textarea } from '@/components/ui/textarea'
 import { SubmissionStatus, type ChangeRequestKind, type DenialChoice } from '@/db/types'
 import {
-  issueKind,
+  isNoteIssue,
   type DoctorIssueKind,
   type IssueAction,
   type IssueKind,
@@ -31,8 +31,10 @@ function listOf(kinds: ChangeRequestKind[]): string {
   return kinds.map((kind) => REQUEST_KIND_LABELS[kind]).join(', ')
 }
 
-function afterwards(othersLeft: number): string {
-  if (othersLeft === 0) return 'Then the case closes.'
+function afterwards(othersLeft: number, unsure = false): string {
+  if (othersLeft === 0) {
+    return unsure ? 'The case closes once nothing is left open.' : 'Then the case closes.'
+  }
   return `${othersLeft} other ${othersLeft === 1 ? 'request' : 'requests'} on this case ${othersLeft === 1 ? 'stays' : 'stay'} open.`
 }
 
@@ -42,7 +44,18 @@ const STANDARD_DENY_STATUSES: ReadonlySet<SubmissionStatus> = new Set([
   SubmissionStatus.MANUAL,
 ])
 
-function refundChoice(kind: IssueKind, alsoSettles: ChangeRequestKind[], closes: string): Choice {
+function refundChoice(
+  kind: IssueKind,
+  alreadyRefunded: boolean,
+  alsoSettles: ChangeRequestKind[],
+  closes: string
+): Choice {
+  if (alreadyRefunded) {
+    return {
+      label: 'Tell patient',
+      explains: `This order is already refunded. Refunds nothing more, and sends the patient the refund email in their thread. ${closes}`,
+    }
+  }
   const voids = kind === 'refund' ? ', voids the note,' : ''
   return {
     label: 'Refund',
@@ -59,7 +72,9 @@ function approveChoice(
   closes: string
 ): Choice | null {
   const siblings =
-    alsoSettles.length > 0 ? ` Also marks as done on this order: ${listOf(alsoSettles)}.` : ''
+    alsoSettles.length > 0
+      ? ` Also marks as done on this order, if the note now answers it: ${listOf(alsoSettles)}.`
+      : ''
   switch (kind) {
     case 'dates':
     case 'note':
@@ -67,6 +82,12 @@ function approveChoice(
         return {
           label: 'Approve',
           explains: `Saves the chart and sends the updated note in the normal note email.${siblings} ${closes}`,
+        }
+      }
+      if (orderStatus === SubmissionStatus.MANUAL) {
+        return {
+          label: 'Approve',
+          explains: `Saves the chart and marks the Manual order approved. Sends no note and no email. ${closes}`,
         }
       }
       if (orderStatus !== null) {
@@ -95,14 +116,21 @@ function approveChoice(
 function denyChoice(
   kind: DoctorIssueKind,
   usesStandardDeny: boolean,
+  isManual: boolean,
   alsoSettles: ChangeRequestKind[],
   closes: string
 ): Choice {
+  if (usesStandardDeny && isManual) {
+    return {
+      label: 'Deny',
+      explains: `Marks the Manual order denied, with a reason. No refund and no email. ${closes}`,
+    }
+  }
   if (usesStandardDeny) {
     return {
       label: 'Deny',
-      explains: `Opens the standard denial reason picker, refunds the payment and sends the normal denial email.${
-        alsoSettles.length > 0 ? ` Also declines on this order: ${listOf(alsoSettles)}.` : ''
+      explains: `Denies the order with a reason, refunds the payment and sends the normal denial email.${
+        alsoSettles.length > 0 ? ` Also settles on this order: ${listOf(alsoSettles)}.` : ''
       } ${closes}`,
     }
   }
@@ -152,6 +180,7 @@ export function SupportIssueButtons({
   elsewhere = 0,
   wroteSince = 0,
   canRefund,
+  alreadyRefunded = false,
   orderGuessed = false,
   canAskForInfo,
   askText,
@@ -166,6 +195,7 @@ export function SupportIssueButtons({
   elsewhere?: number
   wroteSince?: number
   canRefund: boolean
+  alreadyRefunded?: boolean
   orderGuessed?: boolean
   canAskForInfo: boolean
   askText: string
@@ -186,11 +216,14 @@ export function SupportIssueButtons({
   const noteEdits = kind === 'dates' || kind === 'note' ? (chart?.edits ?? null) : null
   const others = sameOrder.length + elsewhere
   const settledByNote =
-    noteEdits && orderStatus !== SubmissionStatus.MANUAL
-      ? sameOrder.filter((other) => !['refund', 'question'].includes(issueKind(other)))
-      : []
-  const settledByRefund = sameOrder.filter((other) => issueKind(other) !== 'question')
-  const settledByDeny = usesStandardDeny ? settledByRefund : []
+    noteEdits && orderStatus !== SubmissionStatus.MANUAL ? sameOrder.filter(isNoteIssue) : []
+  const settledByRefund = sameOrder.filter((other) => isNoteIssue(other) || other === 'REFUND')
+  const isManual = orderStatus === SubmissionStatus.MANUAL
+  const settledByDeny = !usesStandardDeny
+    ? []
+    : isManual
+      ? sameOrder.filter(isNoteIssue)
+      : settledByRefund
 
   function run(action: IssueAction, message = '', options?: ResolveIssueOptions) {
     decide(
@@ -208,14 +241,22 @@ export function SupportIssueButtons({
   }
 
   const refund = canRefund
-    ? refundChoice(kind, settledByRefund, afterwards(others - settledByRefund.length))
+    ? refundChoice(
+        kind,
+        alreadyRefunded,
+        settledByRefund,
+        afterwards(others - settledByRefund.length)
+      )
     : null
 
   if (open === 'confirmRefund' && refund) {
     return (
       <div className="flex flex-col gap-2 rounded-md border border-red-200 bg-red-50 p-3">
         <p className="text-sm font-medium">{refund.label}?</p>
-        <p className="text-sm">{refund.explains} It cannot be undone.</p>
+        <p className="text-sm">
+          {refund.explains}
+          {!alreadyRefunded && ' It cannot be undone.'}
+        </p>
         {wroteSince > 0 && (
           <p role="alert" className="text-sm font-medium">
             {wroteSinceText(wroteSince)}
@@ -233,7 +274,7 @@ export function SupportIssueButtons({
             disabled={pending}
             onClick={() => run(kind === 'refund' ? 'approve' : 'refund')}
           >
-            Yes, refund
+            {alreadyRefunded ? 'Yes, send it' : 'Yes, refund'}
           </Button>
           <Button variant="outline" disabled={pending} onClick={() => setOpen(null)}>
             Cancel
@@ -278,10 +319,16 @@ export function SupportIssueButtons({
   const approve =
     kind === 'refund'
       ? refund
-      : approveChoice(kind, orderStatus, settledByNote, afterwards(others - settledByNote.length))
+      : approveChoice(
+          kind,
+          orderStatus,
+          settledByNote,
+          afterwards(others - settledByNote.length, settledByNote.length > 0)
+        )
   const deny = denyChoice(
     kind === 'handOff' ? 'question' : kind,
     usesStandardDeny,
+    isManual,
     settledByDeny,
     afterwards(others - settledByDeny.length)
   )
@@ -418,9 +465,9 @@ export function SupportIssueButtons({
           onConfirm={handleDenialConfirm}
           isLoading={pending}
           error={error}
-          title="Deny & Refund Submission"
-          description="Select the denial reason. This will issue a refund, send the normal denial email, and close this support case."
-          confirmLabel="Deny & Refund"
+          title={isManual ? 'Deny Manual order' : 'Deny & Refund Submission'}
+          description={`Select the denial reason. ${deny.explains}`}
+          confirmLabel={isManual ? 'Deny' : 'Deny & Refund'}
         />
       )}
 

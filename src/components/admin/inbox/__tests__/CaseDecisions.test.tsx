@@ -38,10 +38,12 @@ function screenOf(
     orders = [ORDER],
     messages = [message('m1')],
     panel = PANEL,
+    refunds = [],
   }: {
     orders?: Submission[]
     messages?: SupportCaseMessage[]
     panel?: typeof PANEL
+    refunds?: ChangeRequest[]
   } = {}
 ) {
   return (
@@ -51,6 +53,7 @@ function screenOf(
         orders={new Map(orders.map((order) => [order.id, order]))}
         messages={messages}
         panel={panel}
+        refunds={refunds}
         nextHref={(found) => `/next?after=${found.id}`}
       />
     </DecisionNotices>
@@ -69,6 +72,7 @@ describe('deciding a case beside its chart', () => {
       screenOf(
         [
           on('dates', { proposed: { firstDay: '2026-12-01', lastDay: '2026-12-04' } }),
+          on('answer', { kind: 'MAYBE_REPLY' }),
           on('look', { kind: 'REVIEW' }),
           request('refund', { kind: 'REFUND', submissionId: other.id }),
         ],
@@ -78,7 +82,7 @@ describe('deciding a case beside its chart', () => {
 
     const first = within(screen.getByRole('region', { name: 'Order ABCD1234' }))
     const second = within(screen.getByRole('region', { name: 'Order FFFF9999' }))
-    expect(first.getAllByRole('article')).toHaveLength(2)
+    expect(first.getAllByRole('article')).toHaveLength(3)
     expect(first.getByRole('region', { name: 'Patient chart' }).textContent).toContain(
       'Pat Example'
     )
@@ -87,11 +91,9 @@ describe('deciding a case beside its chart', () => {
       'Sam Example'
     )
     const approve = card('Date change request').getByRole('button', { name: 'Approve' })
-    expect(approve.parentElement?.textContent).toContain(
-      'Also marks as done on this order: needs a look. 1 other request on this case stays open.'
-    )
+    expect(approve.parentElement?.textContent).toContain('2 other requests on this case stay open.')
     const refund = card('Refund request').getByRole('button', { name: 'Refund' })
-    expect(refund.parentElement?.textContent).toContain('2 other requests on this case stay open.')
+    expect(refund.parentElement?.textContent).toContain('3 other requests on this case stay open.')
   })
 
   it('sends the edited chart, with what was on screen, on Approve and moves on', async () => {
@@ -152,6 +154,73 @@ describe('deciding a case beside its chart', () => {
 
     rerender(screenOf([on('dates', { submissionId: other.id })], { orders: [other] }))
     expect(screen.getByLabelText('Diagnosis')).toHaveValue('Migraine')
+  })
+
+  it('keeps typed chart edits when the first request on the order is decided', async () => {
+    const user = userEvent.setup()
+    const { rerender } = render(screenOf([on('form', { kind: 'FORM' }), on('dates')]))
+    await user.clear(screen.getByLabelText('Diagnosis'))
+    await user.type(screen.getByLabelText('Diagnosis'), 'Typed')
+
+    rerender(screenOf([on('dates')]))
+
+    expect(screen.getByLabelText('Diagnosis')).toHaveValue('Typed')
+  })
+
+  it('closes an open decline box when the order is switched', async () => {
+    const user = userEvent.setup()
+    const other = { ...ORDER, id: 'ffff9999-0000', status: 'MAYBE' } as Submission
+    const { rerender } = render(screenOf([on('dates')]))
+    await user.click(screen.getByRole('button', { name: 'Deny' }))
+    expect(screen.getByLabelText('Decline message to the patient')).not.toBeNull()
+
+    rerender(screenOf([on('dates', { submissionId: other.id })], { orders: [other] }))
+
+    expect(screen.queryByLabelText('Decline message to the patient')).toBeNull()
+  })
+
+  it('warns beside Approve when the patient asked for a refund of the order or on another case', () => {
+    const here = on('refund', { kind: 'REFUND' })
+    const elsewhere = request('elsewhere', { kind: 'REFUND', caseId: 'case_9' })
+    const { rerender } = render(screenOf([on('dates'), here], { refunds: [here, elsewhere] }))
+
+    const warnings = screen.getAllByText(/The patient asked for a refund of/)
+    expect(warnings).toHaveLength(2)
+    expect(warnings[0].textContent).toContain('a refund of this order.')
+    expect(warnings[1].textContent).toContain('an order that is not linked yet.')
+    expect(screen.getByRole('link', { name: 'See that request' })).toHaveAttribute(
+      'href',
+      '/admin/changes/review?id=elsewhere'
+    )
+
+    rerender(screenOf([here], { refunds: [here] }))
+    expect(screen.queryByText(/The patient asked for a refund of/)).toBeNull()
+  })
+
+  it('never promises a refund or an email on a Manual order', async () => {
+    const user = userEvent.setup()
+    render(screenOf([on('dates')], { orders: [{ ...ORDER, status: 'MANUAL' } as Submission] }))
+
+    const explained = (name: string) =>
+      screen.getByRole('button', { name }).parentElement?.textContent
+    expect(explained('Approve')).toContain('Sends no note and no email.')
+    expect(explained('Deny')).toContain('No refund and no email.')
+    await user.click(screen.getByRole('button', { name: 'Deny' }))
+    expect(screen.getByRole('dialog').textContent).not.toContain('Refund Submission')
+  })
+
+  it('lets a refund request on an already refunded order be answered', async () => {
+    const user = userEvent.setup()
+    render(
+      screenOf([on('refund', { kind: 'REFUND' })], {
+        orders: [{ ...ORDER, status: 'DENIED', stripeRefundId: 're_1' } as Submission],
+      })
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Tell patient' }))
+    await user.click(screen.getByRole('button', { name: 'Yes, send it' }))
+
+    expect(actions.resolveIssue.mock.calls[0].slice(0, 2)).toEqual(['refund', 'approve'])
   })
 
   it('starts a different request fresh, and keeps saying why the last one was refused', async () => {
@@ -236,8 +305,10 @@ describe('deciding a case beside its chart', () => {
           },
         ],
         messages: [
-          message('m1', {
+          message('m1', { sentAt: LATER }),
+          message('m2', {
             sentAt: LATER,
+            direction: 'OUTBOUND',
             outcome: outcomeWith({ firstDay: '2026-12-01', lastDay: '2026-12-05' }),
           }),
         ],

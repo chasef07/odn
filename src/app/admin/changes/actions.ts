@@ -107,6 +107,10 @@ const ORDER_CHANGED =
   'Nothing was done: this request now points to another order. Check the order, then decide.'
 const CHART_CHANGED =
   'Nothing was done: this chart changed after you opened it. The current chart is shown now; check it, then decide.'
+const EMAIL_UNSENT =
+  'Nothing was done: an earlier decision email on this case was not sent. Retry it on this page first, or mark it as sent.'
+const REQUEST_GONE =
+  'Nothing was done: this request is no longer here. The patient may have corrected it. Open the case again from the list.'
 const PATIENT_WROTE =
   'Nothing was done: the patient wrote again after you opened this. Read the new message, then decide.'
 
@@ -147,7 +151,7 @@ export const resolveIssue = adminAction(
     const parsed = actionSchema.safeParse(action)
     if (!parsed.success) return { ok: false, error: 'Unknown action' }
     const request = await findChangeRequest(requestId)
-    if (!request) return { ok: false, error: 'Not updated: the request was not found' }
+    if (!request) return { ok: false, error: REQUEST_GONE }
     if (!allowsAction(request.kind, parsed.data)) {
       return { ok: false, error: 'That action does not fit this request' }
     }
@@ -155,19 +159,23 @@ export const resolveIssue = adminAction(
       return { ok: false, error: 'Not updated: this request was already decided. Reload the page' }
     }
 
-    const [order, messages] = await Promise.all([
+    const [order, messages, supportCase] = await Promise.all([
       request.submissionId ? findSubmissionById(request.submissionId) : null,
       listCaseMessages(request.caseId),
+      findSupportCase(request.caseId),
     ])
     const changed = changedSinceSeen(seen, request, order, messages)
     if (changed) return { ok: false, error: changed }
+    if (supportCase && holdsDecisionReply(supportCase)) return { ok: false, error: EMAIL_UNSENT }
     const kind = issueKind(request.kind)
     const usesStandardDeny =
       parsed.data === 'deny' &&
       kind !== 'refund' &&
       order !== null &&
-      STANDARD_DENY_STATUSES.has(order.status) &&
-      options?.denial !== undefined
+      STANDARD_DENY_STATUSES.has(order.status)
+    if (usesStandardDeny && !options?.denial) {
+      return { ok: false, error: 'Nothing was done: choose a denial reason for this order first' }
+    }
     const usesStandardMaybe =
       parsed.data === 'askInfo' &&
       kind !== 'refund' &&
@@ -258,7 +266,7 @@ export const resolveIssue = adminAction(
     revalidateIssue(request.caseId, request.submissionId)
     const warnings = [
       effect.warning,
-      sent.ok ? null : `Decision saved, but the email to the patient was not sent: ${sent.error}.`,
+      sent.ok ? null : `The email to the patient was not sent: ${sent.error}.`,
     ].filter((warning) => warning !== null)
     return { ok: true, warning: warnings.length > 0 ? warnings.join(' ') : null }
   }
@@ -345,7 +353,10 @@ async function runEffect(
     if (!denied.success) return { ok: false, error: denied.error ?? 'Failed to deny submission' }
     return {
       ok: true,
-      did: 'The order was denied and refunded',
+      did:
+        order.status === SubmissionStatus.MANUAL
+          ? 'The order was denied'
+          : 'The order was denied and refunded',
       refunded: null,
       warning: denied.warning ?? null,
       followUp: null,
@@ -579,7 +590,7 @@ export const updateChart = adminAction(
     send: boolean
   ): Promise<IssueResult> => {
     const request = await findChangeRequest(requestId)
-    if (!request) return { ok: false, error: 'Not saved: the request was not found' }
+    if (!request) return { ok: false, error: REQUEST_GONE }
     if (!isUndecided(request.status)) {
       return { ok: false, error: 'Not saved: this request was already decided. Reload the page' }
     }
