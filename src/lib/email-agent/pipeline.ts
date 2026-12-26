@@ -16,7 +16,6 @@ import {
   judgeAddsNothing,
   judgeEmptyReply,
   judgeKnowledge,
-  judgeRefundReason,
   type ClassifyInput,
   type GateConfig,
   type GateResult,
@@ -24,11 +23,13 @@ import {
 } from '@/lib/email-agent/classify'
 import { listEnabledKnowledgeEntries } from '@/db/knowledge-entries'
 import { findSubmissionById } from '@/db/submissions'
+import { SubmissionStatus } from '@/db/types'
 import { PATIENT_WROTE_AGAIN_REASON } from '@/db/support-case-lifecycle'
 import { reissueNote } from './actions/reissue-note'
 import { resendNote } from './actions/resend-note'
 import { extractCorrection } from './extract-correction'
-import { extractNoteStatus } from './extract'
+import { addressesIn, extractEmailChange, type EmailChange } from './extract-email-change'
+import { extractNoteStatus, type NoteStatusExtraction } from './extract'
 import { extractRequestDetails } from './extract-request'
 import { extractReplyDetails } from './extract-reply'
 import { communicate, crossedOurLast, hasSent, sentRecently, type WaitingOn } from './communicate'
@@ -49,7 +50,13 @@ import type {
 } from './types'
 import { runDates, type DateTag } from './workflows/dates'
 import { guessOrder } from './workflows/match-order'
-import { runNoteStatus, senderAddress } from './workflows/note-status'
+import {
+  ADDS_NOTHING_THRESHOLD,
+  runNoteStatus,
+  senderAddress,
+  verifySender,
+} from './workflows/note-status'
+import { runWrongEmail } from './workflows/wrong-email'
 import { REPLY_EFFECT, repliesThat } from './reply-effects'
 import { isQueueTag, runQueueRequest } from './workflows/queue'
 import { NO_RESTRICTIONS, runReplyOnly, writeFromKnowledge } from './workflows/reply-only'
@@ -78,12 +85,13 @@ export const EMERGENCY_THRESHOLD = 0.2
 
 export const ACKNOWLEDGES_THRESHOLD = 0.8
 
-export const ADDS_NOTHING_THRESHOLD = 0.8
+export const NOT_PATIENT_THRESHOLD = 0.9
 
 export { STATUS_REPLY_HOURS } from './communicate'
+export { ADDS_NOTHING_THRESHOLD } from './workflows/note-status'
 
 export const NOTE_NOT_RECEIVED =
-  /\b(never|not|didn't|did not|haven't|have not|hasn't|has not)( yet)? (received|receive|gotten|got|get) (my|the|a|any)( doctor'?s)? note\b|\bnote (never|has not|hasn't|did not|didn't) (arrived?|come|came)\b/i
+  /\b(never|not|didn't|did not|haven't|have not|hasn't|has not)( yet)? (received|receive|gotten|got|get) (my|the|a|any)( doctor'?s)? note\b|\bnote (never|has not|hasn't|did not|didn't) (arrived?|come|came)\b|\bsend me (my|the) (doctor'?s? )?note\b/i
 
 export function liveDeps({
   sendPatientEmail,
@@ -96,11 +104,11 @@ export function liveDeps({
     extract: extractNoteStatus,
     extractRequest: extractRequestDetails,
     extractReplyDetails,
+    extractEmailChange,
     loadSnapshot: loadPatientSnapshot,
     emptyReply: (email) => judgeEmptyReply(classifyInput(email)),
     acknowledgesOnly: (email) => judgeAcknowledgement(classifyInput(email)),
     addsNothing: (email) => judgeAddsNothing(classifyInput(email)),
-    statesRefundReason: (email) => judgeRefundReason(classifyInput(email)),
     judgeKnowledge: (email, sources) => judgeKnowledge(classifyInput(email), sources),
     knowledgeEntries: async () => withAddedEntries(await listEnabledKnowledgeEntries()),
     answerFromKnowledge,
@@ -158,8 +166,9 @@ const ANSWERED_BY_WORKFLOW: readonly TemplateId[] = ASKS_PATIENT.filter(
 const FOLLOW_UP_TAGS: readonly IntentTag[] = ['note_status', 'other']
 
 const NOT_MAYBE_ANSWERS: readonly IntentTag[] = [
-  ...REISSUE_TAGS,
+  ...REISSUE_TAGS.filter((tag) => tag !== 'change_purpose'),
   'refund',
+  'wrong_email',
   'form',
   'duplicate_submission',
   'denied_followup',
@@ -304,6 +313,19 @@ type Route =
   | { kind: 'unsure'; reason: string }
   | { kind: 'off'; reason: string }
 
+const REFUND_ASKS: readonly TemplateId[] = [
+  'ask_refund_reason',
+  'employer_feedback',
+  'school_feedback',
+  'offer_note_help',
+]
+
+function changesSubject(tag: IntentTag | null, caseTag: IntentTag, asked: TemplateId): boolean {
+  if (tag === 'wrong_email') return true
+  if (tag === 'refund') return caseTag !== 'refund' && caseTag !== 'employer_declined'
+  return tag === 'note_status' && REFUND_ASKS.includes(asked)
+}
+
 function changesNote(tag: IntentTag): boolean {
   return isQueueTag(tag) || isReissueTag(tag) || isDateTag(tag)
 }
@@ -313,7 +335,11 @@ export function route(email: InboundEmail, gated: GateResult): Route {
   const caseTag = state?.tag ?? null
   const byCase: Workflow | null = caseTag === null ? null : { tag: caseTag, by: 'case' }
   const requests = email.requests ?? []
-  if (requests.some((r) => r.status === 'NEEDS_INFO') && !crossedOurLast(email)) {
+  const tag = gated.pass ? gated.tag : null
+  const needsInfo = requests.filter((r) => r.status === 'NEEDS_INFO')
+  const asksElse =
+    tag === 'wrong_email' || (tag === 'refund' && needsInfo.every((r) => r.kind !== 'REFUND'))
+  if (needsInfo.length > 0 && !asksElse && !crossedOurLast(email)) {
     return { kind: 'answered', workflow: byCase }
   }
   const pending = requests.some(
@@ -339,12 +365,12 @@ export function route(email: InboundEmail, gated: GateResult): Route {
     caseTag !== null &&
     state?.status === 'WAITING_PATIENT' &&
     state.lastReply !== null &&
-    ANSWERED_BY_WORKFLOW.includes(state.lastReply)
+    ANSWERED_BY_WORKFLOW.includes(state.lastReply) &&
+    !changesSubject(tag, caseTag, state.lastReply)
   ) {
-    const tag = state.lastReply === 'maybe_repeat' ? 'maybe_reply' : caseTag
-    return { kind: 'workflow', workflow: { tag, by: 'case' } }
+    const answers = state.lastReply === 'maybe_repeat' ? 'maybe_reply' : caseTag
+    return { kind: 'workflow', workflow: { tag: answers, by: 'case' } }
   }
-  const tag = gated.pass ? gated.tag : null
   if (asksMaybeQuestion(email) && (tag === null || !NOT_MAYBE_ANSWERS.includes(tag))) {
     return { kind: 'workflow', workflow: { tag: 'maybe_reply', by: 'case' } }
   }
@@ -387,7 +413,22 @@ async function decide(
   }
 
   const intent = await deps.classifyIntent(input)
-  const gated = gate(intent, opts.gate)
+  const known = (email.history ?? []).length > 0 || (email.snapshot?.orders ?? []).length > 0
+  if (intent.tag === 'not_patient' && !known) {
+    const sure = intent.probabilities.not_patient >= NOT_PATIENT_THRESHOLD
+    return {
+      safety,
+      ...empty,
+      intent,
+      reply: null,
+      toJason: sure ? null : { reason: 'may not be from a patient' },
+      quiet: sure,
+    }
+  }
+  const gated: GateResult =
+    intent.tag === 'not_patient'
+      ? { pass: false, unsure: true, reason: 'reads like an ad or alert, but we know the sender' }
+      : gate(intent, opts.gate)
   const classified = { safety, intent, gate: gated }
   const routed = route(email, gated)
 
@@ -421,6 +462,15 @@ async function decide(
     return { ...classified, ...(await runWorkflow(routed.workflow, email, deps, mode)) }
   }
   const unclear = routed.kind === 'unsure' || intent.tag === 'other'
+  if (
+    unclear &&
+    email.caseState?.tag === 'note_status' &&
+    (await deps.addsNothing(email)) >= ADDS_NOTHING_THRESHOLD
+  ) {
+    const workflow: Workflow = { tag: 'note_status', by: 'case' }
+    const mode = await actingMode(workflow.tag, opts)
+    return { ...classified, ...(await runWorkflow(workflow, email, deps, mode)) }
+  }
   if (opts.gate.enabled.includes('general_question')) {
     const workflow: Workflow = { tag: 'general_question', by: 'knowledge' }
     if (intent.tag === 'general_question') {
@@ -440,6 +490,29 @@ async function decide(
     reply: null,
     toJason: { reason: routed.reason },
   }
+}
+
+async function ownNewAddress(email: InboundEmail, deps: WorkflowDeps): Promise<EmailChange | null> {
+  const sender = senderAddress(email.from)
+  const others = addressesIn(email.bodyText).filter(
+    (address) => address !== sender && !address.endsWith('@onlinedoctornote.com')
+  )
+  if (others.length === 0) return null
+  const change = await deps.extractEmailChange(email)
+  const isNew =
+    change.correctEmail !== null && (change.correctEmail !== sender || change.wrongEmail !== null)
+  return isNew ? change : null
+}
+
+async function neverArrived(
+  email: InboundEmail,
+  identity: NoteStatusExtraction,
+  deps: WorkflowDeps
+): Promise<boolean> {
+  if (!NOTE_NOT_RECEIVED.test(email.bodyText)) return false
+  if ((email.history ?? []).some((message) => message.templateId === 'note_resent')) return false
+  const verification = await verifySender(email, identity, deps, 'refund')
+  return verification.verified && verification.submission.status === SubmissionStatus.APPROVED
 }
 
 type Ran = Omit<Decided, 'safety' | 'intent' | 'gate'>
@@ -484,7 +557,21 @@ async function runWorkflow(
       return { workflow, ...(await runReplyOnly(tag, email, deps)) }
     case 'note_status': {
       const extracted = await deps.extract(email)
+      const change = await ownNewAddress(email, deps)
+      if (change) {
+        return {
+          workflow: { tag: 'wrong_email', by: 'rule' },
+          extracted: { ...extracted, ...change },
+          ...(await runWrongEmail(email, extracted, change, deps)),
+        }
+      }
       return { workflow, extracted, ...(await runNoteStatus(email, extracted, deps, mode)) }
+    }
+    case 'wrong_email': {
+      const extracted = await deps.extract(email)
+      const change = await deps.extractEmailChange(email)
+      const result = await runWrongEmail(email, extracted, change, deps)
+      return { workflow, extracted: { ...extracted, ...change }, ...result }
     }
   }
   if (isReissueTag(tag)) {
@@ -495,12 +582,16 @@ async function runWorkflow(
   }
   if (isQueueTag(tag)) {
     const identity = await deps.extract(email)
-    if (tag === 'refund' && NOTE_NOT_RECEIVED.test(email.bodyText)) {
+    const details = await deps.extractRequest(email)
+    if (
+      tag === 'refund' &&
+      details.refundRequest !== 'insists' &&
+      (await neverArrived(email, identity, deps))
+    ) {
       const noteStatus: Workflow = { tag: 'note_status', by: 'rule' }
       const result = await runNoteStatus(email, identity, deps, mode)
       return { workflow: noteStatus, extracted: identity, ...result }
     }
-    const details = await deps.extractRequest(email)
     const result = await runQueueRequest(tag, email, identity, details, deps)
     return { workflow, extracted: { ...identity, ...details }, ...result }
   }

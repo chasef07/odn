@@ -22,6 +22,7 @@ import {
 import { seedPlaygroundPatients } from '../patients'
 import { runConversation } from '../run-conversation'
 import { RECORDED_SENDER } from '../../cases'
+import { SIGN_OFFS } from '../../templates'
 import type { ModelDeps } from '../turn'
 
 const resend = vi.hoisted(() => ({ constructed: vi.fn(), send: vi.fn() }))
@@ -70,8 +71,11 @@ function fakeModels(turn: ConversationTurn): ModelDeps {
     }),
     emptyReply: async () => (turn.extracted?.maybeAnswerSummary ? 0.1 : 0.9),
     acknowledgesOnly: async () => 0.1,
-    addsNothing: async () => 0.9,
-    statesRefundReason: async () => (turn.extracted?.refundReason ? 0.9 : 0.1),
+    addsNothing: async () => turn.addsNothing ?? 0.9,
+    extractEmailChange: async () => ({
+      correctEmail: extracted.correctEmail ?? null,
+      wrongEmail: extracted.wrongEmail ?? null,
+    }),
     judgeKnowledge: async () => turn.knowledge?.answered ?? 0.9,
     answerFromKnowledge: async () => ({
       answerable: turn.knowledge?.answerable ?? true,
@@ -99,6 +103,9 @@ function fakeModels(turn: ConversationTurn): ModelDeps {
         diagnosis: text('diagnosis'),
         diagnosisAuthorized: flag('diagnosisAuthorized'),
         authorizationQuote: text('authorizationQuote'),
+        dateChange: text('dateChange') as RequestDetails['dateChange'],
+        refundRequest: text('refundRequest') as RequestDetails['refundRequest'],
+        refundDetails: text('refundDetails'),
         refundReason: text('refundReason') as RequestDetails['refundReason'],
         maybeAnswerSummary: text('maybeAnswerSummary'),
         employerFeedback: text('employerFeedback'),
@@ -135,7 +142,7 @@ describe('seedPlaygroundPatients', () => {
     const first = await seedPlaygroundPatients(adminId)
     const second = await seedPlaygroundPatients(adminId)
 
-    expect(await countSubmissions()).toBe(PLAYGROUND_PATIENT_KEYS.length + 1)
+    expect(await countSubmissions()).toBe(PLAYGROUND_PATIENT_KEYS.length + 2)
     expect(second.map((p) => p.key)).toEqual(PLAYGROUND_PATIENT_KEYS)
     for (const patient of second) {
       const fixture = PLAYGROUND_PATIENTS[patient.key]
@@ -157,25 +164,16 @@ describe('seedPlaygroundPatients', () => {
   })
 })
 
-const REPRESENTATIVE_IDS = new Set([
-  'note-status-pending-asks-twice',
-  'note-status-maybe-question-then-answer',
-  'change-purpose-happy-path',
-  'name-correction-happy-path',
-  'issue-date-explained',
-  'accommodations-light-duty',
-  'denied-followup-restates-reason',
-])
-
 describe('playground conversations with fake models', () => {
-  it.each(CONVERSATIONS.filter((c) => REPRESENTATIVE_IDS.has(c.id)).map((c) => [c.id, c] as const))(
-    '%s passes',
-    async (_, conversation) => {
-      const run = await runConversation(conversation, { adminId, modelsFor: fakeModels })
-      expect(run.turns.flatMap((t) => t.mismatches)).toEqual([])
-      expect(run.pass).toBe(true)
+  it.each(CONVERSATIONS.map((c) => [c.id, c] as const))('%s passes', async (_, conversation) => {
+    const run = await runConversation(conversation, { adminId, modelsFor: fakeModels })
+    expect(run.turns.flatMap((t) => t.mismatches)).toEqual([])
+    expect(run.pass).toBe(true)
+    for (const { result } of run.turns) {
+      const text = result.ok ? result.outcome.reply?.text : undefined
+      if (text) expect(Object.values(SIGN_OFFS).some((end) => text.endsWith(end))).toBe(true)
     }
-  )
+  })
 
   it('records the resent note on the case and never calls Resend', async () => {
     const conversation = CONVERSATIONS.find((c) => c.id === 'note-status-approved-resend-twice')!

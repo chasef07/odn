@@ -38,6 +38,13 @@ export const CHANGES_NOTE_ALONE: readonly IntentTag[] = [
   'name_correction',
 ]
 
+const ABOUT_ANY_ORDER: readonly IntentTag[] = [
+  'refund',
+  'denied_followup',
+  'maybe_reply',
+  'duplicate_submission',
+]
+
 const YESTERDAY = /\b(yesterday|last night)\b/i
 const TODAY = /\b(today|this morning|tonight|just (now )?(paid|ordered|submitted|purchased))\b/i
 
@@ -152,14 +159,21 @@ export function pickOrder<T extends MatchableOrder>(
 ): T | null {
   const newestFirst = [...orders].sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
   const messages = patientMessages(email)
-  const rungs = [
-    inImpliedState(newestFirst, tag),
+  const implied = inImpliedState(newestFirst, tag)
+  if (implied && tag !== 'note_status') return implied
+  const named = distinct([
     only(newestFirst.filter((order) => messages.some((m) => mentionsItsDays(order, m)))),
     only(newestFirst.filter((order) => messages.some((m) => mentionsItsName(order, m)))),
-    newestRecent(newestFirst, email),
-  ]
-  const picks = new Set(rungs.flatMap((order) => (order ? [order] : [])))
-  return picks.size === 1 ? [...picks][0] : null
+  ])
+  if (named.length > 0) return only(named)
+  const likely = distinct([implied, newestRecent(newestFirst, email)])
+  if (likely.length > 0) return only(likely)
+  if (ABOUT_ANY_ORDER.includes(tag)) return null
+  return only(newestFirst.filter((order) => order.status !== SubmissionStatus.DENIED))
+}
+
+function distinct<T>(found: (T | null)[]): T[] {
+  return [...new Set(found.flatMap((order) => (order ? [order] : [])))]
 }
 
 export type OrderGuess<T> = { order: T; sure: boolean }

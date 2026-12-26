@@ -19,6 +19,8 @@ const EMAIL: InboundEmail = {
 const raw = {
   ...NO_DETAILS,
   dayToChange: 'none' as const,
+  dateChange: 'none' as const,
+  refundRequest: 'none' as const,
   refundReason: 'none' as const,
   employerNextStep: 'none' as const,
 }

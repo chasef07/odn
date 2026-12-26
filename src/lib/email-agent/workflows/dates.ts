@@ -94,9 +94,10 @@ function newRequestAnswer(): string {
 }
 
 function newAbsence(
-  { firstDay, lastDay }: Pick<RequestDetails, 'firstDay' | 'lastDay'>,
+  { firstDay, lastDay, dateChange }: Pick<RequestDetails, 'firstDay' | 'lastDay' | 'dateChange'>,
   submission: EmailAgentSubmission
 ): boolean {
+  if (dateChange === 'correction') return false
   if (firstDay === null || submission.status !== SubmissionStatus.APPROVED) return false
   if (lastDay !== null && inclusiveDayCount(firstDay, lastDay) < 1) return false
   return inclusiveDayCount(noteDays(submission).last, firstDay) > 2
@@ -104,16 +105,25 @@ function newAbsence(
 
 function dateTag(
   tag: DateTag,
-  details: Pick<RequestDetails, 'firstDay' | 'lastDay'>,
+  details: Pick<
+    RequestDetails,
+    'firstDay' | 'lastDay' | 'dateChange' | 'extensionReason' | 'symptomsContinue'
+  >,
   submission: EmailAgentSubmission
 ): 'extension' | 'dates_wrong' {
-  const { firstDay, lastDay } = details
+  const { firstDay, lastDay, dateChange } = details
   const startOnly = firstDay !== null && lastDay === null
-  if (tag === 'extension' && !startOnly) return tag
+  if (dateChange === 'correction' || startOnly) return 'dates_wrong'
   const note = noteDays(submission)
-  const keepsStart = firstDay === null || firstDay === note.first
-  if (lastDay !== null && keepsStart && inclusiveDayCount(note.last, lastDay) > 1) {
-    return 'extension'
+  const bothDays = firstDay !== null && lastDay !== null
+  const startsAfterNote = firstDay !== null && inclusiveDayCount(note.last, firstDay) > 1
+  const stillSick = details.extensionReason !== null || details.symptomsContinue === true
+  if (dateChange === 'more_time') {
+    return tag === 'extension' || stillSick || !bothDays ? 'extension' : 'dates_wrong'
   }
-  return 'dates_wrong'
+  if (tag === 'extension') {
+    return bothDays && !stillSick && !startsAfterNote ? 'dates_wrong' : 'extension'
+  }
+  if (tag === 'dates_wrong' || bothDays || lastDay === null) return 'dates_wrong'
+  return inclusiveDayCount(note.last, lastDay) > 1 ? 'extension' : 'dates_wrong'
 }

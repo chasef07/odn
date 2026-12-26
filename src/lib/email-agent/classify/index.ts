@@ -5,7 +5,6 @@ import {
   ADDS_NOTHING_QUESTION,
   EMPTY_REPLY_QUESTIONS,
   EMERGENCY_QUESTION,
-  STATES_REFUND_REASON_QUESTION,
   INTENT_QUESTION,
   KNOWLEDGE_QUESTION,
   decisionState,
@@ -71,18 +70,6 @@ export async function judgeEmptyReply(
     )
   )
   return Math.max(...answers.map((answer) => answer.noul))
-}
-
-export async function judgeRefundReason(
-  input: ClassifyInput,
-  opts?: { model?: DecisionModel }
-): Promise<number> {
-  const answer = await decideNoul(
-    opts?.model ?? DEFAULT_DECISION_MODEL,
-    decisionState(input),
-    STATES_REFUND_REASON_QUESTION
-  )
-  return answer.noul
 }
 
 export async function judgeAddsNothing(

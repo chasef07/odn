@@ -180,10 +180,10 @@ describe('pickOrder', () => {
     expect(picked).toBe(index === null ? null : orders[index])
   })
 
-  it('picks nothing when two rungs point at different orders, the order when they agree', () => {
+  it('trusts the one order in the state the email answers over the newest one', () => {
     const newMaybe = order('eeeeeee1', { status: 'MAYBE', createdAt: hoursBefore(100) })
     const fresh = order('eeeeeee2', { createdAt: hoursBefore(2) })
-    expect(pickOrder([fresh, newMaybe], EMAIL, 'maybe_reply')).toBeNull()
+    expect(pickOrder([fresh, newMaybe], EMAIL, 'maybe_reply')).toBe(newMaybe)
     const both = order('eeeeeee3', {
       status: 'MAYBE',
       createdAt: hoursBefore(0.5),
@@ -192,6 +192,24 @@ describe('pickOrder', () => {
     })
     const email = { ...EMAIL, bodyText: 'December 21' }
     expect(pickOrder([both, OLD], email, 'maybe_reply')).toBe(both)
+  })
+
+  it('trusts the days the patient names over the newest order', () => {
+    const fresh = order('eeeeeee2', { createdAt: hoursBefore(2) })
+    const dated = order('eeeeeee4', {
+      createdAt: hoursBefore(200),
+      firstDayOff: new Date('2026-10-05T00:00:00.000Z'),
+      lastDayOff: new Date('2026-10-06T00:00:00.000Z'),
+    })
+    const email = { ...EMAIL, bodyText: 'My October 5 note' }
+    expect(pickOrder([fresh, dated], email, 'dates_wrong')).toBe(dated)
+  })
+
+  it('uses the only order that was not denied, except for a refund', () => {
+    const live = order('eeeeeee5', { createdAt: hoursBefore(300) })
+    const denied = order('eeeeeee6', { status: 'DENIED', createdAt: hoursBefore(299.5) })
+    expect(pickOrder([denied, live], EMAIL, 'dates_wrong')).toBe(live)
+    expect(pickOrder([denied, live], EMAIL, 'refund')).toBeNull()
   })
 })
 

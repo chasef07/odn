@@ -206,7 +206,7 @@ describe('sendTeamReply', () => {
       at: expect.any(Date),
       from: 'Jason (OnlineDoctorNote)',
       subject: 'Re: note',
-      body: 'Done.',
+      body: expect.stringMatching(/^Done\.\n\nThank you,\nThe OnlineDoctorNote\.com Team\n/),
       writtenBy: ADMIN,
     })
     expect(await sendTeamReply('case_1', ' ', 'Done.')).toEqual({

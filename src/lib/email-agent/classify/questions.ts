@@ -21,6 +21,8 @@ export const INTENT_TAGS = [
   'under_18',
   'employer_verification',
   'technical_issue',
+  'wrong_email',
+  'not_patient',
   'other',
 ] as const
 
@@ -43,7 +45,7 @@ export type SafetyVerdict = { emergency: number; model: string }
 
 export const INTENT_CRITERIA: Record<IntentTag, string> = {
   note_status:
-    'Asks where their note is, whether it has been reviewed or issued, says they did not receive it, or asks us to resend it or send a copy.',
+    'Asks where their own note is, when they will get the note they have already requested or paid for, how much longer it will take, whether it has been reviewed or issued, says they did not receive it, or asks us to resend it or send a copy.',
   issue_or_eval_date:
     'Asks about or asks to change the date the note was issued or the evaluation date printed on it, not the days the note excuses.',
   date_over_7_days:
@@ -60,17 +62,18 @@ export const INTENT_CRITERIA: Record<IntentTag, string> = {
   denied_followup:
     'Writes about a request we denied or said we cannot help with: asks why, disagrees or asks again, without asking for a refund or a specific change.',
   general_question:
-    'Asks a general question about our service, process, price, hours or what a note can include, not about a change to their own note.',
+    'Asks a general question about our service, process, price, payment methods, insurance, hours, what a note can include, or how long a note takes in general or will take once they submit the form; not about a change to their own note.',
   maybe_reply:
     'Answers our email that asked for more information about their request, giving the symptoms, dates or details the doctor asked for.',
   dates_wrong:
     'Says the days the note excuses are wrong and asks for a different first or last day, other than adding days because they are still sick.',
   extension:
     'Asks to extend the note to cover more days because they are still sick or recovering.',
-  diagnosis_change: 'Asks to add, show or change a diagnosis or medical condition on the note.',
+  diagnosis_change:
+    'Asks to add, show or change a diagnosis or medical condition on the note, without saying anyone rejected the note.',
   refund: 'Asks for their money back, a refund or a cancellation, or says they were charged twice.',
   employer_declined:
-    'Says their employer, school or another party rejected or did not accept the note.',
+    'Says their employer, school or another party rejected, denied or did not accept the note, whatever change to it they then ask for.',
   form: 'Asks the doctor to fill out, sign or complete a form, such as an Amazon form, FMLA, disability, insurance, employer or school form.',
   under_18:
     'Says the patient is under 18, or a parent or guardian writes about a note for their child.',
@@ -78,8 +81,12 @@ export const INTENT_CRITERIA: Record<IntentTag, string> = {
     'An employer, school or other third party asks us to confirm a note is genuine, or the patient asks how their employer can verify it.',
   technical_issue:
     'Reports a problem with the website, payment page, a link, an upload, or opening or downloading the note.',
+  wrong_email:
+    'Says the email address on their order is wrong or mistyped, or gives a different email address of their own to use instead.',
+  not_patient:
+    'Business mail or bulk mail that has nothing to do with a doctor note: someone selling or offering a service to us, advertising, marketing, a newsletter, or an automatic message from a bank, a delivery service, software or another company, such as a statement, a shipping update or a security alert.',
   other:
-    'Anything else: thanks, a receipt or invoice request, an unrelated message, or an email that fits none of the other options.',
+    'A person writing about their note, request or payment in a way that fits none of the other options, such as thanks or a receipt or invoice request.',
 }
 
 const THREAD_CONTEXT =
@@ -123,11 +130,6 @@ export const ACKNOWLEDGEMENT_QUESTION: NoulQuestion = {
 export const ADDS_NOTHING_QUESTION: NoulQuestion = {
   type: 'noul',
   instructions: `${THREAD_CONTEXT} Read only the patient's newest message, the last item in state.messages; earlier messages are context. Does the newest message only ask where their existing request stands (for example "Any update on this?", "..?", "Hello?", "Still waiting"), with no other question, complaint, deadline, request or new information?`,
-}
-
-export const STATES_REFUND_REASON_QUESTION: NoulQuestion = {
-  type: 'noul',
-  instructions: `${THREAD_CONTEXT} The patient asks for a refund. Do the patient's own messages say why they want it, for example that they no longer need the note, that their request was denied, or that they were charged twice? Answer no when they only ask for a refund, such as "I want a refund", without giving a reason.`,
 }
 
 export const DATE_TAGS = [

@@ -4,7 +4,8 @@ import { formatDateOnly, instantOf, todayET } from '@/lib/dates'
 import type { IntentTag } from '@/lib/email-agent/classify'
 import { maybeOnlyUpdatesPatient, maybeQuestionText } from '@/lib/maybe-reasons'
 import type { PatientSnapshot } from '@/db/patient-snapshot'
-import { isTeamSender } from '../senders'
+import { PATIENT_WROTE_AGAIN_REASON } from '@/db/support-case-lifecycle'
+import { hasSent } from '../communicate'
 import type { NoteStatusExtraction } from '../extract'
 import { renderTemplate, type Reply } from '../templates'
 import type { ActionRecord, InboundEmail, Mode, WorkflowDeps, WorkflowResult } from '../types'
@@ -111,17 +112,42 @@ async function answerStatus(
 ): Promise<WorkflowResult> {
   switch (submission.status) {
     case SubmissionStatus.APPROVED: {
-      const waiting = openItem(email.snapshot)
-      if (waiting) return toJason(`not resending the note: ${waiting}`)
+      if (requestOpen(email.snapshot)) return replyOnly('still_reviewing')
       return resend(submission, deps, mode)
     }
     case SubmissionStatus.PENDING_REVIEW:
-      return replyOnly('awaiting_review')
+      return answerWhileReviewing(email, submission, deps)
     case SubmissionStatus.MAYBE:
-      return repeatMaybeQuestion(submission)
+      return maybeOnlyUpdatesPatient(submission.maybeReason)
+        ? answerWhileReviewing(email, submission, deps)
+        : repeatMaybeQuestion(submission)
     case SubmissionStatus.DENIED:
     case SubmissionStatus.MANUAL:
       return toJason(`submission ${submission.status}`)
+  }
+}
+
+export const ADDS_NOTHING_THRESHOLD = 0.8
+
+export async function answerWhileReviewing(
+  email: InboundEmail,
+  submission: EmailAgentSubmission,
+  deps: WorkflowDeps
+): Promise<WorkflowResult> {
+  if (submission.status === SubmissionStatus.PENDING_REVIEW && !hasSent(email, 'awaiting_review')) {
+    return replyOnly('awaiting_review')
+  }
+  if (!hasSent(email, 'still_reviewing')) return replyOnly('still_reviewing')
+  if ((await deps.addsNothing(email)) >= ADDS_NOTHING_THRESHOLD) return replyOnly('still_reviewing')
+  return {
+    ...replyOnly('queued_while_reviewing'),
+    queue: {
+      kind: 'REVIEW',
+      submissionId: submission.id,
+      proposed: {},
+      summary: email.subject.trim() === '' ? '(no subject)' : email.subject.trim(),
+      reason: PATIENT_WROTE_AGAIN_REASON,
+    },
   }
 }
 
@@ -205,14 +231,8 @@ async function resend(
   }
 }
 
-export function openItem(snapshot: PatientSnapshot | undefined): string | null {
-  for (const found of snapshot?.openCases ?? []) {
-    const [request] = found.openRequests
-    if (request) return `open ${request.kind} request: ${request.summary}`
-    const [newest] = found.lastReplies
-    if (newest && isTeamSender(newest.from)) return `a team member (${newest.from}) replied last`
-  }
-  return null
+function requestOpen(snapshot: PatientSnapshot | undefined): boolean {
+  return (snapshot?.openCases ?? []).some((found) => found.openRequests.length > 0)
 }
 
 export function repeatMaybeQuestion(submission: EmailAgentSubmission): WorkflowResult {

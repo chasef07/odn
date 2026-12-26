@@ -22,18 +22,24 @@ export const EMPLOYER_NEXT_STEPS = [
   'refund',
 ] as const
 
+export const REFUND_REQUESTS = ['asks', 'insists', 'not_asking'] as const
+
+export const DATE_CHANGES = ['correction', 'more_time'] as const
+
 const DAYS_TO_CHANGE = ['first', 'last', 'both'] as const
 
 export type RequestDetails = {
   extensionReason: string | null
   symptomsContinue: boolean | null
   dayToChange: (typeof DAYS_TO_CHANGE)[number] | null
+  dateChange: (typeof DATE_CHANGES)[number] | null
   firstDay: DateOnly | null
   lastDay: DateOnly | null
   aboutIssueDate: boolean | null
   diagnosis: string | null
   diagnosisAuthorized: boolean | null
   authorizationQuote: string | null
+  refundRequest: (typeof REFUND_REQUESTS)[number] | null
   refundReason: RefundReason | null
   refundDetails: string | null
   maybeAnswerSummary: string | null
@@ -48,12 +54,14 @@ export const NO_DETAILS: RequestDetails = {
   extensionReason: null,
   symptomsContinue: null,
   dayToChange: null,
+  dateChange: null,
   firstDay: null,
   lastDay: null,
   aboutIssueDate: null,
   diagnosis: null,
   diagnosisAuthorized: null,
   authorizationQuote: null,
+  refundRequest: null,
   refundReason: null,
   refundDetails: null,
   maybeAnswerSummary: null,
@@ -72,7 +80,7 @@ const requestSchema = z.object({
     .boolean()
     .nullable()
     .describe(
-      'true if the patient says their symptoms are continuing or they are still sick, false if they say they have recovered.'
+      'true if the patient says their symptoms are continuing, describes symptoms they have now, or says they are still sick or not better. false if they say they have recovered.'
     ),
   dayToChange: z
     .enum([...DAYS_TO_CHANGE, 'none'])
@@ -95,17 +103,11 @@ const requestSchema = z.object({
   authorizationQuote: text(
     'The exact words, copied from a patient message, in which the patient says they still want the diagnosis included.'
   ),
-  refundReason: z
-    .enum(['none', ...REFUND_REASONS])
-    .describe(
-      'none unless the patient\'s own words say why they want a refund; "I want a refund" with no reason is none. Otherwise why the patient asks for a refund or their money back: no_longer_needed (they do not need the note any more), denied_wants_changes (we denied the request and they want something changed), denied_wants_money_back (we denied the request and they want their money back), duplicate_charge (charged twice), not_accepted (their employer or school did not accept the note), other (another stated reason), or none (no refund asked, or no reason given).'
-    ),
-  refundDetails: text('Any detail the patient gives about the refund request, in one sentence.'),
   maybeAnswerSummary: text(
     'When the patient answers the question the doctor asked them in our earlier message, or gives the symptoms, dates or other details the doctor asked for, a short factual summary of their answer. null when the message gives no answer, for example when it only says they got our email.'
   ),
   employerFeedback: text(
-    'What the employer, school or other party said about why they did not accept the note.'
+    'What the employer, school or other party said about why they did not accept the note, or what they need instead. null when the patient only says that it was not accepted.'
   ),
   employerNextStep: z
     .enum([...EMPLOYER_NEXT_STEPS, 'none'])
@@ -121,14 +123,37 @@ const requestSchema = z.object({
 
 const daysSchema = z.object({
   firstDay: text(
-    'The first day the patient wants the note to excuse, as YYYY-MM-DD, including a first day their employer or school says the note must cover. null when they give no first day.'
+    'The first day the patient wants the note to excuse, as YYYY-MM-DD, including a first day their employer or school says the note must cover. The day symptoms began is not a first day off unless they ask to be excused from it. null when they give no first day.'
   ),
   lastDay: text(
-    'The last day the patient wants the note to excuse, as YYYY-MM-DD, including a last day their employer or school says the note must cover. null when they give no last day.'
+    'The last day the patient wants the note to excuse, as YYYY-MM-DD, including a last day their employer or school says the note must cover. When they want one single day, it is both the first and the last day. null when they give no last day.'
+  ),
+  dateChange: z
+    .enum(['none', ...DATE_CHANGES])
+    .describe(
+      'Why the days on the note should change. correction: the note does not show the days it should have, because the patient or we entered the wrong days, or because the days they were really out are different. more_time: the days on the note were right, and now the patient needs additional days, for example because they are still sick, got worse or have new symptoms. none: they do not ask to change the days, or do not say why.'
+    ),
+})
+
+const refundSchema = z.object({
+  refundRequest: z
+    .enum(['none', ...REFUND_REQUESTS])
+    .describe(
+      'Going by the newest message that speaks of a refund, a cancellation or money back: asks (they ask for one, even politely, as a question, or together with a complaint), insists (they ask for one and make clear they want only that and no help with the note, such as "just give me my money back" or "I do not want another note", or they ask again after we offered to help with the note), not_asking (they say they are not asking for one or no longer want one, or want one only if we cannot give them the note), none (no patient message speaks of one). A refund in our messages is not the patient asking.'
+    ),
+  refundReason: z
+    .enum(['none', ...REFUND_REASONS])
+    .describe(
+      'Why the patient wants the refund, from any of their messages: not_accepted (their employer or school did not accept or rejected the note), duplicate_charge (charged twice), denied_wants_changes (we denied the request and they want something changed), denied_wants_money_back (we denied the request and they want their money back), no_longer_needed (they do not need the note any more), other (any other reason, such as the note took too long, they had to work anyway, or it covers too few days), or none (they ask for a refund and give no reason, or ask for none).'
+    ),
+  refundDetails: text(
+    'The reason the patient gives for wanting the refund, in one sentence. null when they give no reason. Never only that they want a refund.'
   ),
 })
 
-type RawDetails = z.infer<typeof requestSchema> & z.infer<typeof daysSchema>
+type RawDetails = z.infer<typeof requestSchema> &
+  z.infer<typeof daysSchema> &
+  z.infer<typeof refundSchema>
 
 const INSTRUCTIONS = [
   'You read a support email thread between a patient and OnlineDoctorNote, a telehealth service that issues doctor notes. Messages marked PATIENT are from the patient; messages marked US are our replies. Earlier messages come first.',
@@ -143,11 +168,12 @@ export async function extractRequestDetails(email: InboundEmail): Promise<Reques
     temperature: 0,
     prompt: threadText(email),
   }
-  const [details, days] = await Promise.all([
+  const [details, days, refund] = await Promise.all([
     generateText({ ...request, output: Output.object({ schema: requestSchema }) }),
     generateText({ ...request, output: Output.object({ schema: daysSchema }) }),
+    generateText({ ...request, output: Output.object({ schema: refundSchema }) }),
   ])
-  return validateRequestDetails({ ...details.output, ...days.output }, email)
+  return validateRequestDetails({ ...details.output, ...days.output, ...refund.output }, email)
 }
 
 export function validateRequestDetails(raw: RawDetails, email: InboundEmail): RequestDetails {
@@ -155,12 +181,14 @@ export function validateRequestDetails(raw: RawDetails, email: InboundEmail): Re
     extensionReason: nonEmpty(raw.extensionReason),
     symptomsContinue: raw.symptomsContinue,
     dayToChange: oneOf(DAYS_TO_CHANGE, raw.dayToChange),
+    dateChange: oneOf(DATE_CHANGES, raw.dateChange),
     firstDay: day(raw.firstDay),
     lastDay: day(raw.lastDay),
     aboutIssueDate: raw.aboutIssueDate,
     diagnosis: nonEmpty(raw.diagnosis),
     diagnosisAuthorized: raw.diagnosisAuthorized,
     authorizationQuote: patientWrote(raw.authorizationQuote, email),
+    refundRequest: oneOf(REFUND_REQUESTS, raw.refundRequest),
     refundReason: oneOf(REFUND_REASONS, raw.refundReason),
     refundDetails: nonEmpty(raw.refundDetails),
     maybeAnswerSummary: nonEmpty(raw.maybeAnswerSummary),

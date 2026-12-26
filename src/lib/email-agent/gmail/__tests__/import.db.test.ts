@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { withSignOff } from '../../templates'
 import { createVerifiedUser } from '@/db/auth'
 import { setAgentPause } from '@/db/email-agent-pause'
 import { claimGmailSend, listCaseGmailSends } from '@/db/gmail-sends'
@@ -113,7 +114,7 @@ const models = {
   emptyReply: vi.fn(async () => 0.1),
   acknowledgesOnly: vi.fn(async () => 0.1),
   addsNothing: vi.fn(async () => 0.9),
-  statesRefundReason: vi.fn(async () => 0.9),
+  extractEmailChange: vi.fn(async () => ({ correctEmail: null, wrongEmail: null })),
   judgeKnowledge: vi.fn(async () => 0.1),
   answerFromKnowledge: vi.fn(async () => {
     throw new Error('not used')
@@ -297,7 +298,7 @@ describe('importPendingEmails', () => {
     expect(JSON.stringify(models.classifyIntent.mock.calls[1])).toContain(
       'has my note been reviewed yet'
     )
-    expect(gmail.sent).toHaveLength(1)
+    expect(gmail.sent).toHaveLength(2)
   })
 
   it('hands an unauthenticated sender to the team without running the agent', async () => {
@@ -605,7 +606,9 @@ describe('mailTeamReply', () => {
     writtenBy: 'doctor@example.com',
   }
 
-  it('sends a team reply from Gmail, closes the case and sends nothing more', async () => {
+  const signed = withSignOff(reply.body)
+
+  it('sends a team reply from Gmail with the sign-off, closes the case and sends nothing more', async () => {
     models.classifyIntent.mockResolvedValueOnce(UNSURE)
     await receive(email('m1'))
     await importPendingEmails(deps)
@@ -617,12 +620,12 @@ describe('mailTeamReply', () => {
       ok: false,
       error: 'Not sent: the case is closed',
     })
-    expect(gmail.sent.filter((sent) => sent.body === 'Sending it now.')).toHaveLength(1)
+    expect(gmail.sent.filter((sent) => sent.body === signed)).toHaveLength(1)
     expect(gmail.sent.at(-1)).toMatchObject({
       from: `Jason (OnlineDoctorNote) <${MAILBOX}>`,
-      body: 'Sending it now.',
+      body: signed,
     })
-    expect((await listCaseMessages(caseId)).at(-1)).toMatchObject({ body: 'Sending it now.' })
+    expect((await listCaseMessages(caseId)).at(-1)).toMatchObject({ body: signed })
   })
 
   it('records the reply without Gmail on a case that did not come from Gmail', async () => {
@@ -639,6 +642,6 @@ describe('mailTeamReply', () => {
 
     expect(result).toEqual({ ok: true })
     expect(gmail.sent).toEqual([])
-    expect((await listCaseMessages(opened.id)).map((m) => m.body)).toEqual(['Sending it now.'])
+    expect((await listCaseMessages(opened.id)).map((m) => m.body)).toEqual([signed])
   })
 })

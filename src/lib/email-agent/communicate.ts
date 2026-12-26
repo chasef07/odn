@@ -75,8 +75,9 @@ export function communicate(email: InboundEmail, decided: Sending, waiting: Wait
     return send
   }
   const status = STATUS_REPLIES.includes(reply.templateId)
-  if (status ? !sentRecently(email) : !hasReply(email, reply)) return send
-  if (status && waiting === 'doctor') return { reply: null, toJason: null, quiet: true }
+  const same = waiting === 'doctor' ? STATUS_REPLIES : [reply.templateId]
+  if (status ? !sentRecently(email, same) : !hasReply(email, reply)) return send
+  if (status) return { reply: null, toJason: null, quiet: true }
   const reason = `would send ${reply.templateId}, which the patient already has`
   return { reply: null, toJason: { reason }, quiet: false }
 }

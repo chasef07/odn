@@ -102,7 +102,6 @@ type Turn = {
 type World = {
   rows?: Partial<Record<SubmissionQuery['by'], EmailAgentSubmission[]>>
   requests?: CaseRequest[]
-  statesRefundReason?: number
 }
 
 function deps(tag: QueueTag, turn: Turn, world: World) {
@@ -118,7 +117,6 @@ function deps(tag: QueueTag, turn: Turn, world: World) {
     now: vi.fn(() => at(NOW)),
     extractReplyDetails: vi.fn(async () => ({ followUp: null })),
     ...knowledgeFakes(),
-    statesRefundReason: vi.fn(async () => world.statesRefundReason ?? 0.9),
     emptyReply: vi.fn(async () => turn.empty ?? 0.1),
     acknowledgesOnly: vi.fn(async () => 0.1),
     addsNothing: vi.fn(async () => 0.9),
@@ -218,7 +216,8 @@ describe('extension', () => {
         dayToChange: 'last',
         lastDay: '2026-12-10',
       },
-      summary: 'Extend the note: last day 2026-12-10',
+      summary:
+        'Extend the note from 2026-12-01 through 2026-12-03 (3 days) to 2026-12-01 through 2026-12-10 (10 days), 7 days longer',
       reason: 'patient asked to extend the note',
     })
   })
@@ -352,7 +351,8 @@ describe('dates_wrong', () => {
       kind: 'DATES',
       submissionId: SUBMISSION_ID,
       proposed: { firstDay: '2026-12-02', lastDay: '2026-12-04' },
-      summary: 'Change the dates to 2026-12-02 through 2026-12-04',
+      summary:
+        'Change the dates from 2026-12-01 through 2026-12-03 (3 days) to 2026-12-02 through 2026-12-04 (3 days)',
       reason: 'patient says the dates on the note are wrong',
     })
     expect(outcomes[2].reply?.text).toContain('your original note is voided')
@@ -418,17 +418,13 @@ describe('diagnosis_change', () => {
 
 describe('refund', () => {
   it('asks the reason, says a refund voids the note, then hands a double charge to the team without promising a refund', async () => {
-    const outcomes = await converse(
-      'refund',
-      [
-        { body: 'I want a refund.' },
-        {
-          body: 'I was charged twice.',
-          details: { refundReason: 'duplicate_charge', refundDetails: 'two charges on Dec 1' },
-        },
-      ],
-      { statesRefundReason: 0.1 }
-    )
+    const outcomes = await converse('refund', [
+      { body: 'I want a refund.' },
+      {
+        body: 'I was charged twice.',
+        details: { refundReason: 'duplicate_charge', refundDetails: 'two charges on Dec 1' },
+      },
+    ])
     asks(outcomes[0], 'ask_refund_reason')
     expect(outcomes[0].reply?.text).toContain('If we issue your refund this will void the note')
     expect(queued(outcomes[1], 'queued_refund_duplicate')).toEqual({
@@ -457,48 +453,20 @@ describe('refund', () => {
     }
   })
 
-  it('uses the refund-reason judge unless the request is denied or answering our question', async () => {
-    const [below] = await converse(
-      'refund',
-      [{ body: 'I want a refund.', details: { refundReason: 'no_longer_needed' } }],
-      { statesRefundReason: 0.49 }
-    )
-    asks(below, 'ask_refund_reason')
-
-    const [atThreshold] = await converse(
-      'refund',
-      [{ body: 'I was charged twice.', details: { refundReason: 'duplicate_charge' } }],
-      { statesRefundReason: 0.5 }
-    )
-    expect(queued(atThreshold, 'queued_refund_duplicate')?.kind).toBe('REVIEW')
-
+  it('keeps the reason the patient gave, whatever the order says', async () => {
+    const [stated] = await converse('refund', [
+      { body: 'I do not need it now.', details: { refundReason: 'no_longer_needed' } },
+    ])
+    expect(queued(stated, 'queued_refund')?.proposed).toMatchObject({ reason: 'no_longer_needed' })
     const [denied] = await converse(
       'refund',
       [{ body: 'Denied, money back.', details: { refundReason: 'denied_wants_money_back' } }],
-      { rows: { email: [submission({ status: 'DENIED' })] }, statesRefundReason: 0.1 }
+      { rows: { email: [submission({ status: 'DENIED' })] } }
     )
     expect(queued(denied, 'queued_refund')?.proposed).toEqual({
       reason: 'denied_wants_money_back',
       details: null,
     })
-
-    const [notDenied] = await converse(
-      'refund',
-      [{ body: 'Money back.', details: { refundReason: 'denied_wants_money_back' } }],
-      { statesRefundReason: 0.1 }
-    )
-    asks(notDenied, 'ask_refund_reason')
-
-    const afterAsk = await converse(
-      'refund',
-      [
-        { body: 'I want a refund.' },
-        { body: 'Went back to work early.', details: { refundReason: 'no_longer_needed' } },
-      ],
-      { statesRefundReason: 0.1 }
-    )
-    asks(afterAsk[0], 'ask_refund_reason')
-    expect(queued(afterAsk[1], 'queued_refund')?.kind).toBe('REFUND')
   })
 })
 
@@ -563,7 +531,7 @@ describe('maybe_reply', () => {
       [
         {
           body: 'I do not want to answer that, please just refund me.',
-          details: { maybeAnswerSummary: 'Patient declines to answer.' },
+          details: { refundRequest: 'asks', maybeAnswerSummary: 'Patient declines to answer.' },
         },
       ],
       { rows: { email: [maybe] } }
@@ -783,58 +751,32 @@ describe('employer_declined', () => {
     })
   })
 
-  it('asks what the employer said, then confirms the void, then queues the refund for the doctor', async () => {
+  it('asks what the employer said, then queues the refund the patient still wants', async () => {
     const outcomes = await converse('employer_declined', [
       { body: 'Work did not accept it.' },
-      { body: 'I just want my money back.', details: { employerNextStep: 'refund' } },
-      { body: 'Yes, please go ahead.', details: { employerNextStep: 'refund' } },
+      { body: 'Please refund me.', details: { refundRequest: 'asks', employerNextStep: 'refund' } },
     ])
     expect(outcomes[0].reply?.templateId).toBe('employer_feedback')
-    asks(outcomes[1], 'refund_confirm_void')
-    expect(queued(outcomes[2], 'queued_refund')).toMatchObject({
+    expect(queued(outcomes[1], 'queued_refund')).toMatchObject({
       kind: 'REFUND',
       proposed: { reason: 'not_accepted' },
       summary: 'Refund request: their employer or school did not accept the note',
     })
+    expect(outcomes[1].reply?.text).toContain('if a refund is made, your note is voided')
   })
 
-  it('hands a reply that does not confirm the void to Jason instead of queueing the refund', async () => {
+  it('hands it to Jason when the patient takes the refund request back', async () => {
     const outcomes = await converse('employer_declined', [
       {
-        body: 'Work did not accept it. I just want my money back.',
-        details: { employerNextStep: 'refund', employerFeedback: 'no reason given' },
+        body: 'Work did not accept it, they gave no reason. Refund please.',
+        details: { refundRequest: 'asks', employerFeedback: 'no reason given' },
       },
-      {
-        body: "No, I'll keep the note then.",
-        details: { employerNextStep: 'refund', employerFeedback: 'no reason given' },
-      },
+      { body: "No, I'll keep the note then.", details: { refundRequest: 'not_asking' } },
     ])
-    asks(outcomes[0], 'refund_confirm_void')
-    expect(outcomes[1].toJason).toEqual({ reason: 'refund not confirmed' })
-    expect(outcomes[1].queue?.kind).toBe('REVIEW')
-  })
-
-  it('asks what they said when the patient wants a refund without saying why the note was refused', async () => {
-    const [outcome] = await converse('employer_declined', [
-      {
-        body: 'My job did not accept the note. I need a refund.',
-        details: { employerNextStep: 'refund' },
-      },
-    ])
-    asks(outcome, 'employer_feedback')
-  })
-
-  it('confirms the void straight away when the patient says why the note was refused', async () => {
-    const [outcome] = await converse('employer_declined', [
-      {
-        body: 'My job did not accept the note because they need a note from a local clinic. I want a refund.',
-        details: {
-          employerNextStep: 'refund',
-          employerFeedback: 'they need a note from a local clinic',
-        },
-      },
-    ])
-    asks(outcome, 'refund_confirm_void')
+    asks(outcomes[0], 'offer_note_help')
+    expect(queued(outcomes[1], 'queued_review')?.reason).toBe(
+      'patient no longer asks for the refund'
+    )
   })
 })
 
@@ -1096,7 +1038,7 @@ describe("the note's current dates", () => {
     expect(outcome.reply?.slots).toEqual({ which: 'end' })
   })
 
-  it('asks which day changes when both new dates differ and no day is named', async () => {
+  it('changes both days when both new dates differ and no day is named', async () => {
     const [outcome] = await converse('extension', [
       {
         body: 'Dec 2 to Dec 5',
@@ -1108,7 +1050,7 @@ describe("the note's current dates", () => {
         },
       },
     ])
-    asks(outcome, 'ask_extension_day')
+    expect(queued(outcome, 'queued_extension')?.proposed).toMatchObject({ dayToChange: 'both' })
   })
 
   it('reads an unchanged first day plus a later last day as a last-day change', async () => {
@@ -1171,32 +1113,30 @@ describe('every queue tag', () => {
 })
 
 describe('asking', () => {
-  it('hands the case to Jason as REVIEW instead of asking the same question twice', async () => {
-    const outcomes = await converse(
-      'refund',
-      [
-        { body: 'Refund.', details: { refundDetails: 'unhappy' } },
-        { body: 'Refund!', details: { refundDetails: 'unhappy' } },
-      ],
-      { statesRefundReason: 0.1 }
-    )
+  it('asks for the refund reason once, then queues it', async () => {
+    const outcomes = await converse('refund', [{ body: 'Refund.' }, { body: 'Refund!' }])
     asks(outcomes[0], 'ask_refund_reason')
+    expect(queued(outcomes[1], 'queued_refund')?.proposed).toEqual({
+      reason: 'other',
+      details: null,
+    })
+  })
+
+  it('hands the case to Jason as REVIEW instead of asking the same question twice', async () => {
+    const outcomes = await converse('dates_wrong', [{ body: 'Wrong dates.' }, { body: 'Hello?' }])
+    asks(outcomes[0], 'ask_correct_dates')
     expect(queued(outcomes[1], 'queued_review')).toMatchObject({
       kind: 'REVIEW',
-      proposed: { refundDetails: 'unhappy' },
-      reason: 'already asked ask_refund_reason and the answer is still missing',
+      reason: 'already asked ask_correct_dates and the answer is still missing',
     })
   })
 
   it('queues the refund without asking when the thread already says why', async () => {
-    const [stated] = await converse('refund', [{ body: 'My boss rejected it, refund please.' }])
-    expect(queued(stated, 'queued_refund')?.proposed).toEqual({ reason: 'other', details: null })
-
-    const maybe = { rows: { email: [submission({ status: 'MAYBE' })] }, statesRefundReason: 0.1 }
+    const maybe = { rows: { email: [submission({ status: 'MAYBE' })] } }
     const [offered] = await converse('refund', [{ body: 'Just refund me.' }], maybe)
     expect(queued(offered, 'queued_refund')?.proposed).toMatchObject({ reason: 'other' })
 
-    const denied = { rows: { email: [submission({ status: 'DENIED' })] }, statesRefundReason: 0.1 }
+    const denied = { rows: { email: [submission({ status: 'DENIED' })] } }
     const [afterDenial] = await converse('refund', [{ body: 'Refund.' }], denied)
     expect(queued(afterDenial, 'queued_refund')?.proposed).toMatchObject({
       reason: 'denied_wants_money_back',
@@ -1214,8 +1154,7 @@ describe('asking', () => {
       lastSystemEmail: null,
       history: [{ from: 'team', text: 'We can refund you if you prefer.', sentAt: NOW }],
     }
-    const world = { statesRefundReason: 0.1 }
-    const outcome = await processEmail(email, deps('refund', { body: email.bodyText }, world), {
+    const outcome = await processEmail(email, deps('refund', { body: email.bodyText }, {}), {
       mode: 'dry-run',
       gate: GATE,
     })

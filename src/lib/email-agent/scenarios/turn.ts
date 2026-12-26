@@ -18,13 +18,15 @@ export const WORKFLOW_TAGS: readonly IntentTag[] = [
   ...REISSUE_TAGS,
   ...REPLY_ONLY_TAGS,
   ...QUEUE_TAGS,
+  'wrong_email',
+  'not_patient',
 ]
 
 export const PLAYGROUND_GATE: GateConfig = {
   thresholds: Object.fromEntries(INTENT_TAGS.map((tag) => [tag, 0.7])) as Record<IntentTag, number>,
   margin: 0.2,
   enabled: [...WORKFLOW_TAGS],
-  families: [DATE_TAGS],
+  families: [DATE_TAGS, ['refund', 'employer_declined']],
 }
 
 export const LIVE_SENDER_REFUSED =
@@ -41,7 +43,7 @@ export type ModelDeps = Pick<
   | 'emptyReply'
   | 'acknowledgesOnly'
   | 'addsNothing'
-  | 'statesRefundReason'
+  | 'extractEmailChange'
   | 'judgeKnowledge'
   | 'answerFromKnowledge'
   | 'clarify'
@@ -149,7 +151,7 @@ function timed(deps: WorkflowDeps, calls: ModelCall[]): WorkflowDeps {
     emptyReply: time('emptyReply', deps.emptyReply),
     acknowledgesOnly: time('acknowledgesOnly', deps.acknowledgesOnly),
     addsNothing: time('addsNothing', deps.addsNothing),
-    statesRefundReason: time('statesRefundReason', deps.statesRefundReason),
+    extractEmailChange: time('extractEmailChange', deps.extractEmailChange),
     judgeKnowledge: time('judgeKnowledge', deps.judgeKnowledge),
     answerFromKnowledge: time('answerFromKnowledge', deps.answerFromKnowledge),
     clarify: time('clarify', deps.clarify),

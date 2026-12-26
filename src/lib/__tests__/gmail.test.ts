@@ -211,8 +211,43 @@ describe('withoutQuotedReply', () => {
     expect(withoutQuotedReply(body)).toBe(kept)
   })
 
-  it('keeps the whole body when cutting would leave nothing', () => {
-    expect(withoutQuotedReply('> only quoted')).toBe('> only quoted')
+  it.each([
+    [
+      'Yahoo, with the quote on the same line',
+      'The 3rd please.\n \n \n  On Monday, December 14, 2026 at 09:00 AM EST, Support<hello@onlinedoctornote.com> wrote:   Please let us know if you prefer a refund.\n\nThank you',
+      'The 3rd please.',
+    ],
+    [
+      'Yahoo, after its own banner and mid-line',
+      '12/3/26     On Monday, December 14, 2026 at 09:00:40 AM PST, <hello@onlinedoctornote.com> wrote:  \n \n Do you prefer a refund?',
+      '12/3/26',
+    ],
+    [
+      'the Yahoo app banner',
+      'Thanks\n\nYahoo Mail: Search, Organize, Conquer \n \n  On Monday, December 14, 2026, 9:00 AM, Support <hello@onlinedoctornote.com> wrote: Hello',
+      'Thanks',
+    ],
+  ])('cuts the quote from %s', (_name, body, kept) => {
+    expect(withoutQuotedReply(body)).toBe(kept)
+  })
+
+  it('keeps what the patient says someone wrote', () => {
+    const body = 'On December 14, 2026 my manager wrote: this note is not valid. Can you help?'
+    expect(withoutQuotedReply(body)).toBe(body)
+  })
+
+  it.each([
+    'On Mon, Dec 14, 2026 at 9:00 AM Support <hello@onlinedoctornote.com> wrote:\n\n> Do you prefer a refund?',
+    'On Monday, December 14, 2026 at 09:00 AM EST, Support<hello@onlinedoctornote.com> wrote:   Do you prefer a refund?',
+    '> Do you prefer a refund?',
+  ])('leaves nothing of a reply that is only our quoted email', (body) => {
+    expect(withoutQuotedReply(body)).toBe('')
+  })
+
+  it("keeps a forward of someone else's email that has no words above it", () => {
+    const body =
+      'From: HR <hr@example.test>\nSent: Monday\nTo: Sam\n\nWe need the dates on the note.'
+    expect(withoutQuotedReply(body)).toBe(body)
   })
 })
 

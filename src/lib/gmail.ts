@@ -333,6 +333,10 @@ const OUTLOOK_FROM = /^(From|De): /
 const OUTLOOK_NEXT = /^(Sent|Date|Enviado|Fecha): /
 const OUTLOOK_RULE = /^_{8,}$/
 const HEADER_LINES = 6
+const QUOTED_TEXT_ON_HEADER_LINE =
+  /(?:^|\s)(?:On|El)\s[^\n<>]*\d[^\n<>]*<[^\s<>]+@[^\s<>]+>\s*(?:wrote|escribi[oó]):/i
+const YAHOO_BANNER = /^Yahoo Mail: Search, Organize, Conquer$/i
+const OUR_NAME = /online\s?doctor\s?note/i
 
 function headerStart(lines: string[], end: number): number {
   for (let start = end; start > end - HEADER_LINES && start >= 0; start -= 1) {
@@ -357,12 +361,23 @@ function quoteStart(lines: string[]): number {
   return -1
 }
 
+function withQuoteHeaderOnItsOwnLine(body: string): string {
+  const header = QUOTED_TEXT_ON_HEADER_LINE.exec(body)
+  if (!header) return body
+  const end = header.index + header[0].length
+  return `${body.slice(0, header.index)}\n${header[0].trim()}\n${body.slice(end)}`
+}
+
 export function withoutQuotedReply(body: string): string {
-  const lines = body.replace(/\r\n?/g, '\n').split('\n')
+  const lines = withQuoteHeaderOnItsOwnLine(body.replace(/\r\n?/g, '\n')).split('\n')
   const cut = quoteStart(lines.map((line) => line.trim()))
-  const kept = (cut === -1 ? lines : lines.slice(0, cut)).filter((line) => !line.startsWith('>'))
+  const kept = (cut === -1 ? lines : lines.slice(0, cut)).filter(
+    (line) => !line.startsWith('>') && !YAHOO_BANNER.test(line.trim())
+  )
   const text = kept.join('\n').trim()
-  return text === '' ? body.trim() : text
+  if (text !== '') return text
+  const quotesUs = cut === -1 || OUR_NAME.test(lines.slice(cut, cut + HEADER_LINES).join('\n'))
+  return quotesUs ? '' : body.trim()
 }
 
 function headerValue(value: string): string {
