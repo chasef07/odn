@@ -39,6 +39,21 @@ describe('parseMessage', () => {
     { name: 'List-Unsubscribe', value: '<mailto:u@example.com>' },
   ]
 
+  it('drops NUL bytes, which Postgres refuses and which would stop every later poll', () => {
+    const parsed = parseMessage({
+      id: 'msg_1',
+      threadId: 'thread_1',
+      internalDate: '1796467200000',
+      payload: {
+        mimeType: 'text/plain',
+        headers: [{ name: 'Subject', value: 'My\0 note' }],
+        body: { data: base64url('Hel\0lo') },
+      },
+    })
+
+    expect(parsed).toMatchObject({ subject: 'My note', bodyText: 'Hello' })
+  })
+
   it('reads the headers, the time Gmail received it and the plain text body', () => {
     const parsed = parseMessage({
       id: 'msg_1',
@@ -114,7 +129,7 @@ describe('parseMessage', () => {
 })
 
 describe('addedMessageIds', () => {
-  it('keeps inbox and sent messages and drops drafts and other labels', () => {
+  it('keeps inbox, spam and sent messages and drops drafts and other labels', () => {
     expect(
       addedMessageIds({
         historyId: '9',
@@ -122,6 +137,7 @@ describe('addedMessageIds', () => {
           {
             messagesAdded: [
               { message: { id: 'in', labelIds: ['INBOX', 'UNREAD'] } },
+              { message: { id: 'spam', labelIds: ['SPAM', 'UNREAD'] } },
               { message: { id: 'sent', labelIds: ['SENT'] } },
               { message: { id: 'draft', labelIds: ['DRAFT'] } },
               { message: { id: 'sent-draft', labelIds: ['SENT', 'DRAFT'] } },
@@ -132,7 +148,7 @@ describe('addedMessageIds', () => {
           {},
         ],
       })
-    ).toEqual(['in', 'sent'])
+    ).toEqual(['in', 'spam', 'sent'])
   })
 })
 
@@ -211,8 +227,82 @@ describe('withoutQuotedReply', () => {
     expect(withoutQuotedReply(body)).toBe(kept)
   })
 
-  it('keeps the whole body when cutting would leave nothing', () => {
-    expect(withoutQuotedReply('> only quoted')).toBe('> only quoted')
+  it.each([
+    [
+      'Yahoo, with the quote on the same line',
+      'The 3rd please.\n \n \n  On Monday, December 14, 2026 at 09:00 AM EST, Support<hello@onlinedoctornote.com> wrote:   Please let us know if you prefer a refund.\n\nThank you',
+      'The 3rd please.',
+    ],
+    [
+      'Yahoo, after its own banner and mid-line',
+      '12/3/26     On Monday, December 14, 2026 at 09:00:40 AM PST, <hello@onlinedoctornote.com> wrote:  \n \n Do you prefer a refund?',
+      '12/3/26',
+    ],
+    [
+      'the Yahoo app banner',
+      'Thanks\n\nYahoo Mail: Search, Organize, Conquer \n \n  On Monday, December 14, 2026, 9:00 AM, Support <hello@onlinedoctornote.com> wrote: Hello',
+      'Thanks',
+    ],
+  ])('cuts the quote from %s', (_name, body, kept) => {
+    expect(withoutQuotedReply(body)).toBe(kept)
+  })
+
+  it.each([
+    [
+      'a date first',
+      'On December 1 I was sick but the note says December 2, please fix it.',
+      '   On Monday, December 14, 2026 at 09:00 AM EST, Support <hello@onlinedoctornote.com> wrote:   What dates?',
+    ],
+    [
+      'a date later',
+      'I was out on December 1 and 2, not 3. Please fix it.',
+      '   On Monday, December 14, 2026 at 09:00 AM EST, Support <hello@onlinedoctornote.com> wrote:   What dates?',
+    ],
+    [
+      'a Spanish date first',
+      'El 3 de diciembre estuve enferma, no el 4.',
+      '  El lunes, 14 de diciembre de 2026, Support <hello@onlinedoctornote.com> escribió: Hola',
+    ],
+  ])('keeps the words before a header on the same line: %s', (_name, words, quote) => {
+    expect(withoutQuotedReply(words + quote)).toBe(words)
+  })
+
+  it('keeps an answer typed below the quote', () => {
+    const quote =
+      'On Mon, Dec 14, 2026 at 9:00 AM Support <hello@onlinedoctornote.com> wrote:\n> What are the correct dates?'
+    expect(withoutQuotedReply(`${quote}\n\nDecember 1 to December 4 please.`)).toBe(
+      'December 1 to December 4 please.'
+    )
+  })
+
+  it("keeps an employer's forwarded email about our note", () => {
+    const body =
+      'From: HR <hr@example.test>\nSent: Monday\nTo: Sam\nSubject: Your OnlineDoctorNote note\n\nWe cannot accept this note.'
+    expect(withoutQuotedReply(body)).toBe(body)
+  })
+
+  it('reads a very long line quickly', { timeout: 1000 }, () => {
+    const body = 'I was out on 12/01/2026 and need it. On 1 '.repeat(1000).trim()
+    expect(withoutQuotedReply(body)).toBe(body)
+  })
+
+  it('keeps what the patient says someone wrote', () => {
+    const body = 'On December 14, 2026 my manager wrote: this note is not valid. Can you help?'
+    expect(withoutQuotedReply(body)).toBe(body)
+  })
+
+  it.each([
+    'On Mon, Dec 14, 2026 at 9:00 AM Support <hello@onlinedoctornote.com> wrote:\n\n> Do you prefer a refund?',
+    'On Monday, December 14, 2026 at 09:00 AM EST, Support<hello@onlinedoctornote.com> wrote:   Do you prefer a refund?',
+    '> Do you prefer a refund?',
+  ])('leaves nothing of a reply that is only our quoted email', (body) => {
+    expect(withoutQuotedReply(body)).toBe('')
+  })
+
+  it("keeps a forward of someone else's email that has no words above it", () => {
+    const body =
+      'From: HR <hr@example.test>\nSent: Monday\nTo: Sam\n\nWe need the dates on the note.'
+    expect(withoutQuotedReply(body)).toBe(body)
   })
 })
 

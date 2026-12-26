@@ -184,6 +184,33 @@ describe('Customer support issues', () => {
     expect(rows[1].textContent).not.toContain('New message')
   })
 
+  it('puts emergencies first, oldest first, and marks only them', async () => {
+    const emergency = { kind: 'REVIEW', reason: 'emergency' } as const
+    db.listChangeRequests.mockImplementation(async (status: string) =>
+      status === 'PENDING'
+        ? [
+            request('dates', {}),
+            request('refund', { caseId: 'case_both', kind: 'REFUND' }),
+            request('again', { kind: 'REVIEW', reason: PATIENT_WROTE_AGAIN_REASON }),
+            request('first', { ...emergency, caseId: 'case_both' }),
+            request('second', emergency),
+          ]
+        : []
+    )
+
+    const rows = [...(await render()).querySelectorAll('tbody tr')]
+
+    expect(rows.map((row) => row.querySelector('a')?.getAttribute('href'))).toEqual(
+      ['first', 'second', 'again', 'dates'].map((id) => `/admin/changes/review?id=${id}`)
+    )
+    expect(rows.map((row) => row.querySelector('[data-emergency]') !== null)).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ])
+  })
+
   it('gives a case with several open requests one row, waiting since the oldest', async () => {
     db.listChangeRequests.mockImplementation(async (status: string) =>
       status === 'PENDING'

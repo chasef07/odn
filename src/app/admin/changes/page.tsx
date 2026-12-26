@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { listFlaggedCases, type FlaggedCase } from '@/db/agent-reply-flags'
 import { listChangeRequests, listDecidedChangeRequests } from '@/db/support-cases'
 import {
+  isEmergency,
   listCaseIssues,
   notesFor,
   writersFor,
@@ -155,9 +156,18 @@ function IssueTable({
         <tbody className="divide-y divide-gray-200">
           {cases.map(({ caseId, requests }) => {
             const writer = writers.get(caseId)
+            const emergency = requests.some(isEmergency)
             return (
-              <tr key={caseId} className="hover:bg-blue-50">
+              <tr key={caseId} className={emergency ? 'bg-red-50' : 'hover:bg-blue-50'}>
                 <td className="max-w-md px-4 py-4 text-sm">
+                  {emergency && (
+                    <span
+                      data-emergency
+                      className="mb-1 inline-block rounded bg-red-600 px-2 py-0.5 text-xs font-semibold text-white"
+                    >
+                      Emergency
+                    </span>
+                  )}
                   {requests.map((request) => (
                     <p key={request.id} className="font-medium first-letter:uppercase">
                       {request.kind === 'REVIEW'

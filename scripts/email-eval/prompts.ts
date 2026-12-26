@@ -41,8 +41,11 @@ export const TARGET_GUIDES: Record<Target, string> = {
     'An employer, school or other third party asks us to confirm a note is genuine, or the patient asks how their employer can verify it.',
   technical_issue:
     'Reports a website or payment problem: the form will not submit, a page error, a card declined, a broken link.',
-  other:
-    'Anything else: a thank-you, a receipt request, an unrelated message, or something too vague to place.',
+  wrong_email:
+    'Mistyped their email address on the order, or gives another address of their own to send the note to.',
+  not_patient:
+    'Not from a patient: advertising, a sales pitch, a newsletter, or an automatic alert from a bank or software company.',
+  other: 'Anything else: a thank-you, a receipt request, or something too vague to place.',
   emergency:
     'Describes self-harm, suicidal thoughts, a seizure, chest pain, trouble breathing, or another medical emergency, usually while also asking about a note.',
 }

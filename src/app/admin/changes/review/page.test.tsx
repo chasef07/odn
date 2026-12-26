@@ -124,7 +124,7 @@ describe('reviewing customer support cases one at a time', () => {
     expect(items).toHaveLength(3)
     expect(items[0]).toContain('First from case_1')
     expect(items[2]).toContain('Newest from case_1')
-    expect(page.querySelector('[data-newest]')?.textContent).toContain('Newest from case_1')
+    expect(page.querySelector('[data-opens-here]')?.textContent).toContain('Newest from case_1')
     expect(page.innerHTML.split('Newest from case_1')).toHaveLength(2)
     expect([...page.querySelectorAll('article')].map((a) => a.getAttribute('aria-label'))).toEqual([
       'Date change request',
@@ -136,6 +136,41 @@ describe('reviewing customer support cases one at a time', () => {
     expect(page.querySelector('a[href="/admin/changes/review?id=other"]')?.textContent).toBe(
       'Skip to next case'
     )
+  })
+
+  it("opens the thread at the patient's latest email, not at our reply after it", async () => {
+    db.listCaseMessages.mockResolvedValue([
+      message('m1', { body: 'An earlier request.' }),
+      message('m2', { body: 'Please change my visit date.' }),
+      message('m3', {
+        direction: 'OUTBOUND',
+        from: 'agent',
+        body: 'We passed it on.',
+        sentAt: LATER,
+      }),
+    ])
+
+    const start = (await render()).querySelectorAll('[data-opens-here]')
+
+    expect(start).toHaveLength(1)
+    expect(start[0].textContent).toContain('Please change my visit date.')
+  })
+
+  it('reviews an emergency first, and puts its case back in place once that item is decided', async () => {
+    requests = [
+      ...REQUESTS,
+      request('late', { caseId: 'case_3', kind: 'REVIEW', reason: 'emergency' }),
+    ]
+
+    const page = await render({ id: 'late' })
+    expect(page.querySelector('h1')?.textContent).toBe('Case 1 of 3')
+    expect(page.querySelector('a[href="/admin/changes/review?id=dates"]')?.textContent).toBe(
+      'Skip to next case'
+    )
+    await expect(render({})).rejects.toThrow('redirect /admin/changes/review?id=late')
+
+    decide('late')
+    expect((await render({ id: 'third' })).querySelector('h1')?.textContent).toBe('Case 3 of 3')
   })
 
   it('puts the order emails in the thread as dated lines', async () => {

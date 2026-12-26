@@ -25,9 +25,17 @@ async function ordersById(all: string[]): Promise<Map<string, Submission>> {
 }
 
 async function listSupportIssues(): Promise<ChangeRequest[]> {
-  const issues = await listChangeRequests('PENDING')
-  const isNew = (issue: ChangeRequest) => issue.reason === PATIENT_WROTE_AGAIN_REASON
-  return [...issues.filter(isNew), ...issues.filter((issue) => !isNew(issue))]
+  const issues = [...(await listChangeRequests('PENDING'))]
+  return issues.sort((a, b) => queueRank(a) - queueRank(b))
+}
+
+export function isEmergency(issue: Pick<ChangeRequest, 'kind' | 'reason'>): boolean {
+  return issue.kind === 'REVIEW' && issue.reason === 'emergency'
+}
+
+function queueRank(issue: ChangeRequest): number {
+  if (isEmergency(issue)) return 0
+  return issue.reason === PATIENT_WROTE_AGAIN_REASON ? 1 : 2
 }
 
 export type CaseIssues = { caseId: string; requests: ChangeRequest[] }

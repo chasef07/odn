@@ -48,6 +48,9 @@ export async function seedPlaygroundPatients(adminId: string): Promise<SeededPat
     for (let copy = 2; copy <= copies; copy++) {
       await seedOne(key, `${PLAYGROUND_PAYMENT_PREFIX}${key}_${copy}`, review)
     }
+    if ('deniedBefore' in fixture) {
+      await seedOne(key, `${PLAYGROUND_PAYMENT_PREFIX}${key}_denied`, review, 'DENIED')
+    }
     const submission = await seedOne(key, `${PLAYGROUND_PAYMENT_PREFIX}${key}`, review)
     seeded.push({
       key,
@@ -62,7 +65,8 @@ export async function seedPlaygroundPatients(adminId: string): Promise<SeededPat
 async function seedOne(
   key: PlaygroundPatientKey,
   paymentIntent: string,
-  review: { adminId: string; at: Instant }
+  review: { adminId: string; at: Instant },
+  status: SubmissionStatus = PLAYGROUND_PATIENTS[key].status
 ): Promise<Submission> {
   const fixture: PatientFixture = PLAYGROUND_PATIENTS[key]
   const previous = await findSubmissionIdForPaymentIntent(paymentIntent)
@@ -83,9 +87,9 @@ async function seedOne(
     lastDayOff: utcDateFromDateOnly(today),
     absenceReason: 'illness',
   })
-  if (fixture.status === SubmissionStatus.PENDING_REVIEW) return submission
+  if (status === SubmissionStatus.PENDING_REVIEW) return submission
 
-  if (fixture.status === SubmissionStatus.APPROVED) {
+  if (status === SubmissionStatus.APPROVED) {
     const allowed = await permit(submission.id, 'approve')
     if (!allowed.ok) throw new Error(`Cannot approve ${key}: ${allowed.refusal.reason}`)
     const approved = await transition(allowed.value, {
@@ -98,7 +102,7 @@ async function seedOne(
     return approved.value
   }
 
-  if (fixture.status === SubmissionStatus.MAYBE) {
+  if (status === SubmissionStatus.MAYBE) {
     const allowed = await permit(submission.id, 'maybe')
     if (!allowed.ok) throw new Error(`Cannot maybe ${key}: ${allowed.refusal.reason}`)
     const maybe = await transition(allowed.value, {

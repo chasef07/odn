@@ -176,6 +176,7 @@ function resending() {
       firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
       lastDayOff: new Date('2026-12-03T00:00:00.000Z'),
       denialReason: null,
+      stripeRefundId: null,
       state: 'CA',
       notePurpose: 'work',
       createdAt: instantOf(at('2026-12-01T15:00:00.000Z')),
@@ -663,6 +664,23 @@ describe('handleCaseMessage: live', () => {
           checkSafety: vi.fn(async () => ({ emergency: 0.99, model: 'm' })),
         }
         expect(await turn(deps)).toMatchObject({ draft: false, request: { reason: 'emergency' } })
+      })
+
+      it('passes on the refund inside an emergency when Jason asked something', async () => {
+        wrote('What are your symptoms?')
+        const deps = {
+          ...resending(),
+          checkSafety: vi.fn(async () => ({ emergency: 0.99, model: 'm' })),
+          extractRequest: vi.fn(async () => ({
+            ...NO_DETAILS,
+            refundRequest: 'asks' as const,
+            newestAsksRefund: true,
+          })),
+        }
+        expect(await turn(deps)).toMatchObject({
+          request: { reason: 'emergency' },
+          also: { kind: 'REFUND' },
+        })
       })
 
       it.each([

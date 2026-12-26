@@ -11,6 +11,7 @@ import {
   findCaseThread,
   findGmailHistoryId,
   findOpenEmailCaseId,
+  findSenderThreadCaseId,
   findSupportEmail,
   findThreadCaseId,
   finishClaimedEmail,
@@ -586,6 +587,35 @@ describe('findThreadCaseId', () => {
     await storeSupportEmail(newEmail({ gmailMessageId: 'msg_2', gmailThreadId: 'thread_m' }))
 
     expect(await findThreadCaseId('thread_m')).toBeNull()
+  })
+})
+
+describe('findSenderThreadCaseId', () => {
+  it("finds the sender's latest case on that thread, an open one first", async () => {
+    const at = (minute: number) => new Date(`2026-12-05T09:${minute}:00.000Z`)
+    const cases = [
+      await openCase('patient@example.test', at(10)),
+      await openCase('patient@example.test', at(30)),
+      await openCase('patient@example.test', at(20)),
+      await openCase('other@example.test', at(40)),
+    ]
+    for (const [index, { id }] of cases.entries()) {
+      await storeForCase(
+        newEmail({ gmailMessageId: `msg_${index}`, gmailThreadId: 'thread_m', receivedAt: at(50) }),
+        id
+      )
+    }
+    const elsewhere = await openCase('patient@example.test', at(45))
+    await storeForCase(
+      newEmail({ gmailMessageId: 'msg_9', gmailThreadId: 'thread_z' }),
+      elsewhere.id
+    )
+
+    expect(await findSenderThreadCaseId('thread_m', 'patient@example.test')).toBe(cases[1].id)
+    expect(await findSenderThreadCaseId('thread_m', 'nobody@example.test')).toBeNull()
+
+    await transitionCase('close', cases[1].id, { at: at(55) })
+    expect(await findSenderThreadCaseId('thread_m', 'patient@example.test')).toBe(cases[2].id)
   })
 })
 

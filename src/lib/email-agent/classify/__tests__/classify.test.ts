@@ -60,7 +60,7 @@ afterEach(() => {
 })
 
 describe('classifyIntent', () => {
-  it('asks one choice question over the 21 tags and returns the validated verdict', async () => {
+  it('asks one choice question over the 23 tags and returns the validated verdict', async () => {
     const probabilities = distribution('note_status', 0.8)
     fetchMock.mockResolvedValue(reply(200, choiceBody({ choice: 'note_status', probabilities })))
 
@@ -78,7 +78,7 @@ describe('classifyIntent', () => {
     const question = (body.questions as Record<string, { type: string; criteria: object }>).answer
     expect(question.type).toBe('choice')
     expect(Object.keys(question.criteria)).toEqual([...INTENT_TAGS])
-    expect(INTENT_TAGS).toHaveLength(21)
+    expect(INTENT_TAGS).toHaveLength(23)
   })
 
   it('sends the model it is given', async () => {

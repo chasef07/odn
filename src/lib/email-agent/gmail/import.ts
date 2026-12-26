@@ -11,6 +11,7 @@ import {
   claimPendingEmails,
   finishClaimedEmail,
   findOpenEmailCaseId,
+  findSenderThreadCaseId,
   findThreadCaseId,
   linkClaimedEmail,
   listStaleClaims,
@@ -22,8 +23,10 @@ import {
   SUPPORT_EMAIL_STATUS,
   SUPPORT_MESSAGE_DIRECTION,
   type SupportCaseMessage,
+  type DmarcVerdict,
   type SupportEmailMessage,
 } from '@/db/types'
+import { forwardedEmail, isClinicAddress, type ForwardedEmail } from '@/lib/clinic-forward'
 import { noiseReason, type NoiseReason } from '@/lib/email-noise'
 import {
   dmarcVerdict,
@@ -34,6 +37,7 @@ import {
 } from '@/lib/gmail'
 import { logger } from '@/lib/logger'
 import { handleCaseMessage, type CaseRefusal } from '../cases'
+import { EMERGENCY_THRESHOLD } from '../pipeline'
 import { PLAYGROUND_GATE } from '../scenarios/turn'
 import type { WorkflowDeps } from '../types'
 import { acknowledgeHandOff } from './acknowledge'
@@ -43,8 +47,28 @@ export const MAX_ATTEMPTS = 3
 export const IMPORT_BATCH = 10
 export const STALE_CLAIM_MS = 10 * 60_000
 
+export const FORWARD_UNREADABLE =
+  "forwarded by Platinum Health and the patient's address could not be read; a reply on this case goes to Platinum Health, not to the patient"
+
+const UNCHECKED = 'The emergency check failed, so read this one first'
+
 export type StoreResult =
   { stored: true } | { stored: false; reason: 'duplicate' | 'own-send' | NoiseReason }
+
+function asReceived(email: GmailEmail): ForwardedEmail {
+  return {
+    fromAddress: email.fromAddress,
+    fromHeader: email.headers.from ?? email.fromAddress,
+    subject: email.subject,
+    bodyText: withoutQuotedReply(email.bodyText),
+  }
+}
+
+function patientEmail(email: GmailEmail, dmarc: DmarcVerdict): ForwardedEmail {
+  if (!isClinicAddress(email.fromAddress)) return asReceived(email)
+  const forwarded = dmarc === 'pass' ? forwardedEmail(email) : null
+  return forwarded ?? { ...asReceived(email), bodyText: email.bodyText }
+}
 
 export async function storeGmailEmail(
   email: GmailEmail,
@@ -59,23 +83,23 @@ export async function storeGmailEmail(
   ) {
     return { stored: false, reason: 'own-send' }
   }
+  const dmarc = dmarcVerdict(email.headers, email.fromAddress)
+  const written = team ? asReceived(email) : patientEmail(email, dmarc)
   if (!team) {
-    const reason = noiseReason(email)
+    const headers = isClinicAddress(email.fromAddress) ? {} : email.headers
+    const reason = noiseReason({ headers, fromAddress: written.fromAddress })
     if (reason) return { stored: false, reason }
   }
   const stored = await storeSupportEmail({
     gmailMessageId: email.id,
     gmailThreadId: email.threadId,
     kind: team ? 'TEAM' : 'PATIENT',
-    fromAddress: email.fromAddress,
-    fromHeader: email.headers.from ?? email.fromAddress,
+    ...written,
     toAddress: email.toAddress,
-    subject: email.subject,
-    bodyText: withoutQuotedReply(email.bodyText),
     rfcMessageId: email.headers['message-id'] ?? null,
     referencesHeader: email.headers.references ?? null,
     replyTo: email.headers['reply-to'] ?? null,
-    dmarc: dmarcVerdict(email.headers, email.fromAddress),
+    dmarc,
     receivedAt: email.receivedAt,
     status: importing ? SUPPORT_EMAIL_STATUS.PENDING : SUPPORT_EMAIL_STATUS.SKIPPED,
   })
@@ -204,11 +228,15 @@ async function importPatientEmail(
   row: SupportEmailMessage,
   deps: ImportDeps
 ): Promise<Imported | 'unfinished'> {
-  const known =
-    (await findThreadCaseId(row.gmailThreadId)) ?? (await findOpenEmailCaseId(row.fromAddress))
-  if (row.dmarc !== 'pass') {
-    return handedOff(await handOff(row, known, `unauthenticated sender: dmarc=${row.dmarc}`, deps))
+  if (isClinicAddress(row.fromAddress)) {
+    return handedOff(await handOffUnanswered(row, clinicReason(row), deps))
   }
+  if (row.dmarc !== 'pass') {
+    const known =
+      (await findThreadCaseId(row.gmailThreadId)) ?? (await findOpenEmailCaseId(row.fromAddress))
+    return handedOff(await handOff(row, known, unauthenticated(row), deps))
+  }
+  const { caseId: known } = await findCaseFor(row, deps)
   const caseId = known ?? (await openWithThreadHistory(row, deps))
   const result = await handleCaseMessage(
     caseId,
@@ -225,7 +253,7 @@ async function importPatientEmail(
     { mode: 'live', gate: PLAYGROUND_GATE, channel: 'EMAIL' }
   )
   if (!result.ok) {
-    return handedOff(await handOff(row, caseId, refusalText(result.refusal), deps))
+    return handedOff(await handOffUnanswered(row, refusalText(result.refusal), deps))
   }
   const recorded = result.recorded
   if (!recorded) throw new Error(`Gmail import of ${row.gmailMessageId} recorded no turn`)
@@ -314,11 +342,16 @@ function namingFailedCalls(deps: WorkflowDeps): WorkflowDeps {
     emptyReply: named('emptyReply', deps.emptyReply),
     acknowledgesOnly: named('acknowledgesOnly', deps.acknowledgesOnly),
     addsNothing: named('addsNothing', deps.addsNothing),
-    statesRefundReason: named('statesRefundReason', deps.statesRefundReason),
+    noteUnwanted: named('noteUnwanted', deps.noteUnwanted),
+    extractEmailChange: named('extractEmailChange', deps.extractEmailChange),
     judgeKnowledge: named('judgeKnowledge', deps.judgeKnowledge),
     answerFromKnowledge: named('answerFromKnowledge', deps.answerFromKnowledge),
     clarify: named('clarify', deps.clarify),
   }
+}
+
+function unauthenticated(row: SupportEmailMessage): string {
+  return `unauthenticated sender: dmarc=${row.dmarc}`
 }
 
 function refusalText(refusal: CaseRefusal): string {
@@ -342,12 +375,84 @@ function handedOff(found: HandedOff): Imported {
   }
 }
 
+type CaseFor = { caseId: string | null; stranger: boolean }
+
+async function findCaseFor(row: SupportEmailMessage, deps: ImportDeps): Promise<CaseFor> {
+  const latest = await findThreadCaseId(row.gmailThreadId)
+  const owner = latest ? (await findSupportCase(latest))?.patientEmail : null
+  if (latest && owner !== row.fromAddress) {
+    const own = await findSenderThreadCaseId(row.gmailThreadId, row.fromAddress)
+    if (!own && !hasClinicMail(await deps.gmail.getThread(row.gmailThreadId))) {
+      return { caseId: latest, stranger: true }
+    }
+    const ownIsOpen = own !== null && (await findSupportCase(own))?.status !== 'CLOSED'
+    const open = ownIsOpen ? own : await findOpenEmailCaseId(row.fromAddress)
+    return { caseId: open ?? own, stranger: false }
+  }
+  return { caseId: latest ?? (await findOpenEmailCaseId(row.fromAddress)), stranger: false }
+}
+
+async function findCaseToPark(row: SupportEmailMessage, deps: ImportDeps): Promise<CaseFor> {
+  if (row.caseId || (await findThreadCaseId(row.gmailThreadId)) === null) {
+    return { caseId: row.caseId, stranger: false }
+  }
+  try {
+    return await findCaseFor(row, deps)
+  } catch (error) {
+    logger.error(`Finding the case of parked email ${row.gmailMessageId} failed:`, error)
+    return { caseId: null, stranger: true }
+  }
+}
+
+function clinicReason(row: SupportEmailMessage): string {
+  return row.dmarc === 'pass' ? FORWARD_UNREADABLE : unauthenticated(row)
+}
+
+function hasClinicMail(thread: readonly GmailEmail[]): boolean {
+  return thread.some((email) => isClinicAddress(email.fromAddress))
+}
+
+type EmergencyCheck = 'emergency' | 'none' | 'failed'
+
+async function checkEmergency(row: SupportEmailMessage, deps: ImportDeps): Promise<EmergencyCheck> {
+  try {
+    const safety = await namingFailedCalls(deps.workflow).checkSafety({
+      messages: [
+        {
+          from: 'patient',
+          text: `Subject: ${row.subject}\n\n${row.bodyText}`,
+          sentAt: row.receivedAt.toISOString(),
+        },
+      ],
+      lastSystemEmail: null,
+    })
+    return safety.emergency >= EMERGENCY_THRESHOLD ? 'emergency' : 'none'
+  } catch (error) {
+    if (row.attempts < MAX_ATTEMPTS) throw error
+    logger.error(`The emergency check of ${row.gmailMessageId} failed:`, error)
+    return 'failed'
+  }
+}
+
+async function handOffUnanswered(
+  row: SupportEmailMessage,
+  reason: string,
+  deps: ImportDeps
+): Promise<HandedOff> {
+  const check = await checkEmergency(row, deps)
+  if (check === 'emergency') {
+    return { ...(await handOff(row, null, 'emergency', deps, 'takeOver', reason)), reason }
+  }
+  return handOff(row, null, reason, deps, 'takeOver', check === 'failed' ? UNCHECKED : undefined)
+}
+
 async function handOff(
   row: SupportEmailMessage,
   caseId: string | null,
   reason: string,
   deps: Pick<ImportDeps, 'now'>,
-  step: 'takeOver' | 'awaitDoctor' = 'takeOver'
+  step: 'takeOver' | 'awaitDoctor' = 'takeOver',
+  note?: string
 ): Promise<HandedOff> {
   const existing = caseId ? await findSupportCase(caseId) : null
   const recorded = await recordHandOff(
@@ -363,6 +468,7 @@ async function handOff(
         sentAt: row.receivedAt,
       },
       reason,
+      note,
       step,
     }
   )
@@ -370,18 +476,34 @@ async function handOff(
 }
 
 async function park(row: SupportEmailMessage, reason: string, deps: ImportDeps): Promise<boolean> {
-  const threadCaseId = row.caseId ?? (await findThreadCaseId(row.gmailThreadId))
-  const found = await handOff(row, threadCaseId, reason, deps, 'awaitDoctor')
+  const fromClinic = isClinicAddress(row.fromAddress)
+  const { caseId, stranger } = fromClinic
+    ? { caseId: null, stranger: true }
+    : await findCaseToPark(row, deps)
+  if (stranger) {
+    const last = { ...row, attempts: MAX_ATTEMPTS }
+    const why = fromClinic ? clinicReason(row) : reason
+    await finishParked(row, await handOffUnanswered(last, why, deps), reason)
+    return false
+  }
+  const found = await handOff(row, caseId, reason, deps, 'awaitDoctor')
+  await finishParked(row, found, reason)
+  const replyMayBeOut = row.caseMessageId !== null
+  if (replyMayBeOut) return false
+  return (await acknowledgeHandOff(row, found.caseId, null, deps)).sent
+}
+
+async function finishParked(
+  row: SupportEmailMessage,
+  found: HandedOff,
+  reason: string
+): Promise<void> {
   await finishClaimedEmail(row.id, {
     status: SUPPORT_EMAIL_STATUS.PARKED,
     caseId: found.caseId,
     caseMessageId: found.caseMessageId,
     lastError: reason,
   })
-  const replyMayBeOut = row.caseMessageId !== null
-  const anotherPatientsThread = threadCaseId !== null && threadCaseId !== found.caseId
-  if (replyMayBeOut || anotherPatientsThread) return false
-  return (await acknowledgeHandOff(row, found.caseId, null, deps)).sent
 }
 
 async function openWithThreadHistory(
@@ -389,6 +511,7 @@ async function openWithThreadHistory(
   deps: ImportDeps
 ): Promise<string | null> {
   const thread = await deps.gmail.getThread(row.gmailThreadId)
+  if (hasClinicMail(thread)) return null
   const earlier = thread.filter(
     (email) =>
       email.id !== row.gmailMessageId && email.receivedAt.getTime() <= row.receivedAt.getTime()

@@ -166,6 +166,7 @@ export async function handleCaseMessage(
         templateId: outcome.reply.templateId,
       },
       request: request && { ...request, proposed: asJson(request.proposed) },
+      also: outcome.also && { ...outcome.also, proposed: asJson(outcome.also.proposed) },
       step: request ? 'awaitDoctor' : caseStep(outcome, draft),
       draft,
       reopen: answered || outcome.patientCase.status !== 'CLOSED',
@@ -213,7 +214,7 @@ function answerToTeam(
   const { queue } = outcome
   if (queue && (queue.kind !== 'REVIEW' || outcome.toJason?.reason === 'emergency')) return queue
   return review(
-    subject,
+    queue?.summary ?? subject,
     queue ? { submissionId: queue.submissionId, proposed: queue.proposed } : order,
     PATIENT_ANSWERED_TEAM_REASON
   )

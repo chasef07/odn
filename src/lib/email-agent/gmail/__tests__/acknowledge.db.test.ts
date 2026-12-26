@@ -55,7 +55,8 @@ const models = {
   emptyReply: vi.fn(async () => 0.1),
   acknowledgesOnly: vi.fn(async () => 0.1),
   addsNothing: vi.fn(async () => 0.1),
-  statesRefundReason: vi.fn(async () => 0.9),
+  noteUnwanted: vi.fn(async () => 0.1),
+  extractEmailChange: vi.fn(async () => ({ correctEmail: null, wrongEmail: null })),
   judgeKnowledge: vi.fn(async () => 0.1),
   answerFromKnowledge: vi.fn(async () => ({
     answerable: false,
@@ -353,8 +354,11 @@ async function jasonHasAsked() {
 }
 
 describe('an email that gets no such line', () => {
-  it('is an ad or alert: no order, never written to, and no request we know', async () => {
-    models.classifyIntent.mockResolvedValue(verdict('other', 0.99))
+  it.each([
+    ['other', 0.99],
+    ['not_patient', 0.6],
+  ] as const)('is an ad or alert read as %s: no order and never written to', async (tag, sure) => {
+    models.classifyIntent.mockResolvedValue(verdict(tag, sure))
     await receive('ad', 'Your free website plan is ready', { fromAddress: 'sales@example.net' })
     expect(await waiting('ad')).toHaveLength(1)
 

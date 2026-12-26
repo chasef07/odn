@@ -13,6 +13,7 @@ export type PatientFixture = {
   status: SubmissionStatus
   lastSystemEmail: 'maybe' | 'approval' | 'denial' | 'payment'
   copies?: number
+  deniedBefore?: boolean
   maybeReason?: MaybeReason
   maybeApprovedDays?: MaybeApprovedDays
 }
@@ -93,6 +94,16 @@ export const PLAYGROUND_PATIENTS = {
     dateOfBirth: '2000-04-20',
     status: 'APPROVED',
     lastSystemEmail: 'approval',
+  },
+  secondTry: {
+    label: 'APPROVED on a second request, after a DENIED one',
+    email: 'secondtry.playground@example.com',
+    firstName: 'Fake',
+    lastName: 'Secondtry',
+    dateOfBirth: '1990-08-17',
+    status: 'APPROVED',
+    lastSystemEmail: 'approval',
+    deniedBefore: true,
   },
   duplicate: {
     label: 'Two PENDING_REVIEW requests from one address',

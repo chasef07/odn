@@ -31,10 +31,12 @@ The agent never refunds or changes a note itself, and never promises either.
 
 ## Customer support issues (Jason)
 
-The list has one row per case, with everything open on that case in the row. **Review** opens the
+The list has one row per case, with everything open on that case in the row. A case with an open
+emergency item is marked **Emergency** and comes first, then a case where the patient wrote again,
+then the oldest. Once the emergency item is decided, the case goes back to its normal place. **Review** opens the
 case, and **Review one at a time** opens the cases in turn. A case is one screen:
 
-- **The conversation**, oldest first, opened at the newest message. Emails about the order, such as
+- **The conversation**, oldest first, opened at the patient's latest message. Emails about the order, such as
   "Maybe email sent: offered up to 3 days", are dated lines in the same thread. The database keeps
   only the time of the last note email, so an earlier one is not listed.
 - **Every open request**, grouped by order. Next to each button is what it will do, including what
