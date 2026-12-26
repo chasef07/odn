@@ -97,6 +97,21 @@ function email(id: string, change: Partial<GmailEmail> = {}): GmailEmail {
   }
 }
 
+const CLINIC = 'hello@platinumhealthclinic.com'
+
+function forwardOf(address: string, text: string): string {
+  return `---------- Forwarded message ---------\nFrom: Fake Pending <${address}>\nDate: Mon, Dec 14, 2026 at 9:12 AM\nSubject: Where is my note?\nTo: <${CLINIC}>\n\n\n${text}`
+}
+
+function forward(id: string, change: Partial<GmailEmail> = {}): GmailEmail {
+  return email(id, {
+    fromAddress: CLINIC,
+    subject: 'Fwd: Where is my note?',
+    bodyText: forwardOf(PATIENT, 'Hi, has my note been reviewed yet?'),
+    ...change,
+  })
+}
+
 function verdict(tag: IntentTag, top = 0.95) {
   const probabilities = Object.fromEntries(
     INTENT_TAGS.map((t) => [t, t === tag ? top : (1 - top) / (INTENT_TAGS.length - 1)])
@@ -549,6 +564,116 @@ describe('importPendingEmails', () => {
     expect(await importPendingEmails(deps)).toMatchObject({ parked: 1, imported: 0 })
     expect(models.checkSafety).not.toHaveBeenCalled()
     expect(await row('m1')).toMatchObject({ status: 'PARKED' })
+  })
+
+  it('answers an email from the spam folder once, also after it moves to the inbox', async () => {
+    await receive(email('m1', { labelIds: ['SPAM', 'UNREAD'] }))
+    expect(await importPendingEmails(deps)).toMatchObject({ imported: 1, sent: 1 })
+    expect(gmail.sent.at(-1)?.to).toBe(PATIENT)
+
+    await receive(email('m1', { labelIds: ['INBOX'] }))
+
+    expect(await importPendingEmails(deps)).toMatchObject({ imported: 0, sent: 0 })
+    expect(gmail.sent).toHaveLength(1)
+  })
+
+  it('never answers spam that fails the sender check', async () => {
+    await receive(
+      email('m1', {
+        labelIds: ['SPAM'],
+        headers: { 'authentication-results': 'mx.google.com; dmarc=fail header.from=example.com' },
+      })
+    )
+
+    await importPendingEmails(deps)
+
+    expect(models.checkSafety).not.toHaveBeenCalled()
+    expect(gmail.sent).toEqual([])
+  })
+
+  it('answers the patient of a clinic forward, never the clinic', async () => {
+    await receive(forward('m1'))
+
+    expect(await importPendingEmails(deps)).toMatchObject({ imported: 1, sent: 1 })
+
+    expect(gmail.sent.map((reply) => reply.to)).toEqual([PATIENT])
+    expect(await findSupportCase(await caseOf('m1'))).toMatchObject({ patientEmail: PATIENT })
+    const [inbound] = await listCaseMessages(await caseOf('m1'))
+    expect(inbound).toMatchObject({
+      from: `Fake Pending <${PATIENT}>`,
+      subject: 'Where is my note?',
+      body: 'Hi, has my note been reviewed yet?',
+    })
+  })
+
+  it('gives each unreadable clinic forward its own item for Jason and answers nobody', async () => {
+    const unreadable = {
+      bodyText: forwardOf(PATIENT, 'My dates are wrong').replace(` <${PATIENT}>`, ''),
+    }
+    await receive(forward('m1', unreadable), forward('m2', { ...unreadable, threadId: 'thread_2' }))
+
+    expect(await importPendingEmails(deps)).toMatchObject({ imported: 2, sent: 0 })
+
+    expect(models.checkSafety).not.toHaveBeenCalled()
+    expect(gmail.sent).toEqual([])
+    expect(await caseOf('m1')).not.toBe(await caseOf('m2'))
+    for (const id of ['m1', 'm2']) {
+      expect(await listCaseChangeRequests(await caseOf(id))).toEqual([
+        expect.objectContaining({
+          kind: 'REVIEW',
+          status: 'PENDING',
+          reason: expect.stringContaining('could not be read'),
+        }),
+      ])
+      expect((await listCaseMessages(await caseOf(id)))[0].body).toBe(unreadable.bodyText)
+    }
+  })
+
+  it('keeps a clinic forward that a list or a mail rule stamped, and filters who it forwards', async () => {
+    const list = {
+      headers: {
+        'list-unsubscribe': '<mailto:u@platinumhealthclinic.com>',
+        'auto-submitted': 'auto-generated',
+      },
+    }
+    const store = (found: GmailEmail) => storeGmailEmail(found, MAILBOX, true)
+
+    expect(await store(forward('m1', list))).toEqual({ stored: true })
+    expect(
+      await store(forward('m2', { bodyText: forwardOf('notice@stripe.com', 'Paid') }))
+    ).toEqual({ stored: false, reason: 'payment-notice' })
+  })
+
+  it('does not trust a forward that only claims to come from the clinic', async () => {
+    await receive(
+      forward('m1', {
+        headers: {
+          'authentication-results':
+            'mx.google.com; dmarc=fail header.from=platinumhealthclinic.com',
+        },
+      })
+    )
+
+    await importPendingEmails(deps)
+
+    expect(models.checkSafety).not.toHaveBeenCalled()
+    expect(gmail.sent).toEqual([])
+    expect(await findSupportCase(await caseOf('m1'))).toMatchObject({ patientEmail: CLINIC })
+  })
+
+  it("keeps another patient's forward out of a new case on the same thread", async () => {
+    gmail.add(
+      forward('old', { bodyText: forwardOf('other@example.com', 'I have a private illness') })
+    )
+    gmail.add(email('ours', { fromAddress: MAILBOX, bodyText: 'About your private illness' }))
+    gmail.add(email('direct', { fromAddress: 'other@example.com', bodyText: 'It is private' }))
+    await receive(forward('m1'))
+
+    await importPendingEmails(deps)
+
+    const messages = await listCaseMessages(await caseOf('m1'))
+    expect(messages.map((message) => message.direction)).toEqual(['INBOUND', 'OUTBOUND'])
+    expect(JSON.stringify(messages)).not.toContain('private')
   })
 
   it('leaves a recent claim to the poll that holds it', async () => {

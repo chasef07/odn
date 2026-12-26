@@ -39,6 +39,21 @@ describe('parseMessage', () => {
     { name: 'List-Unsubscribe', value: '<mailto:u@example.com>' },
   ]
 
+  it('drops NUL bytes, which Postgres refuses and which would stop every later poll', () => {
+    const parsed = parseMessage({
+      id: 'msg_1',
+      threadId: 'thread_1',
+      internalDate: '1796467200000',
+      payload: {
+        mimeType: 'text/plain',
+        headers: [{ name: 'Subject', value: 'My\0 note' }],
+        body: { data: base64url('Hel\0lo') },
+      },
+    })
+
+    expect(parsed).toMatchObject({ subject: 'My note', bodyText: 'Hello' })
+  })
+
   it('reads the headers, the time Gmail received it and the plain text body', () => {
     const parsed = parseMessage({
       id: 'msg_1',
@@ -114,7 +129,7 @@ describe('parseMessage', () => {
 })
 
 describe('addedMessageIds', () => {
-  it('keeps inbox and sent messages and drops drafts and other labels', () => {
+  it('keeps inbox, spam and sent messages and drops drafts and other labels', () => {
     expect(
       addedMessageIds({
         historyId: '9',
@@ -122,6 +137,7 @@ describe('addedMessageIds', () => {
           {
             messagesAdded: [
               { message: { id: 'in', labelIds: ['INBOX', 'UNREAD'] } },
+              { message: { id: 'spam', labelIds: ['SPAM', 'UNREAD'] } },
               { message: { id: 'sent', labelIds: ['SENT'] } },
               { message: { id: 'draft', labelIds: ['DRAFT'] } },
               { message: { id: 'sent-draft', labelIds: ['SENT', 'DRAFT'] } },
@@ -132,7 +148,7 @@ describe('addedMessageIds', () => {
           {},
         ],
       })
-    ).toEqual(['in', 'sent'])
+    ).toEqual(['in', 'spam', 'sent'])
   })
 })
 
