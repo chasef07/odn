@@ -5,6 +5,7 @@ import { knowledgeFakes, noCorrection, reissueFakes } from './reissue-fakes'
 import type { SupportCase, SupportCaseMessage } from '@/db/types'
 import { instantOf, parseInstant, type DateOnly, type Instant } from '@/lib/dates'
 import { INTENT_TAGS, type GateConfig, type IntentTag } from '@/lib/email-agent/classify'
+import { REFUND_UNREAD_REASON } from '../keep-refund'
 import {
   AGENT_SENDER,
   PATIENT_ANSWERED_TEAM_REASON,
@@ -964,6 +965,22 @@ describe('caseStep and draftsReply', () => {
     expect(caseStep(sent('note_resent'), true)).toBe('reopen')
     expect(caseStep({ ...sent('note_resent'), reply: null }, false)).toBe('reopen')
   })
+
+  it.each([
+    ['note_resent', {}, null, false],
+    ['cannot_modify', {}, null, true],
+    ['note_resent', { paused: true }, null, true],
+    ['note_resent', { teamAsked: true }, null, true],
+    ['note_resent', {}, 'NEEDS_HUMAN', true],
+  ] as const)(
+    'when the refund check failed, holds %s with %o and case %s: %s',
+    (templateId, hold, status, held) => {
+      const unread = { ...queue, kind: 'REVIEW' as const, reason: REFUND_UNREAD_REASON }
+      const run = { paused: false, teamAsked: false, ...hold }
+      const existing = status && ({ status } as SupportCase)
+      expect(draftsReply(sent(templateId, { queue: unread }), existing, true, run)).toBe(held)
+    }
+  )
 
   it('sends every confident reply, and drafts only what is unsure or handed off', () => {
     const run = { paused: false, teamAsked: false }

@@ -57,7 +57,7 @@ const WHY_REFUND: readonly TemplateId[] = [
   'refund_confirm_void',
 ]
 
-const REFUSALS: readonly TemplateId[] = [
+export const REFUSALS: readonly TemplateId[] = [
   'already_covered',
   'not_able_to_include',
   'cannot_modify',
