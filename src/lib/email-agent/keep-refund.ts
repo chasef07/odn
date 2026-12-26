@@ -149,7 +149,13 @@ export async function keepRefund(
 ): Promise<Settled> {
   const { queue: item } = decided
   if (item?.kind === 'REFUND' && refundWaitsHere(email, item.submissionId)) {
-    return { ...decided, queue: null, toJason: null, reply: renderTemplate('request_pending') }
+    const answering = (email.requests ?? []).some((made) => made.status === 'NEEDS_INFO')
+    return {
+      ...decided,
+      queue: asReview(PATIENT_WROTE_AGAIN_REASON),
+      toJason: null,
+      reply: answering ? null : renderTemplate('queued_while_reviewing'),
+    }
   }
   if (item && isRefund(item)) return decided
   if (refundOpen(email, decided.submissionId) || handledByRefundWorkflow(email, decided))

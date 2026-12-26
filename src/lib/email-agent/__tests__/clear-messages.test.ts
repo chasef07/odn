@@ -932,6 +932,26 @@ describe('a refund the patient asks for is never lost', () => {
     expect(outcome.reply?.templateId).toBe('queued_refund')
   })
 
+  it('does not tell a patient to wait when their refund waits on an answer from them', async () => {
+    const outcome = await run({
+      tag: 'refund',
+      body: 'Also, I do not need the note any more, please refund me.',
+      details: { ...ASKS, refundReason: 'no_longer_needed' },
+      history: [
+        {
+          from: 'us',
+          text: 'Which card did you pay with?',
+          sentAt: '2026-12-07T15:00:30.000Z',
+          templateId: 'decision_needs_info',
+        },
+      ],
+      requests: [{ ...pending('REFUND'), proposed: { reason: 'other' }, status: 'NEEDS_INFO' }],
+      caseState: { status: 'WAITING_PATIENT', tag: 'refund', lastReply: 'decision_needs_info' },
+    })
+    expect(outcome.reply).toBeNull()
+    expect(outcome.queue?.kind).toBe('REVIEW')
+  })
+
   it('keeps the waiting refund and its reason when the patient asks how long it takes', async () => {
     const outcome = await run({
       tag: 'general_question',
@@ -949,7 +969,7 @@ describe('a refund the patient asks for is never lost', () => {
       caseState: { status: 'WAITING_DOCTOR', tag: 'refund', lastReply: 'queued_refund' },
       addsNothing: 0.1,
     })
-    expect(outcome.queue?.kind).not.toBe('REFUND')
+    expect(outcome.queue?.kind).toBe('REVIEW')
   })
 
   it('does not fail after resending the note, so a retry cannot send it twice', async () => {
