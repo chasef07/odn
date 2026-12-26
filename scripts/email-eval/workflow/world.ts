@@ -242,9 +242,9 @@ export function countCalls(models: ModelDeps, calls: ModelCalls): ModelDeps {
       calls.extract += 1
       return models.extract(email)
     },
-    extractRequest: (email) => {
+    extractRequest: (email, only) => {
       calls.extractRequest += 1
-      return models.extractRequest(email)
+      return models.extractRequest(email, only)
     },
     extractCorrection: (email) => {
       calls.extract += 1

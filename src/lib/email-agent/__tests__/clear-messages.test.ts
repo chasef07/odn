@@ -102,7 +102,7 @@ async function run(given: Given): Promise<Outcome> {
       reviewedAt: null,
       approvalEmailSentAt: null,
       denialEmailSentAt: null,
-      refundedAt: null,
+      refundedAt: row.stripeRefundId ? new Date(NOW) : null,
     })) as PatientSnapshot['orders'],
     openCases: given.openRequests ? [{ id: 'case_2', openRequests: given.openRequests }] : [],
   } as unknown as PatientSnapshot
@@ -1039,6 +1039,70 @@ describe('a refund the patient asks for is never lost', () => {
     expect(seen(outcome)).toBe(true)
   })
 
+  it.each([
+    'Give me my $39 back',
+    'Quiero un rembolso',
+    'I want a refound',
+    'Please return my payment',
+  ])('hears "%s" without a word list', async (body) => {
+    expect(seen(await run({ tag: 'note_status', body, details: ASKS }))).toBe(true)
+  })
+
+  it('hands over a double charge the model reads as a status question', async () => {
+    const outcome = await run({
+      tag: 'note_status',
+      body: 'You charged me twice',
+      details: { refundReason: 'duplicate_charge', newestAsksRefund: false },
+    })
+    expect(outcome.queue?.proposed).toMatchObject({ reason: 'duplicate_charge' })
+  })
+
+  describe('with two orders, one of them refunded or waiting for it', () => {
+    const OTHER = 'beef0000-0000-4000-8000-000000000002'
+    const older = order({
+      id: OTHER,
+      firstDayOff: new Date('2026-08-03T00:00:00.000Z'),
+      lastDayOff: new Date('2026-08-04T00:00:00.000Z'),
+      createdAt: instantOf(at('2026-08-03T15:00:00.000Z')),
+    })
+    const waitsOnOther = [{ kind: 'REFUND', submissionId: OTHER }] as never
+
+    it.each<[string, Partial<Given>]>([
+      ['the other order waits on another case', { openRequests: waitsOnOther }],
+      [
+        'the newest order was refunded',
+        {
+          orders: [
+            order({ stripeRefundId: 're_1', createdAt: instantOf(at('2026-12-06T15:00:00.000Z')) }),
+            older,
+          ],
+          tag: 'refund',
+        },
+      ],
+    ])('names the refund and picks no order when %s', async (_name, given) => {
+      const outcome = await run({
+        tag: 'note_status',
+        body: 'I also want a refund for my other order',
+        orders: [order(), older],
+        details: { ...ASKS, refundReason: 'other' },
+        ...given,
+      })
+      expect(outcome.queue?.kind).toBe('REVIEW')
+      expect(seen(outcome)).toBe(true)
+      expect(outcome.reply?.templateId).not.toBe('refund_already_started')
+    })
+  })
+
+  it('does not resend a note that was refunded', async () => {
+    const outcome = await run({
+      tag: 'note_status',
+      body: 'Where is my note?',
+      orders: [order({ stripeRefundId: 're_1' })],
+    })
+    expect(outcome.reply?.templateId).toBe('refund_already_started')
+    expect(outcome.queue).toBeNull()
+  })
+
   it('names a refund for one order while a refund for another waits', async () => {
     const outcome = await run({
       tag: 'dates_wrong',
@@ -1113,7 +1177,7 @@ describe('a refund the patient asks for is never lost', () => {
   it('tells Jason when it could not check, and keeps the note it resent', async () => {
     const outcome = await run({ tag: 'note_status', body: WITH_REFUND, failsReading: true })
     expect(outcome.reply?.templateId).toBe('note_resent')
-    expect(outcome.queue?.reason).toContain('could not check')
+    expect(outcome.queue?.summary).toContain('could not check')
   })
 
   it.each<[string, Partial<Given>]>([

@@ -168,19 +168,34 @@ const INSTRUCTIONS = [
   'Dates: write every date as YYYY-MM-DD. Resolve a named day such as "tomorrow" or "Friday" against today, given below. Never count a date from a number of days, such as "two more days"; leave it null.',
 ].join(' ')
 
-export async function extractRequestDetails(email: InboundEmail): Promise<RequestDetails> {
+export async function extractRequestDetails(
+  email: InboundEmail,
+  only?: 'refund'
+): Promise<RequestDetails> {
   const request = {
     model: structuredOutputModel(),
     system: `${INSTRUCTIONS} Today in New York is ${receivedDay(email)}.`,
     temperature: 0,
     prompt: threadText(email),
   }
+  const readRefund = () =>
+    generateText({ ...request, output: Output.object({ schema: refundSchema }) })
+  if (only === 'refund') return { ...NO_DETAILS, ...refundDetailsOf((await readRefund()).output) }
   const [details, days, refund] = await Promise.all([
     generateText({ ...request, output: Output.object({ schema: requestSchema }) }),
     generateText({ ...request, output: Output.object({ schema: daysSchema }) }),
-    generateText({ ...request, output: Output.object({ schema: refundSchema }) }),
+    readRefund(),
   ])
   return validateRequestDetails({ ...details.output, ...days.output, ...refund.output }, email)
+}
+
+function refundDetailsOf(raw: z.infer<typeof refundSchema>) {
+  return {
+    refundRequest: oneOf(REFUND_REQUESTS, raw.refundRequest),
+    newestAsksRefund: raw.newestAsksRefund,
+    refundReason: oneOf(REFUND_REASONS, raw.refundReason),
+    refundDetails: nonEmpty(raw.refundDetails),
+  }
 }
 
 export function validateRequestDetails(raw: RawDetails, email: InboundEmail): RequestDetails {
@@ -195,10 +210,7 @@ export function validateRequestDetails(raw: RawDetails, email: InboundEmail): Re
     diagnosis: nonEmpty(raw.diagnosis),
     diagnosisAuthorized: raw.diagnosisAuthorized,
     authorizationQuote: patientWrote(raw.authorizationQuote, email),
-    refundRequest: oneOf(REFUND_REQUESTS, raw.refundRequest),
-    newestAsksRefund: raw.newestAsksRefund,
-    refundReason: oneOf(REFUND_REASONS, raw.refundReason),
-    refundDetails: nonEmpty(raw.refundDetails),
+    ...refundDetailsOf(raw),
     maybeAnswerSummary: nonEmpty(raw.maybeAnswerSummary),
     employerFeedback: nonEmpty(raw.employerFeedback),
     employerNextStep: oneOf(EMPLOYER_NEXT_STEPS, raw.employerNextStep),

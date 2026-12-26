@@ -1,4 +1,5 @@
 import type { EmailAgentSubmission } from '@/db/email-agent'
+import { refundState } from '@/db/submission-lifecycle'
 import { SubmissionStatus } from '@/db/types'
 import { formatDateOnly, instantOf, todayET } from '@/lib/dates'
 import type { IntentTag } from '@/lib/email-agent/classify'
@@ -112,6 +113,9 @@ async function answerStatus(
 ): Promise<WorkflowResult> {
   switch (submission.status) {
     case SubmissionStatus.APPROVED: {
+      if (refundState(submission.stripeRefundId) !== 'none') {
+        return replyOnly('refund_already_started')
+      }
       if (requestOpen(email.snapshot)) {
         return (await deps.addsNothing(email)) >= ADDS_NOTHING_THRESHOLD
           ? replyOnly('still_reviewing')
