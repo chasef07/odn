@@ -21,6 +21,8 @@ const SAYS_WITH_THE_TEAM: readonly TemplateId[] = [
   'info_received',
 ]
 
+const NOT_A_REQUEST: readonly IntentTag[] = ['other', 'not_patient']
+
 function saysWithTheTeam(templateId: string | null): boolean {
   return SAYS_WITH_THE_TEAM.some((id) => id === templateId)
 }
@@ -69,7 +71,9 @@ async function acknowledge(
 
   const ours = messages.filter((message) => message.direction === 'OUTBOUND')
   const isPatient =
-    snapshot.orders.length > 0 || ours.length > 0 || (intent !== null && intent !== 'other')
+    snapshot.orders.length > 0 ||
+    ours.length > 0 ||
+    (intent !== null && !NOT_A_REQUEST.includes(intent))
   if (!isPatient) return NOT_NEEDED
 
   const heard = lastFromPerson(ours, requests)
