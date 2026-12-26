@@ -185,7 +185,7 @@ export function runQueueRequestFor(
   details: RequestDetails
 ): WorkflowResult {
   const request = { tag, email, submission, details }
-  const result = runTag(request)
+  const result = alsoRefund(request, runTag(request))
   return statusFollowUp(request, result) ?? result
 }
 
@@ -264,6 +264,20 @@ function datesWrong(request: Request): WorkflowResult {
   return dates(request, 'patient says the dates on the note are wrong', {})
 }
 
+function stillSick({ extensionReason, symptomsContinue }: RequestDetails): boolean {
+  return extensionReason !== null || symptomsContinue === true
+}
+
+function askForMoreDays(request: Request): WorkflowResult {
+  const details = {
+    ...request.details,
+    dayToChange: 'last' as const,
+    firstDay: null,
+    lastDay: null,
+  }
+  return extension({ ...request, details })
+}
+
 function dates(request: Request, reason: string, extra: Record<string, unknown>): WorkflowResult {
   const notApproved = requireStatus(request, SubmissionStatus.APPROVED)
   if (notApproved) return notApproved
@@ -273,6 +287,7 @@ function dates(request: Request, reason: string, extra: Record<string, unknown>)
   const named = firstDay === null ? 'last' : lastDay === null ? 'first' : null
   const current = noteDays(request.submission)
   if (days.first === current.first && days.last === current.last) {
+    if (stillSick(request.details)) return askForMoreDays(request)
     return named === null
       ? reply('already_covered', {
           firstDay: formatDateOnly(current.first),
@@ -427,8 +442,8 @@ function queueMaybeAnswer(request: Request, summary: string): WorkflowResult {
     reason: "patient answered the doctor's question",
   }
   const limit = request.submission.maybeApprovedDays
-  const days = newDays(request)
-  const asked = days === null ? 0 : inclusiveDayCount(days.first, days.last)
+  const bothDays = firstDay !== null && lastDay !== null && inOrder(firstDay, lastDay)
+  const asked = bothDays ? inclusiveDayCount(firstDay, lastDay) : 0
   if (limit === null || asked <= limit) return queue(request, 'queued_maybe_reply', item)
   return queue(
     request,
@@ -503,10 +518,13 @@ function declinedNextStep(request: Request): ChangeStep | null {
   return changeAsked(details) === null ? null : 'other_change'
 }
 
-function alsoRefund(details: RequestDetails, result: WorkflowResult): WorkflowResult {
-  if (!result.queue || !wantsRefund(details)) return result
-  const summary = `${result.queue.summary}; also asked for a refund`
-  return { ...result, queue: { ...result.queue, summary } }
+function alsoRefund({ email, details }: Request, result: WorkflowResult): WorkflowResult {
+  const { queue: item } = result
+  if (!item || item.kind === 'REFUND' || item.proposed.reason === 'duplicate_charge') return result
+  const mentions = ASKS_REFUND.test(email.bodyText.replace(DECLINES_REFUND, ''))
+  if (!wantsRefund(details) && !mentions) return result
+  const refund = wantsRefund(details) ? 'also asked for a refund' : 'also mentions a refund'
+  return { ...result, queue: { ...item, summary: `${item.summary}; ${refund}` } }
 }
 
 function employerDeclined(request: Request): WorkflowResult {
@@ -549,23 +567,17 @@ function employerDeclined(request: Request): WorkflowResult {
     case 'add_diagnosis':
       return diagnosisChange(request)
     case 'change_dates':
-      return alsoRefund(
-        details,
-        dates(request, 'the note was not accepted; patient asks for new dates', {
-          employerFeedback,
-        })
-      )
+      return dates(request, 'the note was not accepted; patient asks for new dates', {
+        employerFeedback,
+      })
     case 'other_change':
       if (requestedChange === null) return ask(request, 'ask_employer_change')
-      return alsoRefund(
-        details,
-        queue(request, 'queued_review', {
-          kind: 'REVIEW',
-          proposed: { employerFeedback, requestedChange },
-          summary: `Note not accepted; patient asks: ${requestedChange}`,
-          reason: 'the note was not accepted; patient asks for a change',
-        })
-      )
+      return queue(request, 'queued_review', {
+        kind: 'REVIEW',
+        proposed: { employerFeedback, requestedChange },
+        summary: `Note not accepted; patient asks: ${requestedChange}`,
+        reason: 'the note was not accepted; patient asks for a change',
+      })
     case null:
       return ask(request, 'ask_employer_change')
   }

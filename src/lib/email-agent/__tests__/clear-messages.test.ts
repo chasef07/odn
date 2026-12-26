@@ -214,6 +214,17 @@ describe('a message that is not asking for a refund', () => {
     }
   )
 
+  it('keeps a refund the patient only wants if we cannot help on the answer for Jason', async () => {
+    const outcome = await run({
+      tag: 'maybe_reply',
+      body: 'Can it cover 3 days? If not possible, please refund me.',
+      orders: [maybe],
+      details: { refundRequest: 'not_asking', maybeAnswerSummary: 'Asks for 3 days' },
+    })
+    expect(outcome.queue?.kind).toBe('MAYBE_REPLY')
+    expect(outcome.queue?.summary).toContain('mentions a refund')
+  })
+
   it('hands it to Jason on an approved order', async () => {
     const outcome = await run({ tag: 'refund', body, details: { refundRequest: 'not_asking' } })
     expect(sees(outcome)).toEqual({ reply: 'queued_review', queue: 'REVIEW' })
@@ -709,6 +720,17 @@ describe('an answer to how many days the doctor can approve', () => {
       expect(outcome.reply?.text.includes('up to 3 days in a row')).toBe(last === '2026-12-05')
     }
   )
+
+  it('does not count days when the patient names only one date', async () => {
+    const outcome = await run({
+      tag: 'maybe_reply',
+      body: 'Three days, but the final day needs to be December 9.',
+      orders: [limited],
+      details: { lastDay: day('2026-12-09'), maybeAnswerSummary: 'Three days, ending December 9' },
+    })
+    expect(sees(outcome)).toEqual({ reply: 'queued_maybe_reply', queue: 'MAYBE_REPLY' })
+    expect(outcome.queue?.summary).toBe('Three days, ending December 9')
+  })
 })
 
 describe('the date the doctor saw the patient', () => {
@@ -723,6 +745,35 @@ describe('the date the doctor saw the patient', () => {
       },
     })
     expect(sees(outcome)).toEqual({ reply: 'cannot_modify', queue: null })
+  })
+
+  it.each([null, day('2026-12-01')])(
+    'still queues new days off asked for with it, first day %s',
+    async (firstDay) => {
+      const outcome = await run({
+        tag: 'issue_or_eval_date',
+        body: 'It should say I was seen on December 1, and I can go back after December 2.',
+        details: { aboutIssueDate: true, firstDay, lastDay: day('2026-12-02') },
+      })
+      expect(sees(outcome)).toEqual({ reply: 'queued_dates', queue: 'DATES' })
+    }
+  )
+})
+
+describe('days the note already covers', () => {
+  it('asks how long when the patient is still sick, instead of saying it is covered', async () => {
+    const outcome = await run({
+      tag: 'dates_wrong',
+      body: 'I am still pretty sick, still need some rest.',
+      details: {
+        dateChange: 'correction',
+        firstDay: day('2026-12-01'),
+        lastDay: day('2026-12-03'),
+        extensionReason: 'still sick',
+        symptomsContinue: true,
+      },
+    })
+    expect(sees(outcome)).toEqual({ reply: 'ask_extension_dates', queue: null })
   })
 })
 
