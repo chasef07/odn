@@ -11,6 +11,7 @@ import {
   claimPendingEmails,
   finishClaimedEmail,
   findOpenEmailCaseId,
+  findSenderThreadCaseId,
   findThreadCaseId,
   linkClaimedEmail,
   listStaleClaims,
@@ -48,6 +49,8 @@ export const STALE_CLAIM_MS = 10 * 60_000
 
 export const FORWARD_UNREADABLE =
   "forwarded by Platinum Health and the patient's address could not be read; a reply on this case goes to Platinum Health, not to the patient"
+
+const UNCHECKED = 'The emergency check failed, so read this one first'
 
 export type StoreResult =
   { stored: true } | { stored: false; reason: 'duplicate' | 'own-send' | NoiseReason }
@@ -226,18 +229,20 @@ async function importPatientEmail(
   deps: ImportDeps
 ): Promise<Imported | 'unfinished'> {
   if (isClinicAddress(row.fromAddress)) {
-    const reason = row.dmarc === 'pass' ? FORWARD_UNREADABLE : unauthenticated(row)
-    return handedOff(await handOffUnanswered(row, reason, deps))
+    return handedOff(await handOffUnanswered(row, clinicReason(row), deps))
   }
-  const threadCaseId = await findThreadCaseId(row.gmailThreadId)
+  const ownCaseId = await findSenderThreadCaseId(row.gmailThreadId, row.fromAddress)
+  const threadCaseId = ownCaseId ?? (await findThreadCaseId(row.gmailThreadId))
   if (row.dmarc !== 'pass') {
     const known = threadCaseId ?? (await findOpenEmailCaseId(row.fromAddress))
     return handedOff(await handOff(row, known, unauthenticated(row), deps))
   }
+  const othersClinicThread =
+    ownCaseId === null &&
+    threadCaseId !== null &&
+    hasClinicMail(await deps.gmail.getThread(row.gmailThreadId))
   const known =
-    threadCaseId && !(await isOthersClinicCase(row, threadCaseId, deps))
-      ? threadCaseId
-      : await findOpenEmailCaseId(row.fromAddress)
+    (othersClinicThread ? null : threadCaseId) ?? (await findOpenEmailCaseId(row.fromAddress))
   const caseId = known ?? (await openWithThreadHistory(row, deps))
   const result = await handleCaseMessage(
     caseId,
@@ -376,18 +381,34 @@ function handedOff(found: HandedOff): Imported {
   }
 }
 
-async function isOthersClinicCase(
-  row: SupportEmailMessage,
-  caseId: string,
-  deps: ImportDeps
-): Promise<boolean> {
-  const found = await findSupportCase(caseId)
-  if (!found || found.patientEmail === row.fromAddress) return false
-  return hasClinicMail(await deps.gmail.getThread(row.gmailThreadId))
+function clinicReason(row: SupportEmailMessage): string {
+  return row.dmarc === 'pass' ? FORWARD_UNREADABLE : unauthenticated(row)
 }
 
 function hasClinicMail(thread: readonly GmailEmail[]): boolean {
   return thread.some((email) => isClinicAddress(email.fromAddress))
+}
+
+type EmergencyCheck = 'emergency' | 'none' | 'failed'
+
+async function checkEmergency(row: SupportEmailMessage, deps: ImportDeps): Promise<EmergencyCheck> {
+  try {
+    const safety = await namingFailedCalls(deps.workflow).checkSafety({
+      messages: [
+        {
+          from: 'patient',
+          text: `Subject: ${row.subject}\n\n${row.bodyText}`,
+          sentAt: row.receivedAt.toISOString(),
+        },
+      ],
+      lastSystemEmail: null,
+    })
+    return safety.emergency >= EMERGENCY_THRESHOLD ? 'emergency' : 'none'
+  } catch (error) {
+    if (row.attempts < MAX_ATTEMPTS) throw error
+    logger.error(`The emergency check of ${row.gmailMessageId} failed:`, error)
+    return 'failed'
+  }
 }
 
 async function handOffUnanswered(
@@ -395,18 +416,11 @@ async function handOffUnanswered(
   reason: string,
   deps: ImportDeps
 ): Promise<HandedOff> {
-  const safety = await namingFailedCalls(deps.workflow).checkSafety({
-    messages: [
-      {
-        from: 'patient',
-        text: `Subject: ${row.subject}\n\n${row.bodyText}`,
-        sentAt: row.receivedAt.toISOString(),
-      },
-    ],
-    lastSystemEmail: null,
-  })
-  const urgent = safety.emergency >= EMERGENCY_THRESHOLD
-  return handOff(row, null, reason, deps, 'takeOver', urgent)
+  const check = await checkEmergency(row, deps)
+  if (check === 'emergency') {
+    return { ...(await handOff(row, null, 'emergency', deps, 'takeOver', reason)), reason }
+  }
+  return handOff(row, null, reason, deps, 'takeOver', check === 'failed' ? UNCHECKED : undefined)
 }
 
 async function handOff(
@@ -415,7 +429,7 @@ async function handOff(
   reason: string,
   deps: Pick<ImportDeps, 'now'>,
   step: 'takeOver' | 'awaitDoctor' = 'takeOver',
-  urgent = false
+  note?: string
 ): Promise<HandedOff> {
   const existing = caseId ? await findSupportCase(caseId) : null
   const recorded = await recordHandOff(
@@ -430,7 +444,8 @@ async function handOff(
         body: row.bodyText,
         sentAt: row.receivedAt,
       },
-      ...(urgent ? { reason: 'emergency', note: reason } : { reason }),
+      reason,
+      note,
       step,
     }
   )
@@ -439,8 +454,11 @@ async function handOff(
 
 async function park(row: SupportEmailMessage, reason: string, deps: ImportDeps): Promise<boolean> {
   const fromClinic = isClinicAddress(row.fromAddress)
-  const threadCaseId = row.caseId ?? (fromClinic ? null : await findThreadCaseId(row.gmailThreadId))
-  const found = await handOff(row, threadCaseId, reason, deps, 'awaitDoctor')
+  const ownCaseId = row.caseId ?? (await findSenderThreadCaseId(row.gmailThreadId, row.fromAddress))
+  const othersThread = ownCaseId === null && (await findThreadCaseId(row.gmailThreadId)) !== null
+  const found = fromClinic
+    ? await handOffUnanswered({ ...row, attempts: MAX_ATTEMPTS }, clinicReason(row), deps)
+    : await handOff(row, ownCaseId, reason, deps, othersThread ? 'takeOver' : 'awaitDoctor')
   await finishClaimedEmail(row.id, {
     status: SUPPORT_EMAIL_STATUS.PARKED,
     caseId: found.caseId,
@@ -448,8 +466,7 @@ async function park(row: SupportEmailMessage, reason: string, deps: ImportDeps):
     lastError: reason,
   })
   const replyMayBeOut = row.caseMessageId !== null
-  const anotherPatientsThread = threadCaseId !== null && threadCaseId !== found.caseId
-  if (fromClinic || replyMayBeOut || anotherPatientsThread) return false
+  if (fromClinic || replyMayBeOut || othersThread) return false
   return (await acknowledgeHandOff(row, found.caseId, null, deps)).sent
 }
 

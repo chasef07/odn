@@ -37,7 +37,10 @@ Every minute Cloud Scheduler calls `GET /api/cron/poll-gmail`
      The thread's earlier emails are never copied onto the case, because one Gmail
      thread can hold several patients. A forwarded payment notice or bounce is
      skipped like any other. Everything else from Platinum Health opens its own case
-     for Jason with the full text, and nothing is sent. A note typed below the
+     for Jason with the full text, and nothing is sent. The emergency check still runs
+     on it, and a likely emergency is marked urgent for Jason.
+     A forward on a thread that already has another person's case, Platinum's own
+     included, goes to the patient's own case. A note typed below the
      forward cannot be told apart from the patient's words. The sender check covers Platinum
      Health, not the patient's original email, which a forward does not carry.
    - The quoted thread under "On ... wrote:" is cut from the body.
@@ -53,7 +56,9 @@ Every minute Cloud Scheduler calls `GET /api/cron/poll-gmail`
      history id is saved from now and nothing earlier is read.
 3. **Import** (`importPendingEmails`), oldest first, at most 10 per poll:
    - The row is claimed (`CLAIMED`, `attempts + 1`) before anything runs.
-   - **Case.** Same Gmail thread → that case. Otherwise the sender's newest
+   - **Case.** The sender's own case on the same Gmail thread. Otherwise the
+     thread's case, unless Platinum Health wrote on the thread; a case that belongs
+     to someone else goes to Jason and is not answered. Otherwise the sender's newest
      open email case. Otherwise a new case; when the Gmail thread already holds
      earlier messages, they are copied onto the new case first, so the agent
      sees the history (a patient answering something the team asked is handed to

@@ -17,7 +17,13 @@ import { PLAYGROUND_PATIENTS } from '../../scenarios/fixtures'
 import { seedPlaygroundPatients } from '../../scenarios/patients'
 import type { ModelDeps } from '../../scenarios/turn'
 import type { WorkflowDeps } from '../../types'
-import { importPendingEmails, MAX_ATTEMPTS, storeGmailEmail, type ImportDeps } from '../import'
+import {
+  importPendingEmails,
+  STALE_CLAIM_MS,
+  MAX_ATTEMPTS,
+  storeGmailEmail,
+  type ImportDeps,
+} from '../import'
 import { mailCaseDraft, mailTeamReply, type MailDeps } from '../send'
 
 vi.mock('@/db/support-case-lifecycle', async (importOriginal) => {
@@ -739,28 +745,96 @@ describe('importPendingEmails', () => {
       expect(gmail.sent).toEqual([])
     })
 
-    it('never writes to the clinic when the check itself keeps failing', async () => {
+    it("answers a patient's own emergency after someone else wrote on their thread", async () => {
+      await receive(email('m1'))
+      await importPendingEmails(deps)
+      await receive(email('m2', { fromAddress: 'other@example.com', bodyText: 'I am his wife' }))
+      await importPendingEmails(deps)
+      gmail.sent = []
+      await receive(email('m3', { bodyText: EMERGENCY }))
+
+      await importPendingEmails(deps)
+
+      expect(await caseOf('m3')).toBe(await caseOf('m1'))
+      expect(gmail.sent.map(({ to, body }) => [to, body.includes('911')])).toEqual([
+        [PATIENT, true],
+      ])
+    })
+
+    it("adds a forward to the patient's own open case from another thread", async () => {
+      const open = await openSupportCase({
+        channel: 'EMAIL',
+        patientEmail: PATIENT,
+        submissionId: null,
+        at,
+      })
       await receive(forward('m1', NOTE))
       await importPendingEmails(deps)
-      await mailTeamReply(
-        await caseOf('m1'),
-        {
-          at,
-          from: 'Jason',
-          subject: 'Re: this patient',
-          body: 'What is their address?',
-          writtenBy: 'doctor@example.com',
-        },
-        () => deps.mail
-      )
-      gmail.sent = []
+      await receive(forward('m2'))
+
+      await importPendingEmails(deps)
+
+      expect(await caseOf('m2')).toBe(open.id)
+    })
+
+    async function failEveryTry() {
       models.checkSafety.mockRejectedValue(new Error('model timeout'))
-      await receive(forward('m2', NOTE))
-
       for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) await importPendingEmails(deps)
+    }
 
-      expect(await row('m2')).toMatchObject({ status: 'PARKED' })
-      expect(await caseOf('m2')).not.toBe(await caseOf('m1'))
+    it.each([
+      ['an unreadable forward', () => forward('m1', NOTE), 'could not be read'],
+      [
+        'a forward that fails the sender check',
+        () => forward('m1', { headers: { 'authentication-results': 'mx.google.com; dmarc=fail' } }),
+        'unauthenticated sender',
+      ],
+    ])('keeps the reason when the check keeps failing on %s', async (_, build, reason) => {
+      await receive(build())
+
+      await failEveryTry()
+
+      expect(await listCaseChangeRequests(await caseOf('m1'))).toEqual([
+        expect.objectContaining({
+          reason: expect.stringContaining(reason),
+          summary: expect.stringContaining('The emergency check failed'),
+        }),
+      ])
+      expect(await findSupportCase(await caseOf('m1'))).toMatchObject({ status: 'NEEDS_HUMAN' })
+      expect(gmail.sent).toEqual([])
+    })
+
+    it.each(['checkSafety', 'getThread'] as const)(
+      "never answers a stranger on a patient's thread after %s failed",
+      async (failing) => {
+        await receive(email('m1'))
+        await importPendingEmails(deps)
+        gmail.sent = []
+        const stranger = { fromAddress: 'other@example.com' }
+        await receive(email('m2', stranger))
+        const getThread = vi.spyOn(gmail, 'getThread')
+        if (failing === 'getThread') getThread.mockRejectedValue(new Error('gmail down'))
+        else models.checkSafety.mockRejectedValue(new Error('model timeout'))
+        for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) await importPendingEmails(deps)
+        getThread.mockRestore()
+        models.checkSafety.mockResolvedValue({ emergency: 0.01, model: 'fake-safety' })
+        await receive(email('m3', stranger))
+
+        await importPendingEmails(deps)
+
+        expect(await findSupportCase(await caseOf('m2'))).toMatchObject({ status: 'NEEDS_HUMAN' })
+        expect(gmail.sent).toEqual([])
+      }
+    )
+
+    it('checks a clinic email for an emergency when its import had stopped part way', async () => {
+      await receive(forward('m1', { bodyText: `Help her. ${EMERGENCY}` }))
+      await claimPendingEmails(1, new Date(at.getTime() - STALE_CLAIM_MS - 1))
+
+      await importPendingEmails(deps)
+
+      expect(await row('m1')).toMatchObject({ status: 'PARKED' })
+      expect((await urgentItem('m1'))[0].summary).toContain('could not be read')
       expect(gmail.sent).toEqual([])
     })
   })
