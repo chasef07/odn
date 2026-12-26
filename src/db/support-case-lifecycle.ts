@@ -297,6 +297,7 @@ export type CaseTurn = Stamped & {
   readonly outcome: JsonValue
   readonly reply: ReplyFields | null
   readonly request: NewChangeRequest | null
+  readonly also?: NewChangeRequest | null
   readonly step: CaseTransition
   readonly draft: boolean
   readonly reopen: boolean
@@ -344,13 +345,24 @@ async function flagInstead(
 ): Promise<RecordedTurn> {
   const supportCase =
     found.status === SUPPORT_CASE_STATUS.CLOSED ? await reopenClosed(found, turn.at, tx) : found
+  const emergency = turn.request?.reason === EMERGENCY_REASON
+  const sent = emergency && !turn.draft ? turn.reply : null
   const inbound = await addCaseMessage({
     ...turn.inbound,
     caseId: supportCase.id,
     direction: SUPPORT_MESSAGE_DIRECTION.INBOUND,
-    outcome: turn.outcome,
+    outcome: sent ? null : turn.outcome,
     writtenBy: null,
   })
+  const reply =
+    sent &&
+    (await addCaseMessage({
+      ...sent,
+      caseId: supportCase.id,
+      direction: SUPPORT_MESSAGE_DIRECTION.OUTBOUND,
+      outcome: turn.outcome,
+      writtenBy: null,
+    }))
   const request = await saveRequest(
     supportCase.id,
     turn.request && turn.request.kind !== 'REVIEW'
@@ -360,15 +372,16 @@ async function flagInstead(
           submissionId: turn.request?.submissionId ?? supportCase.submissionId,
           proposed: turn.request?.proposed ?? {},
           summary: turn.request?.summary ?? summaryOf(turn.inbound.subject),
-          reason,
+          reason: emergency ? EMERGENCY_REASON : reason,
         },
     turn.at,
     tx
   )
+  if (turn.also) await saveRequest(supportCase.id, turn.also, turn.at, tx)
   return {
     supportCase,
     inbound,
-    reply: null,
+    reply,
     drafted: false,
     request,
     move: { kind: 'held', status: supportCase.status },
@@ -420,7 +433,7 @@ const CORRECTABLE_KINDS: readonly ChangeRequestKind[] = [
 
 const EMERGENCY_REASON = 'emergency'
 
-type Asked = Pick<ChangeRequest, 'kind' | 'submissionId' | 'proposed' | 'reason'>
+type Asked = Pick<ChangeRequest, 'kind' | 'submissionId' | 'proposed' | 'summary' | 'reason'>
 
 function namesChange({ proposed }: Pick<Asked, 'proposed'>): boolean {
   return (
@@ -430,12 +443,44 @@ function namesChange({ proposed }: Pick<Asked, 'proposed'>): boolean {
   )
 }
 
+export const REFUND_ASKED_NOTE = 'also asked for a refund'
+export const REFUND_MENTIONED_NOTE = 'also mentions a refund'
+export const REFUND_WITHDRAWN_NOTE = 'says they do not want a refund'
+
+function refundNote({ summary }: Pick<Asked, 'summary'>): string | null {
+  return (
+    [REFUND_WITHDRAWN_NOTE, REFUND_ASKED_NOTE, REFUND_MENTIONED_NOTE].find((note) =>
+      summary.includes(`; ${note}`)
+    ) ?? null
+  )
+}
+
+function latestRefundNote(undecided: ChangeRequest[]): string | null {
+  const latest = undecided
+    .filter((open) => refundNote(open) !== null)
+    .reduce<ChangeRequest | null>(
+      (newest, open) => (newest && newest.createdAt > open.createdAt ? newest : open),
+      null
+    )
+  return latest && refundNote(latest)
+}
+
+function addsRefundNote(wanted: Asked, undecided: ChangeRequest[]): boolean {
+  const note = refundNote(wanted)
+  const latest = latestRefundNote(undecided)
+  if (note === null || note === latest) return false
+  return !(note === REFUND_MENTIONED_NOTE && latest === REFUND_ASKED_NOTE)
+}
+
 function covers(open: Asked, wanted: Asked, ownItem: boolean): boolean {
   if (open.kind !== wanted.kind) return false
   if (wanted.kind !== 'REVIEW' || namesChange(wanted)) {
     return (
       open.submissionId === wanted.submissionId && isDeepStrictEqual(open.proposed, wanted.proposed)
     )
+  }
+  if (wanted.reason === EMERGENCY_REASON) {
+    return open.reason === wanted.reason && open.summary === wanted.summary
   }
   if (ownItem || wanted.reason === PATIENT_WROTE_AGAIN_REASON) return open.reason === wanted.reason
   return !namesChange(open)
@@ -451,7 +496,8 @@ async function saveRequest(
   const undecided = await tx.rows(
     sql`SELECT ${selectAll(changeRequests)} FROM change_requests WHERE ${and(sql`case_id = ${caseId}`, sql`status = ANY(${array(UNDECIDED_REQUEST_STATUSES)})`)}`
   )
-  if (undecided.some((open) => covers(open, wanted, ownItem))) return null
+  const repeats = undecided.some((open) => covers(open, wanted, ownItem))
+  if (repeats && !addsRefundNote(wanted, undecided)) return null
   const corrected = CORRECTABLE_KINDS.includes(wanted.kind)
     ? undecided.find(
         (open) => open.kind === wanted.kind && open.submissionId === wanted.submissionId
@@ -460,9 +506,11 @@ async function saveRequest(
   if (corrected) {
     await tx.affected(sql`DELETE FROM change_requests WHERE id = ${corrected.id}`)
   }
+  const lostNote = corrected && refundNote(wanted) === null ? refundNote(corrected) : null
   return tx.one(
     sql`${insert(changeRequests, {
       ...wanted,
+      summary: lostNote === null ? wanted.summary : `${wanted.summary}; ${lostNote}`,
       caseId,
       status: CHANGE_REQUEST_STATUS.PENDING,
       createdAt: corrected?.createdAt ?? at,
@@ -614,6 +662,7 @@ export async function recordCaseTurn(target: TurnTarget, turn: CaseTurn): Promis
         ? heldReview(turn, supportCase)
         : null)
     const request = wanted ? await saveRequest(caseId, wanted, turn.at, tx) : null
+    if (turn.also) await saveRequest(caseId, turn.also, turn.at, tx)
 
     if (held) {
       return {
