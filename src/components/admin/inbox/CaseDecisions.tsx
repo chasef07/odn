@@ -7,7 +7,7 @@ import { MaybeFacts } from '@/components/admin/inbox/MaybeFacts'
 import { MaybeReasonNote } from '@/components/admin/inbox/MaybeReasonNote'
 import { OrderLine } from '@/components/admin/inbox/OrderLine'
 import { OrderPicker } from '@/components/admin/inbox/OrderPicker'
-import { RefundAsked } from '@/components/admin/inbox/RefundAsked'
+import { RefundAsked, refundsAsked } from '@/components/admin/inbox/RefundAsked'
 import { PatientChartSection } from '@/components/admin/inbox/PatientChartSection'
 import type { PatientPanel } from '@/db/patient-panel'
 import {
@@ -126,6 +126,11 @@ function OrderDecisions({
     order && chartDates ? latestPatientDates(messages, chartDates, order.maybeEmailSentAt) : null
   const withForm = order ? requests.find((request) => isNoteIssue(request.kind)) : undefined
   const send = order && !withForm ? sendChoice(order) : null
+  const refundsLeftOpen = order
+    ? refundsAsked(refunds, order.id, first.caseId).filter(
+        (refund) => withForm || !requests.some(({ id }) => id === refund.id)
+      )
+    : []
   const guessed = requests.some((request) => guessedOrder(request.proposed))
   const otherEmail = order !== null && order.email.toLowerCase() !== panel.email.toLowerCase()
 
@@ -138,6 +143,7 @@ function OrderDecisions({
       sameOrder={requests.filter((other) => other !== request).map((other) => other.kind)}
       elsewhere={elsewhere}
       needsLook={needsLook}
+      refundStaysOpen={refundsLeftOpen.length > 0}
       wroteSince={inbound.filter((message) => message.sentAt > request.createdAt).length}
       nextHref={nextHref(request)}
       actions={actionsFor?.(request)}
@@ -194,13 +200,7 @@ function OrderDecisions({
         >
           <MaybeReasonNote order={order} />
           {(withForm || send) && (
-            <RefundAsked
-              refunds={refunds.filter(
-                (refund) => withForm || !requests.some(({ id }) => id === refund.id)
-              )}
-              orderId={order.id}
-              caseId={first.caseId}
-            />
+            <RefundAsked refunds={refundsLeftOpen} orderId={order.id} caseId={first.caseId} />
           )}
           {cards}
           <PatientChartSection submission={order} issueId={first.id}>
@@ -211,6 +211,7 @@ function OrderDecisions({
                   requestId={first.id}
                   seen={seen}
                   send={send}
+                  refundStaysOpen={refundsLeftOpen.length > 0}
                   nextHref={nextHref(first)}
                 />
               </details>

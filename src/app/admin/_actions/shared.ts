@@ -12,6 +12,7 @@ import {
   getVerificationUrl,
   parseIssueDateInput,
 } from '@/lib/note-verification'
+import { formatDollars } from '@/lib/email-agent/decisions'
 import {
   settleSupportCasesForSubmission,
   type SubmissionSettlementOutcome,
@@ -216,6 +217,59 @@ export async function finishRefundedDenial(
 
 const REFUND_SETTLED = new Set(['pending', 'requires_action', 'succeeded'])
 
+async function stripeRefundsOf(
+  row: Submission
+): Promise<{ settled: Stripe.Refund | undefined; listed: string }> {
+  const { data } = await stripe.refunds.list({
+    payment_intent: row.stripePaymentIntentId,
+    limit: 100,
+  })
+  return {
+    settled: data.find(({ status }) => status !== null && REFUND_SETTLED.has(status)),
+    listed: data
+      .map(({ id, status, amount }) => `${id} ${status} ${formatDollars(amount)}`)
+      .join(', '),
+  }
+}
+
+export async function finishPendingRefund(row: Submission, at: Date): Promise<ActionResult> {
+  if (refundState(row.stripeRefundId) !== 'reserved' || row.denialReason === null) {
+    return { success: false, error: REFUND_MESSAGES.none }
+  }
+  let refund: Stripe.Refund
+  try {
+    const { settled, listed } = await stripeRefundsOf(row)
+    const coversPayment =
+      settled && row.paymentAmount !== null && settled.amount >= row.paymentAmount
+    if (listed && !coversPayment) {
+      return {
+        success: false,
+        error: `Stripe does not show a full refund for this payment (${listed}). Nothing was sent. Check the payment in Stripe.`,
+      }
+    }
+    refund =
+      settled ??
+      (await stripe.refunds.create({
+        payment_intent: row.stripePaymentIntentId,
+        reason: 'requested_by_customer',
+        metadata: { submissionId: row.id, processedBy: 'admin-refund-retry' },
+      }))
+  } catch (stripeError) {
+    logger.error('Stripe refund could not be finished:', stripeError)
+    if (refundCertainlyFailed(stripeError)) {
+      return {
+        success: false,
+        error: `Stripe refused the refund: ${errorMessage(stripeError).replace(/\.$/, '')}. The patient was not emailed. Check the payment in Stripe.`,
+      }
+    }
+    return {
+      success: false,
+      error: `Stripe still did not confirm the refund: ${errorMessage(stripeError).replace(/\.$/, '')}. The patient was not emailed. Try again in a few minutes, or check the payment in Stripe.`,
+    }
+  }
+  return finishRefundedDenial(row, refund, row.denialReason, at, false)
+}
+
 export type RefundSettlement =
   | { settled: 'recorded'; refundId: string; notice: ActionResult }
   | { settled: 'released'; status: SubmissionStatus }
@@ -230,13 +284,7 @@ export async function settleRefundReservation(
     throw new Error(`submission ${id} holds no refund reservation (${row.stripeRefundId})`)
   }
 
-  const { data: refunds } = await stripe.refunds.list({
-    payment_intent: row.stripePaymentIntentId,
-    limit: 100,
-  })
-  const refund = refunds.find(
-    (candidate) => candidate.status !== null && REFUND_SETTLED.has(candidate.status)
-  )
+  const { settled: refund, listed } = await stripeRefundsOf(row)
   const at = new Date()
 
   if (refund) {
@@ -248,8 +296,7 @@ export async function settleRefundReservation(
     return { settled: 'recorded', refundId: refund.id, notice }
   }
 
-  if (refunds.length > 0) {
-    const listed = refunds.map((candidate) => `${candidate.id} ${candidate.status}`).join(', ')
+  if (listed) {
     throw new Error(
       `Stripe lists no settled refund for ${row.stripePaymentIntentId}, only ${listed}; resolve them in Stripe before releasing the reservation`
     )

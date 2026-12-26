@@ -49,6 +49,7 @@ export function ChangeRequestCallout({
   seen,
   sameOrder,
   needsLook = false,
+  refundStaysOpen = false,
   elsewhere,
   wroteSince,
   nextHref,
@@ -61,6 +62,7 @@ export function ChangeRequestCallout({
   seen: SeenOnScreen
   sameOrder: ChangeRequestKind[]
   needsLook?: boolean
+  refundStaysOpen?: boolean
   elsewhere: number
   wroteSince: number
   nextHref: string | null
@@ -82,8 +84,11 @@ export function ChangeRequestCallout({
     kind === 'refund' &&
     Boolean(note?.paymentAmount) &&
     refundState(note?.stripeRefundId ?? null) === 'refunded'
+  const refundPending =
+    Boolean(note?.paymentAmount) && refundState(note?.stripeRefundId ?? null) === 'reserved'
   const canRefund =
     alreadyRefunded ||
+    (refundPending && (kind === 'refund' || !sameOrder.includes('REFUND'))) ||
     ((kind === 'refund' ||
       (!sameOrder.includes('REFUND') &&
         (note?.status === SubmissionStatus.MAYBE || note?.status === SubmissionStatus.APPROVED))) &&
@@ -154,6 +159,8 @@ export function ChangeRequestCallout({
             seen={seen}
             sameOrder={sameOrder}
             needsLook={needsLook}
+            refundStaysOpen={refundStaysOpen}
+            refundPending={refundPending}
             elsewhere={elsewhere}
             wroteSince={kind === 'refund' ? wroteSince : 0}
             canRefund={canRefund}

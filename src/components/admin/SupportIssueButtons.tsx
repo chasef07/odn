@@ -29,10 +29,10 @@ import {
   type IssueKind,
 } from '@/lib/email-agent/decisions'
 import { REQUEST_KIND_LABELS } from '@/lib/email-agent/labels'
-import { mentionsRefund } from '@/components/admin/inbox/refund-reason'
+import { mentionsRefund, REFUND_STAYS_OPEN } from '@/components/admin/inbox/refund-reason'
 import { wroteSinceText } from '@/components/admin/inbox/wrote-since'
 
-type Choice = { label: string; explains: string }
+type Choice = { label: string; explains: string; warning?: string }
 
 function listOf(kinds: ChangeRequestKind[]): string {
   return kinds.map((kind) => REQUEST_KIND_LABELS[kind]).join(', ')
@@ -54,11 +54,19 @@ const STANDARD_DENY_STATUSES: ReadonlySet<SubmissionStatus> = new Set([
 function refundChoice(
   voidsNote: boolean,
   alreadyRefunded: boolean,
+  refundPending: boolean,
   alsoSettles: ChangeRequestKind[],
   closes: string
 ): Choice {
   const siblings =
     alsoSettles.length > 0 ? ` Also settles on this order: ${listOf(alsoSettles)}.` : ''
+  if (refundPending) {
+    return {
+      label: 'Finish refund',
+      warning: 'A refund was started, but Stripe did not confirm it.',
+      explains: `Checks Stripe first. If the refund went through, it is recorded; if not, it is sent again. It cannot refund twice. Then voids the note and sends the patient one email in their thread.${siblings} ${closes}`,
+    }
+  }
   if (alreadyRefunded) {
     return {
       label: 'Tell patient',
@@ -188,6 +196,8 @@ export function SupportIssueButtons({
   wroteSince = 0,
   canRefund,
   alreadyRefunded = false,
+  refundPending = false,
+  refundStaysOpen = false,
   refundReason = 'Refund (Customer)',
   refundRecorded = false,
   needsLook = false,
@@ -206,6 +216,8 @@ export function SupportIssueButtons({
   wroteSince?: number
   canRefund: boolean
   alreadyRefunded?: boolean
+  refundPending?: boolean
+  refundStaysOpen?: boolean
   refundReason?: DenialReasonChoice
   refundRecorded?: boolean
   needsLook?: boolean
@@ -286,6 +298,7 @@ export function SupportIssueButtons({
     ? refundChoice(
         kind === 'refund' || orderStatus === SubmissionStatus.APPROVED,
         alreadyRefunded,
+        refundPending,
         settledByRefund,
         afterwards(others - settledByRefund.length)
       )
@@ -306,7 +319,8 @@ export function SupportIssueButtons({
       )}
     </>
   )
-  const refundDialog = refund && !alreadyRefunded && (
+  const needsNoReason = alreadyRefunded || refundPending
+  const refundDialog = refund && !needsNoReason && (
     <SelectDenialDialog
       open={open === 'confirmRefund'}
       onOpenChange={(opened) => setOpen(opened ? 'confirmRefund' : null)}
@@ -322,14 +336,14 @@ export function SupportIssueButtons({
     </SelectDenialDialog>
   )
 
-  if (open === 'confirmRefund' && refund && alreadyRefunded) {
+  if (open === 'confirmRefund' && refund && needsNoReason) {
     return (
       <div className="flex flex-col gap-2 rounded-md border border-red-200 bg-red-50 p-3">
         <p className="text-sm">{refund.explains}</p>
         {refundWarnings}
         <div className="flex gap-2">
-          <Button disabled={pending} onClick={() => run('approve')}>
-            Yes, send it
+          <Button disabled={pending} onClick={() => run(kind === 'refund' ? 'approve' : 'refund')}>
+            {refundPending ? 'Yes, finish refund' : 'Yes, send it'}
           </Button>
           <Button variant="outline" disabled={pending} onClick={() => setOpen(null)}>
             Cancel
@@ -533,19 +547,29 @@ export function SupportIssueButtons({
     run('askInfo', '', { maybe: maybeInput })
   }
 
+  const noteBlocked = refundPending && (kind === 'dates' || kind === 'note')
+
   return (
     <div className="flex flex-col gap-3">
+      {noteBlocked && !canRefund && (
+        <p className="text-sm font-medium text-amber-800">
+          A refund of this order was started, but Stripe did not confirm it. Choose Finish refund on
+          the refund request.
+        </p>
+      )}
       <ul className="flex flex-col gap-3">
-        {approve && (
+        {approve && !noteBlocked && (
           <ChoiceRow
-            choice={approve}
+            choice={
+              noteEdits && refundStaysOpen ? { ...approve, warning: REFUND_STAYS_OPEN } : approve
+            }
             icon={<Check className="h-4 w-4" />}
             className="bg-green-600 text-white hover:bg-green-700"
             disabled={pending}
             onClick={chooseApprove}
           />
         )}
-        {noteEdits && !isManual && (
+        {noteEdits && !isManual && !noteBlocked && (
           <li>
             <details>
               <summary className="cursor-pointer text-sm">
@@ -567,7 +591,7 @@ export function SupportIssueButtons({
             </details>
           </li>
         )}
-        {!alreadyRefunded && (
+        {!needsNoReason && (
           <ChoiceRow
             choice={deny}
             icon={<X className="h-4 w-4" />}
@@ -632,14 +656,17 @@ function ChoiceRow({
   return (
     <li className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
       <Button
-        className={`shrink-0 gap-1 sm:w-28 ${className}`}
+        className={`shrink-0 gap-1 sm:min-w-28 ${className}`}
         disabled={disabled}
         onClick={onClick}
       >
         {icon}
         {choice.label}
       </Button>
-      <span className="text-muted-foreground text-sm">{choice.explains}</span>
+      <span className="text-muted-foreground text-sm">
+        {choice.warning && <span className="font-medium text-amber-800">{choice.warning} </span>}
+        {choice.explains}
+      </span>
     </li>
   )
 }
