@@ -562,7 +562,7 @@ async function handToJason(found: SupportCase, input: HandOff, tx: Db): Promise<
 
 export async function recordHandOff(
   target: TurnTarget,
-  input: Omit<HandOff, 'summary'> & { readonly inbound: MessageFields }
+  input: Omit<HandOff, 'summary'> & { readonly inbound: MessageFields; readonly note?: string }
 ): Promise<{ readonly supportCase: SupportCase; readonly inbound: SupportCaseMessage }> {
   return db.transaction(async (tx) => {
     const found = await lockOrOpen(target, input.at, tx)
@@ -573,7 +573,9 @@ export async function recordHandOff(
       outcome: { toJason: { reason: input.reason } },
       writtenBy: null,
     })
-    const supportCase = await handToJason(found, { ...input, summary: input.inbound.subject }, tx)
+    const subject = summaryOf(input.inbound.subject)
+    const summary = input.note ? `${subject}. ${input.note}` : subject
+    const supportCase = await handToJason(found, { ...input, summary }, tx)
     return { supportCase, inbound }
   })
 }
