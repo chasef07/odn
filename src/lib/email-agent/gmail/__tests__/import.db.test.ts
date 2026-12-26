@@ -509,13 +509,24 @@ describe('importPendingEmails', () => {
 
     await receive(team('t2', 'Please send me the name of your clinic.'))
     await importPendingEmails(deps)
-    await receive(email('m3', { bodyText: 'Example Clinic' }))
+    models.classifyIntent.mockResolvedValueOnce(verdict('technical_issue'))
+    models.extractRequest.mockResolvedValueOnce({
+      ...NO_DETAILS,
+      refundRequest: 'asks',
+      newestAsksRefund: true,
+      refundReason: 'other',
+    } as never)
+    await receive(email('m3', { bodyText: 'Example Clinic. Please refund me.' }))
     await importPendingEmails(deps)
     expect(gmail.sent.slice(sent + 1).map((reply) => reply.body)).toEqual([
       expect.stringContaining(PASSED_ON),
     ])
     expect(await listCaseChangeRequests(caseId)).toEqual([
-      expect.objectContaining({ kind: 'REVIEW', reason: 'patient replied to a team member' }),
+      expect.objectContaining({
+        kind: 'REVIEW',
+        reason: 'patient replied to a team member',
+        summary: expect.stringContaining('also asked for a refund'),
+      }),
     ])
   })
 

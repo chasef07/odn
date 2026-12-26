@@ -762,6 +762,49 @@ describe('recordCaseTurn', () => {
       ).toEqual({ ok: false, refusal: { reason: 'missing' } })
     })
 
+    it('raises a mentioned refund to an asked one, and drops it when it is taken back', async () => {
+      const { caseId } = await waitingOn({ ...dates, summary: 'Dates; also mentions a refund' })
+      for (const note of ['also asked for a refund', 'says they do not want a refund']) {
+        const again = { ...dates, summary: `Dates; ${note}` }
+        await recordCaseTurn({ caseId }, turn({ request: again, at: later }))
+        expect((await pendingOn(caseId)).map((made) => made.summary)).toEqual([again.summary])
+      }
+    })
+
+    it('saves a refund asked for again after it was taken back', async () => {
+      const question = { ...refund, kind: 'REVIEW' as const, proposed: {}, reason: 'unsure' }
+      const noted = (note: string) => ({ ...question, summary: `My note; ${note}` })
+      const asked = noted('also asked for a refund')
+      const { caseId } = await waitingOn({ ...question, summary: 'I also asked for a refund' })
+      const saved: (string | undefined)[] = []
+      let clock = later.getTime()
+      for (const request of [asked, noted('says they do not want a refund'), asked, asked]) {
+        clock += 60_000
+        const at = new Date(clock)
+        saved.push((await recordCaseTurn({ caseId }, turn({ request, at }))).request?.summary)
+      }
+      expect(saved).toEqual([
+        'My note; also asked for a refund',
+        'My note; says they do not want a refund',
+        'My note; also asked for a refund',
+        undefined,
+      ])
+    })
+
+    it('saves the same dates again when a refund was asked for this time, and keeps saying so', async () => {
+      const { caseId } = await waitingOn(dates)
+      const withRefund = { ...dates, summary: `${dates.summary}; also asked for a refund` }
+      const corrected = { ...dates, proposed: { endDate: '2026-12-12' }, summary: 'To Dec 12' }
+
+      await recordCaseTurn({ caseId }, turn({ request: withRefund, at: later }))
+      expect((await pendingOn(caseId)).map((made) => made.summary)).toEqual([withRefund.summary])
+
+      await recordCaseTurn({ caseId }, turn({ request: corrected, at: later }))
+      expect((await pendingOn(caseId)).map((made) => made.summary)).toEqual([
+        'To Dec 12; also asked for a refund',
+      ])
+    })
+
     it('leaves a decided request alone when the patient asks for the same kind again', async () => {
       const { caseId, first } = await waitingOn(dates)
       await waitingOn(refund)

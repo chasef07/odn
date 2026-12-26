@@ -92,10 +92,8 @@ export async function runQueueRequest(
   return { ...runQueueRequestFor(tag, email, submission, answered), submissionId: submission.id }
 }
 
-function withDeclinedRefund(email: InboundEmail, details: RequestDetails): RequestDetails {
-  const declines = DECLINES_REFUND.test(email.bodyText)
-  const alsoAsks = ASKS_REFUND.test(email.bodyText.replace(DECLINES_REFUND, ''))
-  return declines && !alsoAsks ? { ...details, refundRequest: 'not_asking' } : details
+export function withDeclinedRefund(email: InboundEmail, details: RequestDetails): RequestDetails {
+  return declinesRefund(email) ? { ...details, refundRequest: 'not_asking' } : details
 }
 
 function asksWhereItIs(
@@ -185,7 +183,7 @@ export function runQueueRequestFor(
   details: RequestDetails
 ): WorkflowResult {
   const request = { tag, email, submission, details }
-  const result = alsoRefund(request, runTag(request))
+  const result = runTag(request)
   return statusFollowUp(request, result) ?? result
 }
 
@@ -455,7 +453,10 @@ function queueMaybeAnswer(request: Request, summary: string): WorkflowResult {
 
 const MAX_ANSWER_QUOTE = 2000
 
-export const ASKS_REFUND = /\b(refund|money back|reimburse)/i
+export const ASKS_REFUND =
+  /\b(refund|money back|reimburse|reembols|return my money|devolv\w*\s+(?:(?:mi|el)\s+)?dinero|devuelv\w*\s+(?:(?:mi|el)\s+)?dinero)/i
+
+const MAY_ASK_REFUND = /\bmy money\b|\bcancel|\bdinero\b/i
 
 const DECLINES_REFUND =
   /(?:\bnot|n['’]?t|\bnever|\bno longer)\s+(?:ask|want|need|request|look)(?:ing)?(?:\s+for)?(?:\s+(?:a|an|the|my|any))?\s+(?:refund|money back)\b|\bno\s+(?:quiero|necesito|pido|estoy pidiendo)\s+(?:(?:un|el|mi|ning[uú]n)\s+)?reembolso\b/i
@@ -518,16 +519,27 @@ function declinedNextStep(request: Request): ChangeStep | null {
   return changeAsked(details) === null ? null : 'other_change'
 }
 
-export function mentionsRefund(email: InboundEmail): boolean {
-  return ASKS_REFUND.test(email.bodyText.replace(DECLINES_REFUND, ''))
+export function declinesRefund(email: InboundEmail): boolean {
+  return DECLINES_REFUND.test(email.bodyText) && !mayAskRefund(email)
 }
 
-function alsoRefund({ email, details }: Request, result: WorkflowResult): WorkflowResult {
-  const { queue: item } = result
-  if (!item || item.kind === 'REFUND' || item.proposed.reason === 'duplicate_charge') return result
-  if (!wantsRefund(details) && !mentionsRefund(email)) return result
-  const refund = wantsRefund(details) ? 'also asked for a refund' : 'also mentions a refund'
-  return { ...result, queue: { ...item, summary: `${item.summary}; ${refund}` } }
+export function mayAskRefund(email: InboundEmail): boolean {
+  const firstMessage = (email.history ?? []).every((message) => message.from !== 'patient')
+  return (
+    mentionsRefund(email) ||
+    MAY_ASK_REFUND.test(email.bodyText) ||
+    (firstMessage && ASKS_REFUND.test(email.subject))
+  )
+}
+
+export function mentionedRefundBefore(email: InboundEmail): boolean {
+  return (email.history ?? []).some(
+    ({ from, text }) => from === 'patient' && ASKS_REFUND.test(text.replace(DECLINES_REFUND, ''))
+  )
+}
+
+export function mentionsRefund(email: InboundEmail): boolean {
+  return ASKS_REFUND.test(email.bodyText.replace(DECLINES_REFUND, ''))
 }
 
 function employerDeclined(request: Request): WorkflowResult {

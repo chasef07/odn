@@ -78,6 +78,9 @@ type Given = {
   openRequests?: string[]
   emergency?: number
   failsReading?: boolean
+  failsResend?: boolean
+  failsNewAddress?: boolean
+  mode?: 'live' | 'dry-run'
 }
 
 function verdict(tag: IntentTag, top: number) {
@@ -89,6 +92,7 @@ function verdict(tag: IntentTag, top: number) {
 }
 
 async function run(given: Given): Promise<Outcome> {
+  let reads = 0
   const orders = given.orders ?? [order()]
   const snapshot: PatientSnapshot = {
     email: SENDER,
@@ -123,14 +127,16 @@ async function run(given: Given): Promise<Outcome> {
       query.by === 'email' && query.email !== SENDER ? (given.elsewhere ?? []) : orders
     ),
     getActiveVerification: vi.fn(async () => ({ id: 'ver_1' })),
-    resendNote: vi.fn(async (input: { submissionId: string; verificationId: string }) => input),
+    resendNote: vi.fn(async (input: { submissionId: string; verificationId: string }) => {
+      if (given.failsResend) throw new Error('mail is down')
+      return input
+    }),
     now: vi.fn(() => at(NOW)),
     ...knowledgeFakes(),
-    extractEmailChange: vi.fn(async () => ({
-      correctEmail: null,
-      wrongEmail: null,
-      ...given.change,
-    })),
+    extractEmailChange: vi.fn(async () => {
+      if (given.failsNewAddress && reads++ > 0) throw new Error('model is down')
+      return { correctEmail: null, wrongEmail: null, ...given.change }
+    }),
     emptyReply: vi.fn(async () => 0.1),
     acknowledgesOnly: vi.fn(async () => 0.1),
     addsNothing: vi.fn(async () => given.addsNothing ?? 0.9),
@@ -159,7 +165,7 @@ async function run(given: Given): Promise<Outcome> {
       },
     }),
   }
-  return processEmail(email, deps, { mode: 'dry-run', gate: GATE })
+  return processEmail(email, deps, { mode: given.mode ?? 'dry-run', gate: GATE })
 }
 
 function sent(templateId: TemplateId, slots = {}, sentAt = '2026-12-07T14:00:00.000Z') {
@@ -406,7 +412,7 @@ describe('a request inside an emergency email', () => {
       { tag: 'extension', body: 'I fainted. Extend it', details: {} },
       'Extend',
     ],
-    ['reading it fails', { failsReading: true }, 'could not check'],
+    ['reading it fails', { failsReading: true }, 'other requests. Also mentions a refund'],
   ])('still sends the emergency reply and tells Jason when %s', async (_n, extra, note) => {
     vi.spyOn(console, 'error').mockImplementation(() => {})
     const given: Given = { tag: 'refund', body, emergency, details: refund }
@@ -782,6 +788,358 @@ describe('a refund asked for while an answer waits with Jason, read as a status 
   it('adds nothing when the refund already waits', async () => {
     const outcome = await run({ ...given, requests: [answer, refund] })
     expect(outcome.queue).toBeNull()
+  })
+})
+
+describe('a refund the patient asks for is never lost', () => {
+  const ASKS = { refundRequest: 'asks' as const, newestAsksRefund: true }
+  const NOTE_DAYS = { firstDay: day('2026-12-01'), lastDay: day('2026-12-03') }
+  const pending = (kind: CaseRequest['kind']): CaseRequest => ({
+    kind,
+    submissionId: ORDER_ID,
+    proposed: { firstDay: '2026-12-02', lastDay: '2026-12-03' },
+    status: 'PENDING',
+  })
+  const asked = (tag: IntentTag, lastReply: TemplateId, slots = {}): Partial<Given> => ({
+    history: [
+      { from: 'patient', text: 'I want a refund.', sentAt: '2026-12-06T15:00:00.000Z' },
+      {
+        from: 'us',
+        text: renderTemplate(lastReply, slots).text,
+        sentAt: '2026-12-06T15:01:00.000Z',
+        templateId: lastReply,
+      },
+    ],
+    caseState: { status: 'WAITING_PATIENT', tag, lastReply },
+  })
+  const seen = (outcome: Outcome) =>
+    outcome.queue?.kind === 'REFUND' ||
+    (outcome.queue?.summary ?? '').includes('also asked for a refund')
+
+  const WITH_REFUND = 'It has been two days. Please refund me.'
+  it.each<[string, Given]>([
+    [
+      'status question after we asked why',
+      {
+        tag: 'note_status',
+        body: 'Any update?',
+        details: { refundRequest: 'asks', newestAsksRefund: false },
+        ...asked('refund', 'ask_refund_reason'),
+      },
+    ],
+    [
+      'status question after we asked what the employer said',
+      {
+        tag: 'note_status',
+        body: 'Any update?',
+        details: { refundRequest: 'asks', newestAsksRefund: false, refundReason: 'not_accepted' },
+        ...asked('employer_declined', 'employer_feedback'),
+      },
+    ],
+    ['note_status', { tag: 'note_status', body: WITH_REFUND, details: ASKS }],
+    [
+      'days the note already covers',
+      { tag: 'dates_wrong', body: WITH_REFUND, details: { ...ASKS, ...NOTE_DAYS } },
+    ],
+    [
+      'days too long ago',
+      {
+        tag: 'dates_wrong',
+        body: WITH_REFUND,
+        details: { ...ASKS, firstDay: day('2026-09-01'), lastDay: day('2026-09-02') },
+      },
+    ],
+    [
+      'new days on an order under review',
+      {
+        tag: 'dates_wrong',
+        body: WITH_REFUND,
+        orders: [order({ status: 'PENDING_REVIEW' })],
+        details: { ...ASKS, firstDay: day('2026-12-02'), lastDay: day('2026-12-04') },
+      },
+    ],
+    ['unclear days', { tag: 'dates_wrong', body: WITH_REFUND, details: ASKS }],
+    ['extension', { tag: 'extension', body: WITH_REFUND, details: ASKS }],
+    ['diagnosis_change', { tag: 'diagnosis_change', body: WITH_REFUND, details: ASKS }],
+    ['form', { tag: 'form', body: WITH_REFUND, details: ASKS }],
+    ['general_question', { tag: 'general_question', body: WITH_REFUND, details: ASKS }],
+    ['name_correction', { tag: 'name_correction', body: WITH_REFUND, details: ASKS }],
+    ['accommodations', { tag: 'accommodations', body: WITH_REFUND, details: ASKS }],
+    ['duplicate_submission', { tag: 'duplicate_submission', body: WITH_REFUND, details: ASKS }],
+    ['denied_followup', { tag: 'denied_followup', body: WITH_REFUND, details: ASKS }],
+    ['unclear message', { tag: 'other', probability: 0.3, body: WITH_REFUND, details: ASKS }],
+    [
+      'a corrected email address',
+      {
+        tag: 'refund',
+        body: 'I never received my note. I want a refund. My email is robin.new@example.com',
+        details: ASKS,
+        change: { correctEmail: 'robin.new@example.com', wrongEmail: SENDER },
+      },
+    ],
+    [
+      'a bare refund request while a date change waits',
+      {
+        tag: 'refund',
+        body: 'Please refund me',
+        details: ASKS,
+        requests: [pending('DATES')],
+        caseState: { status: 'WAITING_DOCTOR', tag: 'dates_wrong', lastReply: 'queued_dates' },
+      },
+    ],
+    [
+      'an order we cannot find',
+      { tag: 'note_status', body: WITH_REFUND, details: ASKS, orders: [] },
+    ],
+  ])('%s', async (_name, given) => {
+    expect(seen(await run(given))).toBe(true)
+  })
+
+  it.each([
+    'No he recibido mi nota. Quiero un reembolso.',
+    'Still no note. Cancel my order and return my money',
+    'Quiero que me devuelvan mi dinero',
+  ])('hears a refund in "%s"', async (body) => {
+    expect(seen(await run({ tag: 'note_status', body, details: ASKS }))).toBe(true)
+  })
+
+  it('does not guess the order when the wanted days match another one', async () => {
+    const newer = order({
+      id: 'c0ffee00-0000-4000-8000-000000000002',
+      firstDayOff: new Date('2026-12-06T00:00:00.000Z'),
+      lastDayOff: new Date('2026-12-08T00:00:00.000Z'),
+      createdAt: instantOf(at('2026-12-06T15:00:00.000Z')),
+    })
+    const outcome = await run({
+      tag: 'dates_wrong',
+      body: 'My note is wrong, it should say December 1 to 3. Please refund me.',
+      orders: [newer, order()],
+      details: { ...ASKS, ...NOTE_DAYS },
+    })
+    expect(outcome.reply?.templateId).toBe('ask_which_submission')
+    expect(outcome.queue?.kind).toBe('REVIEW')
+    expect(seen(outcome)).toBe(true)
+  })
+
+  it('still queues the refund when the note could not be resent', async () => {
+    const outcome = await run({
+      tag: 'refund',
+      body: 'I never received my note. I want a refund.',
+      details: ASKS,
+      noteUnwanted: 0.9,
+    })
+    expect(outcome.queue?.kind).toBe('REFUND')
+    expect(outcome.reply?.templateId).toBe('queued_refund')
+  })
+
+  it('does not tell a patient to wait when their refund waits on an answer from them', async () => {
+    const outcome = await run({
+      tag: 'refund',
+      body: 'Also, I do not need the note any more, please refund me.',
+      details: { ...ASKS, refundReason: 'no_longer_needed' },
+      history: [
+        {
+          from: 'us',
+          text: 'Which card did you pay with?',
+          sentAt: '2026-12-07T15:00:30.000Z',
+          templateId: 'decision_needs_info',
+        },
+      ],
+      requests: [{ ...pending('REFUND'), proposed: { reason: 'other' }, status: 'NEEDS_INFO' }],
+      caseState: { status: 'WAITING_PATIENT', tag: 'refund', lastReply: 'decision_needs_info' },
+    })
+    expect(outcome.reply).toBeNull()
+    expect(outcome.queue?.kind).toBe('REVIEW')
+  })
+
+  it('keeps the waiting refund and its reason when the patient asks how long it takes', async () => {
+    const outcome = await run({
+      tag: 'general_question',
+      body: 'How long will it take for the refund to process?',
+      orders: [
+        order({
+          status: 'MAYBE',
+          maybeReason: 'DATES_EXCEED_ALLOWED_RANGE',
+          maybeApprovedDays: 3,
+          maybeEmailSentAt: new Date('2026-12-06T15:00:00.000Z'),
+        }),
+      ],
+      details: ASKS,
+      requests: [{ ...pending('REFUND'), proposed: { reason: 'not_accepted' } }],
+      caseState: { status: 'WAITING_DOCTOR', tag: 'refund', lastReply: 'queued_refund' },
+      addsNothing: 0.1,
+    })
+    expect(outcome.queue?.kind).toBe('REVIEW')
+  })
+
+  it('does not fail after resending the note, so a retry cannot send it twice', async () => {
+    const outcome = await run({
+      tag: 'note_status',
+      body: 'I never got my note, please refund me. My manager is boss@example.org',
+      details: ASKS,
+      failsNewAddress: true,
+      mode: 'live',
+    })
+    expect(outcome.reply?.templateId).toBe('queued_refund_resent')
+    expect(outcome.queue?.kind).toBe('REFUND')
+  })
+
+  it('tells the patient about the refund when the resend itself fails', async () => {
+    const outcome = await run({
+      tag: 'refund',
+      body: 'I never received my note. I want a refund.',
+      details: ASKS,
+      failsResend: true,
+      mode: 'live',
+    })
+    expect(outcome.queue?.kind).toBe('REFUND')
+    expect(outcome.reply?.templateId).toBe('queued_refund')
+  })
+
+  it.each<[string, Partial<Given>]>([
+    ['names two orders', { body: 'Where are #C0FFEE00 and #BEEF0000? Please refund both.' }],
+    [
+      'still did not say which order',
+      {
+        body: 'The one that is still being reviewed. I want a refund.',
+        ...asked('note_status', 'ask_which_submission', { submissions: 'two orders' }),
+      },
+    ],
+  ])('names the refund, on no order, when the patient %s', async (_name, given) => {
+    const outcome = await run({
+      tag: 'note_status',
+      body: '',
+      details: ASKS,
+      orders: [
+        order({
+          id: 'beef0000-0000-4000-8000-000000000002',
+          createdAt: instantOf(at('2026-12-05T15:00:00.000Z')),
+        }),
+        order({ status: 'PENDING_REVIEW' }),
+      ],
+      ...given,
+    })
+    expect(outcome.queue?.kind).toBe('REVIEW')
+    expect(seen(outcome)).toBe(true)
+  })
+
+  it('names a refund asked for earlier on the change the patient then explained', async () => {
+    const outcome = await run({
+      tag: 'employer_declined',
+      body: 'It should say remote employee.',
+      details: {
+        refundRequest: 'asks',
+        newestAsksRefund: false,
+        employerNextStep: 'other_change',
+        requestedChange: 'Say remote employee',
+      },
+      ...asked('employer_declined', 'ask_employer_change'),
+    })
+    expect(outcome.queue).not.toBeNull()
+    expect(seen(outcome)).toBe(true)
+  })
+
+  it('names a refund for one order while a refund for another waits', async () => {
+    const outcome = await run({
+      tag: 'dates_wrong',
+      body: 'It should be December 2 to 3. I want a refund for this one too.',
+      details: { ...ASKS, firstDay: day('2026-12-02'), lastDay: day('2026-12-03') },
+      requests: [{ ...pending('REFUND'), submissionId: 'c0ffee00-0000-4000-8000-000000000009' }],
+    })
+    expect(outcome.queue?.kind).toBe('DATES')
+    expect(seen(outcome)).toBe(true)
+  })
+
+  it('tells Jason when a declined refund is asked for again', async () => {
+    const outcome = await run({
+      tag: 'note_status',
+      body: 'Where is my note? I still want my refund.',
+      details: ASKS,
+      requests: [{ ...pending('REFUND'), proposed: { reason: 'other' }, status: 'DECLINED' }],
+    })
+    expect(seen(outcome)).toBe(true)
+  })
+
+  it('keeps a new address given with a refund while another request waits', async () => {
+    const outcome = await run({
+      tag: 'note_status',
+      body: 'Please refund me. My email is now robin.new@example.com',
+      details: ASKS,
+      change: { correctEmail: 'robin.new@example.com' },
+      requests: [pending('DATES')],
+      caseState: { status: 'WAITING_DOCTOR', tag: 'dates_wrong', lastReply: 'queued_dates' },
+    })
+    expect(outcome.queue).toMatchObject({
+      kind: 'REFUND',
+      proposed: { correctEmail: 'robin.new@example.com' },
+    })
+  })
+
+  it('notes a refund wanted only if we cannot help, on the refusal and on a later item', async () => {
+    const only = { refundRequest: 'not_asking' as const, newestAsksRefund: false }
+    const body = 'It must say December 1 to 3. If you cannot fix it, refund me.'
+    const refused = await run({ tag: 'dates_wrong', body, details: { ...only, ...NOTE_DAYS } })
+    expect(refused.queue?.summary).toContain('mentions a refund')
+    const later = await run({
+      tag: 'dates_wrong',
+      body: 'December 2 to 4',
+      details: { ...only, firstDay: day('2026-12-02'), lastDay: day('2026-12-04') },
+      history: [{ from: 'patient', text: body, sentAt: '2026-12-06T15:00:00.000Z' }],
+    })
+    expect(later.queue?.kind).toBe('DATES')
+    expect(later.queue?.summary).toContain('mentions a refund')
+  })
+
+  it('does not queue one when the patient chose a change to the note', async () => {
+    const outcome = await run({
+      tag: 'employer_declined',
+      body: 'No, leave the diagnosis off.',
+      details: { refundRequest: 'asks', newestAsksRefund: false },
+      ...asked('employer_declined', 'diagnosis_privacy'),
+    })
+    expect(outcome.queue?.kind).not.toBe('REFUND')
+  })
+
+  it('resends the missing note and queues the refund in one reply', async () => {
+    const outcome = await run({
+      tag: 'note_status',
+      body: 'Where is my note? I want a refund',
+      details: ASKS,
+    })
+    expect(outcome.reply?.templateId).toBe('queued_refund_resent')
+    expect(outcome.patientCase.status).toBe('WAITING_DOCTOR')
+  })
+
+  it('tells Jason when it could not check, and keeps the note it resent', async () => {
+    const outcome = await run({ tag: 'note_status', body: WITH_REFUND, failsReading: true })
+    expect(outcome.reply?.templateId).toBe('note_resent')
+    expect(outcome.queue?.reason).toContain('could not check')
+  })
+
+  it.each<[string, Partial<Given>]>([
+    [
+      'the patient is not asking',
+      { body: "I'm not asking for a refund. Where is my note?", details: ASKS },
+    ],
+    [
+      'the patient took it back',
+      {
+        body: 'Forget it, I will keep the note. Any update?',
+        details: { refundRequest: 'not_asking', newestAsksRefund: false },
+        ...asked('refund', 'ask_refund_reason'),
+      },
+    ],
+    [
+      'one already waits on another case',
+      { body: WITH_REFUND, details: ASKS, openRequests: [{ kind: 'REFUND' }] as never },
+    ],
+    [
+      'the order was already refunded',
+      { body: WITH_REFUND, details: ASKS, orders: [order({ stripeRefundId: 're_1' })] },
+    ],
+  ])('adds nothing when %s', async (_name, given) => {
+    const outcome = await run({ tag: 'note_status', body: '', ...given })
+    expect(seen(outcome)).toBe(false)
   })
 })
 
