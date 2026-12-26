@@ -2,6 +2,7 @@ import {
   PATIENT_WROTE_AGAIN_REASON,
   REFUND_ASKED_NOTE,
   REFUND_MENTIONED_NOTE,
+  REFUND_WITHDRAWN_NOTE,
 } from '@/db/support-case-lifecycle'
 import { logger } from '@/lib/logger'
 import type { IntentTag } from './classify'
@@ -17,7 +18,15 @@ import type {
   WorkflowDeps,
   WorkflowResult,
 } from './types'
-import { mentionsRefund, runQueueRequest, wantsRefund, withDeclinedRefund } from './workflows/queue'
+import {
+  declinesRefund,
+  mayAskRefund,
+  mentionedRefundBefore,
+  mentionsRefund,
+  runQueueRequest,
+  wantsRefund,
+  withDeclinedRefund,
+} from './workflows/queue'
 
 export const REFUND_ASKED_REASON = 'patient asked for a refund'
 
@@ -30,12 +39,31 @@ export const ASKS_NOTHING: readonly IntentTag[] = [
   'other',
 ]
 
+const WHICH_ORDER: readonly TemplateId[] = [
+  'ask_which_submission',
+  'ask_reference',
+  'reference_not_found',
+]
+
+const REFUND_QUESTIONS: readonly TemplateId[] = [
+  'ask_refund_reason',
+  'employer_feedback',
+  'school_feedback',
+  'offer_note_help',
+  'refund_confirm_void',
+  ...WHICH_ORDER,
+]
+
 const REFUSALS: readonly TemplateId[] = [
+  'already_covered',
+  'not_able_to_include',
   'cannot_modify',
   'cannot_excuse',
   'diagnosis_not_added',
   'denied_restate',
 ]
+
+const REFUND_DONE: readonly TemplateId[] = ['refund_already_started', 'request_approved']
 
 export type Settled = Omit<WorkflowResult, 'queue'> & {
   queue: QueueRequest | null
@@ -59,9 +87,12 @@ function surelyRefund({ intent, gate }: Settled): boolean {
   return intent?.tag === 'refund' && gate?.pass === true
 }
 
-function refundOpen({ requests, snapshot }: InboundEmail): boolean {
+function refundOpen({ requests, snapshot }: InboundEmail, { submissionId }: Settled): boolean {
   const here = (requests ?? []).some(
-    (made) => made.kind === 'REFUND' && (made.status === 'PENDING' || made.status === 'NEEDS_INFO')
+    (made) =>
+      made.kind === 'REFUND' &&
+      (made.status === 'PENDING' || made.status === 'NEEDS_INFO') &&
+      (!made.submissionId || !submissionId || made.submissionId === submissionId)
   )
   const elsewhere = (snapshot?.openCases ?? []).some((open) =>
     open.openRequests.some((request) => request.kind === 'REFUND')
@@ -71,7 +102,7 @@ function refundOpen({ requests, snapshot }: InboundEmail): boolean {
 
 function answersRefundQuestion({ caseState }: InboundEmail): boolean {
   if (!caseState?.tag || !caseState.lastReply) return false
-  return REFUND_TAGS.includes(caseState.tag) && REPLY_EFFECT[caseState.lastReply] === 'asks'
+  return REFUND_TAGS.includes(caseState.tag) && REFUND_QUESTIONS.includes(caseState.lastReply)
 }
 
 function detailsIn(extracted: Outcome['extracted']): RequestDetails | null {
@@ -108,12 +139,15 @@ export async function keepRefund(
 ): Promise<Settled> {
   const { queue: item } = decided
   if (item?.kind === 'REFUND' || item?.proposed.reason === 'duplicate_charge') return decided
-  if (refundOpen(email) || handledByRefundWorkflow(email, decided)) return decided
+  if (refundOpen(email, decided) || handledByRefundWorkflow(email, decided)) return decided
+  if (item && declinesRefund(email)) {
+    return { ...decided, queue: noted(item, REFUND_WITHDRAWN_NOTE) }
+  }
   const known = detailsIn(decided.extracted)
-  const mentioned = mentionsRefund(email)
   const mayAsk =
-    mentioned ||
-    surelyRefund(decided) ||
+    mayAskRefund(email) ||
+    (mentionedRefundBefore(email) && item !== null && known !== null) ||
+    decided.intent?.tag === 'refund' ||
     answersRefundQuestion(email) ||
     known?.newestAsksRefund === true ||
     (item !== null && known !== null && wantsRefund(known))
@@ -129,6 +163,12 @@ export async function keepRefund(
     const unread = item ?? asReview('may ask for a refund, the agent could not check')
     return { ...decided, queue: noted(unread, REFUND_MENTIONED_NOTE) }
   }
+}
+
+function conditionStands(email: InboundEmail, { refundRequest }: RequestDetails): boolean {
+  const decidedYet = (email.requests ?? []).length > 0
+  const helpTaken = email.caseState?.tag != null && REFUND_TAGS.includes(email.caseState.tag)
+  return refundRequest === 'not_asking' && !decidedYet && !helpTaken && mentionedRefundBefore(email)
 }
 
 function stillUnanswered(email: InboundEmail, { refundRequest }: RequestDetails): boolean {
@@ -170,7 +210,7 @@ async function settle(
   asReview: AsReview
 ): Promise<Settled> {
   const { queue: item, reply } = decided
-  const mentioned = mentionsRefund(email)
+  const mentioned = mentionsRefund(email) || (item !== null && conditionStands(email, details))
   const taggedRefund = surelyRefund(decided) && details.refundRequest === null
   if (!wantsRefund(details) && !taggedRefund && !stillUnanswered(email, details)) {
     if (!mentioned) return decided
@@ -181,12 +221,22 @@ async function settle(
       queue: noted(item ?? asReview('patient mentions a refund'), REFUND_MENTIONED_NOTE),
     }
   }
-  if (item && item.reason !== PATIENT_WROTE_AGAIN_REASON) {
+  const failedStatus = item?.kind === 'REVIEW' && decided.workflow?.tag === 'note_status'
+  if (item && item.reason !== PATIENT_WROTE_AGAIN_REASON && !failedStatus) {
     return { ...decided, queue: noted(item, REFUND_ASKED_NOTE) }
   }
-  const refund = await refundAtOnce(email, details, deps)
-  if (refund.queue) return withRefund(decided, details, refund, refund.queue)
-  if (refund.reply && REPLY_EFFECT[refund.reply.templateId] === 'resolves') return decided
+  const orderUnclear = reply !== null && WHICH_ORDER.includes(reply.templateId)
+  if (!orderUnclear) {
+    const refund = await refundAtOnce(email, details, deps)
+    const sameOrder = !decided.submissionId || decided.submissionId === refund.submissionId
+    if (refund.queue && sameOrder) {
+      const queue = failedStatus
+        ? withNote(refund.queue, `Note status: ${item.reason}`)
+        : refund.queue
+      return withRefund(decided, details, refund, queue)
+    }
+    if (refund.reply && REFUND_DONE.includes(refund.reply.templateId)) return decided
+  }
   return {
     ...decided,
     queue: noted(item ?? asReview(REFUND_ASKED_REASON), REFUND_ASKED_NOTE),

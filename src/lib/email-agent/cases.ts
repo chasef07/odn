@@ -214,7 +214,7 @@ function answerToTeam(
   const { queue } = outcome
   if (queue && (queue.kind !== 'REVIEW' || outcome.toJason?.reason === 'emergency')) return queue
   return review(
-    subject,
+    queue?.summary ?? subject,
     queue ? { submissionId: queue.submissionId, proposed: queue.proposed } : order,
     PATIENT_ANSWERED_TEAM_REASON
   )

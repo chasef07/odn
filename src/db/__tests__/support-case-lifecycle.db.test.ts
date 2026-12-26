@@ -762,6 +762,15 @@ describe('recordCaseTurn', () => {
       ).toEqual({ ok: false, refusal: { reason: 'missing' } })
     })
 
+    it('raises a mentioned refund to an asked one, and drops it when it is taken back', async () => {
+      const { caseId } = await waitingOn({ ...dates, summary: 'Dates; also mentions a refund' })
+      for (const note of ['also asked for a refund', 'says they do not want a refund']) {
+        const again = { ...dates, summary: `Dates; ${note}` }
+        await recordCaseTurn({ caseId }, turn({ request: again, at: later }))
+        expect((await pendingOn(caseId)).map((made) => made.summary)).toEqual([again.summary])
+      }
+    })
+
     it('saves the same dates again when a refund was asked for this time, and keeps saying so', async () => {
       const { caseId } = await waitingOn(dates)
       const withRefund = { ...dates, summary: `${dates.summary}; also asked for a refund` }

@@ -296,7 +296,9 @@ async function handOff(
       !emergency &&
       (await keepRefund(email, { ...settled, queue: item }, deps, asReview))),
   }
-  const { queue } = decided
+  const newRefund = decided.queue?.kind === 'REFUND' && item?.kind !== 'REFUND'
+  const queue =
+    newRefund && decided.queue ? await withNewAddress(decided.queue, email, deps) : decided.queue
   return {
     ...decided,
     queue,
@@ -710,16 +712,21 @@ async function runWorkflow(
 ): Promise<Ran> {
   const ran = await runTag(workflow, modelTag, email, deps, mode)
   if (!ran.queue || ran.workflow?.tag === 'wrong_email') return ran
+  return { ...ran, queue: await withNewAddress(ran.queue, email, deps) }
+}
+
+async function withNewAddress(
+  item: QueueRequest,
+  email: InboundEmail,
+  deps: WorkflowDeps
+): Promise<QueueRequest> {
   const change = await ownNewAddress(email, deps)
-  if (!change) return ran
+  if (!change) return item
   const { correctEmail } = change
   return {
-    ...ran,
-    queue: {
-      ...ran.queue,
-      proposed: { ...ran.queue.proposed, correctEmail },
-      summary: `${ran.queue.summary}. Also gave a corrected email address: ${correctEmail}`,
-    },
+    ...item,
+    proposed: { ...item.proposed, correctEmail },
+    summary: `${item.summary}. Also gave a corrected email address: ${correctEmail}`,
   }
 }
 

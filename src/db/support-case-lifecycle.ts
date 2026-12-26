@@ -445,14 +445,21 @@ function namesChange({ proposed }: Pick<Asked, 'proposed'>): boolean {
 
 export const REFUND_ASKED_NOTE = 'also asked for a refund'
 export const REFUND_MENTIONED_NOTE = 'also mentions a refund'
+export const REFUND_WITHDRAWN_NOTE = 'says they do not want a refund'
 
 function refundNote({ summary }: Pick<Asked, 'summary'>): string | null {
-  return [REFUND_ASKED_NOTE, REFUND_MENTIONED_NOTE].find((note) => summary.includes(note)) ?? null
+  return (
+    [REFUND_WITHDRAWN_NOTE, REFUND_ASKED_NOTE, REFUND_MENTIONED_NOTE].find((note) =>
+      summary.includes(note)
+    ) ?? null
+  )
 }
 
 function covers(open: Asked, wanted: Asked, ownItem: boolean): boolean {
   if (open.kind !== wanted.kind) return false
-  if (refundNote(wanted) !== null && refundNote(open) === null) return false
+  const note = refundNote(wanted)
+  const weaker = note === REFUND_MENTIONED_NOTE && refundNote(open) === REFUND_ASKED_NOTE
+  if (note !== null && note !== refundNote(open) && !weaker) return false
   if (wanted.kind !== 'REVIEW' || namesChange(wanted)) {
     return (
       open.submissionId === wanted.submissionId && isDeepStrictEqual(open.proposed, wanted.proposed)

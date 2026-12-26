@@ -93,9 +93,7 @@ export async function runQueueRequest(
 }
 
 export function withDeclinedRefund(email: InboundEmail, details: RequestDetails): RequestDetails {
-  const declines = DECLINES_REFUND.test(email.bodyText)
-  const alsoAsks = ASKS_REFUND.test(email.bodyText.replace(DECLINES_REFUND, ''))
-  return declines && !alsoAsks ? { ...details, refundRequest: 'not_asking' } : details
+  return declinesRefund(email) ? { ...details, refundRequest: 'not_asking' } : details
 }
 
 function asksWhereItIs(
@@ -455,7 +453,10 @@ function queueMaybeAnswer(request: Request, summary: string): WorkflowResult {
 
 const MAX_ANSWER_QUOTE = 2000
 
-export const ASKS_REFUND = /\b(refund|money back|reimburse)/i
+export const ASKS_REFUND =
+  /\b(refund|money back|reimburse|reembols|return my money|devolv\w*\s+(?:(?:mi|el)\s+)?dinero|devuelv\w*\s+(?:(?:mi|el)\s+)?dinero)/i
+
+const MAY_ASK_REFUND = /\bmy money\b|\bcancel|\bdinero\b/i
 
 const DECLINES_REFUND =
   /(?:\bnot|n['’]?t|\bnever|\bno longer)\s+(?:ask|want|need|request|look)(?:ing)?(?:\s+for)?(?:\s+(?:a|an|the|my|any))?\s+(?:refund|money back)\b|\bno\s+(?:quiero|necesito|pido|estoy pidiendo)\s+(?:(?:un|el|mi|ning[uú]n)\s+)?reembolso\b/i
@@ -516,6 +517,25 @@ function declinedNextStep(request: Request): ChangeStep | null {
   const bothDays = firstDay !== null && lastDay !== null
   if (namesNewDays && bothDays && !wantsRefund(details)) return 'change_dates'
   return changeAsked(details) === null ? null : 'other_change'
+}
+
+export function declinesRefund(email: InboundEmail): boolean {
+  return DECLINES_REFUND.test(email.bodyText) && !mentionsRefund(email)
+}
+
+export function mayAskRefund(email: InboundEmail): boolean {
+  const firstMessage = (email.history ?? []).length === 0
+  return (
+    mentionsRefund(email) ||
+    MAY_ASK_REFUND.test(email.bodyText) ||
+    (firstMessage && ASKS_REFUND.test(email.subject))
+  )
+}
+
+export function mentionedRefundBefore(email: InboundEmail): boolean {
+  return (email.history ?? []).some(
+    ({ from, text }) => from === 'patient' && ASKS_REFUND.test(text.replace(DECLINES_REFUND, ''))
+  )
 }
 
 export function mentionsRefund(email: InboundEmail): boolean {
