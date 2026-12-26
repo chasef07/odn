@@ -1104,6 +1104,48 @@ describe('a refund the patient asks for is never lost', () => {
     })
   })
 
+  it.each<[string, Partial<Given>]>([
+    [
+      'names another order',
+      { body: 'Can I get my money back for order #BEEF0000?', details: ASKS },
+    ],
+    [
+      'was charged twice',
+      {
+        body: 'You charged me twice!',
+        details: { refundReason: 'duplicate_charge', newestAsksRefund: true },
+      },
+    ],
+    [
+      'no longer wants it',
+      {
+        tag: 'dates_wrong',
+        body: "I don't want a refund anymore. #C0FFEE00 should say December 2 to 4.",
+        details: {
+          refundRequest: 'not_asking',
+          newestAsksRefund: false,
+          firstDay: day('2026-12-02'),
+          lastDay: day('2026-12-04'),
+        },
+      },
+    ],
+  ])('tells Jason about the refund when one waits and the patient %s', async (_name, given) => {
+    const outcome = await run({
+      tag: 'general_question',
+      body: '',
+      orders: [
+        order(),
+        order({
+          id: 'beef0000-0000-4000-8000-000000000002',
+          createdAt: instantOf(at('2026-08-03T15:00:00.000Z')),
+        }),
+      ],
+      openRequests: [{ kind: 'REFUND', submissionId: ORDER_ID }] as never,
+      ...given,
+    })
+    expect(outcome.queue?.summary).toContain('refund')
+  })
+
   it.each<[string, Partial<Given>, TemplateId]>([
     [
       'waits',
