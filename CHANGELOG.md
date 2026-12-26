@@ -1,5 +1,25 @@
 # Changelog
 
+## [7.7.0](https://github.com/chasef07/odn/compare/v7.6.0...v7.7.0) (2026-12-26)
+
+
+### Features
+
+* **admin:** add a Calls tab with voice agent transcripts ([#176](https://github.com/chasef07/odn/issues/176)) ([52ea21e](https://github.com/chasef07/odn/commit/52ea21e6d9cc5c989206bb582634d61fd6f410a4))
+* **admin:** ask for the refund reason, message with an approval, and show email history ([#181](https://github.com/chasef07/odn/issues/181)) ([75d11ca](https://github.com/chasef07/odn/commit/75d11ca35a22bdb3ee13b2f12c4134a182ebf9db))
+* **admin:** decide a whole support case on one screen ([#180](https://github.com/chasef07/odn/issues/180)) ([8b11494](https://github.com/chasef07/odn/commit/8b1149484442c6d136e52f64984a87ee886f443b))
+* **admin:** let Jason and Ava flag what the agent got wrong ([#187](https://github.com/chasef07/odn/issues/187)) ([25ec35b](https://github.com/chasef07/odn/commit/25ec35be39cdfa22531696974200ebbd6433bade))
+* **intake:** give every symptom its own checkbox ([#175](https://github.com/chasef07/odn/issues/175)) ([5d8ace1](https://github.com/chasef07/odn/commit/5d8ace1975b9324d7a6c278dfcba6c7ffeb44760))
+
+
+### Bug Fixes
+
+* **admin:** name the open refund at Approve and let a stuck refund be finished ([#186](https://github.com/chasef07/odn/issues/186)) ([1f72289](https://github.com/chasef07/odn/commit/1f72289c8ba12987c550c219584ad5937495bc4f))
+* **email-agent:** catch emergencies the yes/no safety question misses ([#188](https://github.com/chasef07/odn/issues/188)) ([9e8b986](https://github.com/chasef07/odn/commit/9e8b986df8445134ff5001e3489676b857e7e6c8))
+* **email-agent:** never lose a patient request or hide it from Jason ([#179](https://github.com/chasef07/odn/issues/179)) ([848cbda](https://github.com/chasef07/odn/commit/848cbdae5e7b0e3d26c150518c6f38b607c82889))
+* **email-agent:** stop AI calls that think until they run out and answer nothing ([#182](https://github.com/chasef07/odn/issues/182)) ([6d498c5](https://github.com/chasef07/odn/commit/6d498c5ef58e42e8b68b4289d5497bdd578616b4))
+* **email-agent:** tell the patient when their email goes to Jason ([#184](https://github.com/chasef07/odn/issues/184)) ([31154f9](https://github.com/chasef07/odn/commit/31154f9f40890a5ace3f4eb17c99522ffef5b8ff))
+
 ## [7.6.0](https://github.com/chasef07/odn/compare/v7.5.0...v7.6.0) (2026-12-22)
 
 
