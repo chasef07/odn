@@ -2,19 +2,13 @@
 
 import { useEffect, useRef, type ReactNode } from 'react'
 
-export function ThreadPane({
-  newestId,
-  children,
-}: {
-  newestId: string | null
-  children: ReactNode
-}) {
+export function ThreadPane({ children }: { children: ReactNode }) {
   const pane = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
-    const newest = pane.current?.querySelector<HTMLElement>('[data-newest]')
-    if (pane.current && newest) pane.current.scrollTop = newest.offsetTop
-  }, [newestId])
+    const start = pane.current?.querySelector<HTMLElement>('[data-opens-here]')
+    if (pane.current && start) pane.current.scrollTop = start.offsetTop
+  }, [])
 
   return (
     <div

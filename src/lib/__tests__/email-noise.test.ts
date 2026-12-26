@@ -13,9 +13,14 @@ describe('noiseReason', () => {
     expect(noiseReason(email('patient@stripe.com.example'))).toBeNull()
   })
 
-  it('skips spam, own-domain, payment, voicemail, bounce, auto-reply, and bulk mail', () => {
+  it('filters mail in the spam folder exactly like mail in the inbox', () => {
+    const bulk = { 'list-unsubscribe': '<mailto:u@shop.example>' }
+    expect(noiseReason(email('patient@gmail.com', {}, ['SPAM']))).toBeNull()
+    expect(noiseReason(email('news@shop.example', bulk, ['SPAM']))).toBe('bulk')
+  })
+
+  it('skips own-domain, payment, voicemail, bounce, auto-reply, and bulk mail', () => {
     const cases = [
-      ['spam', email('patient@gmail.com', {}, ['SPAM'])],
       ['own-domain', email('hello@onlinedoctornote.com')],
       ['own-domain', email('noreply@updates.onlinedoctornote.com')],
       ['own-domain', email('staff@acuityhealth.io')],
