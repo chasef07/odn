@@ -545,8 +545,7 @@ describe('resolveIssue', () => {
 
     expect(await resolveIssue('req_1', 'deny')).toEqual({
       ok: true,
-      warning:
-        'The email to the patient was not sent: Not sent: Gmail refused it (400).',
+      warning: 'The email to the patient was not sent: Not sent: Gmail refused it (400).',
     })
     expect(m.decide).toHaveBeenCalledOnce()
   })
