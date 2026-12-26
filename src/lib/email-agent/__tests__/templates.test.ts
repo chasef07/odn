@@ -4,6 +4,7 @@ import {
   DRAFT,
   TEMPLATES,
   renderTemplate,
+  withSignOff,
   withAfterHoursNotice,
   withoutAfterHoursNotice,
   type TemplateId,
@@ -20,6 +21,7 @@ const MENTIONS_REFUND: TemplateId[] = [
   'employer_feedback',
   'school_feedback',
   'not_able_to_include',
+  'offer_note_help',
   'refund_confirm_void',
 ]
 
@@ -74,6 +76,14 @@ describe('templates', () => {
     for (const id of REFUND_VOIDS_NOTE) {
       expect(render(id), id).toContain('if a refund is made, your note is voided')
     }
+  })
+
+  it('signs every email once, including text a person typed', () => {
+    for (const id of Object.keys(TEMPLATES) as TemplateId[]) {
+      expect(render(id).endsWith(SIGNATURE_EN), id).toBe(true)
+      expect(withSignOff(render(id)), id).toBe(render(id))
+    }
+    expect(withSignOff('See you.')).toBe(`See you.\n\n${SIGNATURE_EN}`)
   })
 
   it('words every decision reply as customer service, never as the doctor reviewing it', () => {

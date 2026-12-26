@@ -92,6 +92,10 @@ export const TEMPLATES = {
     body: 'We are sorry to hear that. Did they provide feedback explaining why? Or do they need additional information? We can certainly issue a refund, but we also want to assist you in getting your note approved, if possible.',
     status: DRAFT,
   },
+  offer_note_help: {
+    body: 'We are sorry to hear that. We can certainly issue a refund, but we also want to assist you in getting your note approved, if possible. Would you like the doctor to look at changing your note, or would you prefer the refund?',
+    status: DRAFT,
+  },
   refund_confirm_void: {
     body: 'We are sorry to hear that. Please note that if we issue your refund this will void the note as well and we will not be able to verify it with your employer or school. Please confirm if you would still like to proceed.',
     status: DRAFT,
@@ -292,6 +296,11 @@ export function withoutAfterHoursNotice(text: string): string {
 
 export function wrapEmailBody(body: string, language: Language = 'en'): string {
   return `${GREETINGS[language]}\n\n${body}\n\n${SIGN_OFFS[language]}`
+}
+
+export function withSignOff(text: string): string {
+  const signed = Object.values(SIGN_OFFS).some((signOff) => text.includes(signOff))
+  return signed ? text : `${text}\n\n${SIGN_OFFS.en}`
 }
 
 export function renderTemplate(

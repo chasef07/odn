@@ -270,15 +270,14 @@ describe('date_over_7_days', () => {
     expect(outcome.extracted).toMatchObject({ firstDay: '2026-11-23', reference: '914645E0' })
   })
 
-  it('treats a first day exactly 7 days back as a date correction and asks for both days', async () => {
+  it('treats a first day exactly 7 days back as a date correction that keeps the last day', async () => {
     const outcome = await processEmail(
       EMAIL,
       fakeDeps('date_over_7_days', { request: { firstDay: day('2026-11-24') }, rows: found }),
       dryRun
     )
     expect(outcome.workflow).toEqual({ tag: 'dates_wrong', by: 'dates' })
-    expect(outcome.reply?.templateId).toBe('ask_correct_dates')
-    expect(outcome.patientCase.status).toBe('WAITING_PATIENT')
+    expect(outcome.queue?.summary).toContain('patient named only the first day')
   })
 
   it('counts from the request day in New York, not UTC', async () => {
@@ -344,14 +343,23 @@ describe('date_over_7_days', () => {
 describe('the date tags as one family', () => {
   const found = { reference: [submission()] }
 
-  it('turns a dates_wrong tag whose last day is after the note into an extension', async () => {
+  it('turns a dates_wrong tag into an extension only when the patient needs more time', async () => {
     const outcome = await processEmail(
       EMAIL,
-      fakeDeps('dates_wrong', { request: { lastDay: day('2026-12-05') }, rows: found }),
+      fakeDeps('dates_wrong', {
+        request: { lastDay: day('2026-12-05'), dateChange: 'more_time' },
+        rows: found,
+      }),
       dryRun
     )
     expect(outcome.workflow).toEqual({ tag: 'extension', by: 'dates' })
     expect(outcome.reply?.templateId).toBe('ask_extension_reason')
+    const unstated = await processEmail(
+      EMAIL,
+      fakeDeps('dates_wrong', { request: { lastDay: day('2026-12-05') }, rows: found }),
+      dryRun
+    )
+    expect(unstated.reply?.templateId).toBe('ask_extension_reason')
   })
 
   it('turns an extension tag with a new first day inside the window into a date change', async () => {
