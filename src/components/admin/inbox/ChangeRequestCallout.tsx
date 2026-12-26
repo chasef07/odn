@@ -83,8 +83,8 @@ export function ChangeRequestCallout({
   const canRefund =
     alreadyRefunded ||
     ((kind === 'refund' ||
-      note?.status === SubmissionStatus.MAYBE ||
-      note?.status === SubmissionStatus.APPROVED) &&
+      (!sameOrder.includes('REFUND') &&
+        (note?.status === SubmissionStatus.MAYBE || note?.status === SubmissionStatus.APPROVED))) &&
       isRefundable(note))
 
   return (

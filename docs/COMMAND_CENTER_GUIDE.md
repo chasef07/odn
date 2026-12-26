@@ -60,7 +60,7 @@ case** link.
 
 - **Refund reason.** The menu is the same one used when denying an order. It starts on what the
   patient said (a note that was not accepted, a duplicate charge, otherwise a customer refund) and
-  you can change it. **Refund** is also offered on other requests when the order can be refunded.
+  you can change it. **Refund** is also offered on other requests when the order can be refunded, unless a refund request for that order is already on the screen.
 - **Add a message (optional)** on a date or note change. Approve sends it in the patient's email
   thread, after the new note. If the new note's own email fails, the message is not sent and the
   warning repeats its text.

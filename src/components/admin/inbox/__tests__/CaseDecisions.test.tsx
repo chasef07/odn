@@ -121,6 +121,14 @@ describe('deciding a case beside its chart', () => {
     expect(router.push).toHaveBeenCalledExactlyOnceWith('/next?after=diag')
   })
 
+  it('shows one Refund button per order when the patient asked for a refund', () => {
+    const { rerender } = render(screenOf([on('dates')]))
+    expect(screen.getAllByRole('button', { name: 'Refund' })).toHaveLength(1)
+
+    rerender(screenOf([on('dates'), on('refund', { kind: 'REFUND' })]))
+    expect(screen.getAllByRole('button', { name: 'Refund' })).toHaveLength(1)
+  })
+
   it('sends an optional message with the approval', async () => {
     const user = userEvent.setup()
     render(screenOf([on('dates')]))
