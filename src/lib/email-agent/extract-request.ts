@@ -93,7 +93,7 @@ const requestSchema = z.object({
     .boolean()
     .nullable()
     .describe(
-      'true if the patient asks about, or asks to change, the date the note was issued or the evaluation date printed on it. false if they mean the days the note excuses or covers, for example when they say the dates on the note are wrong. null if they mention no date on the note.'
+      'true if the patient asks about, or asks to change, the date the note was issued or the date it says the patient was evaluated, for example the date of service, the visit date, or the day they were seen by the doctor. false if they mean the days the note excuses or covers, for example when they say the dates on the note are wrong. null if they mention no date on the note.'
     ),
   diagnosis: text('The diagnosis or condition the patient wants on the note.'),
   diagnosisAuthorized: z
@@ -125,10 +125,10 @@ const requestSchema = z.object({
 
 const daysSchema = z.object({
   firstDay: text(
-    'The first day the patient wants the note to excuse, as YYYY-MM-DD, including a first day their employer or school says the note must cover. The day symptoms began is not a first day off unless they ask to be excused from it. null when they give no first day.'
+    'The first day the patient wants the note to excuse, as YYYY-MM-DD, including a first day their employer or school says the note must cover. The day symptoms began is not a first day off unless they ask to be excused from it. null when they give no first day. The day the doctor saw or evaluated them is not a first day, so it is null when that is the only day they name.'
   ),
   lastDay: text(
-    'The last day the patient wants the note to excuse, as YYYY-MM-DD, including a last day their employer or school says the note must cover. If they name a last day in any of their messages, use that day, even when they also give a later return date. Only when they give a return date and never a last day, the last day is the day before the return date. When they want one single day, it is both the first and the last day. null when they give no last day.'
+    'The last day the patient wants the note to excuse, as YYYY-MM-DD, including a last day their employer or school says the note must cover. If they name a last day in any of their messages, use that day, even when they also give a later return date. Only when they give a return date and never a last day, the last day is the day before the return date. When they want one single day, it is both the first and the last day. The day the doctor saw or evaluated them is not a last day. null when they give no last day.'
   ),
   dateChange: z
     .enum(['none', ...DATE_CHANGES])

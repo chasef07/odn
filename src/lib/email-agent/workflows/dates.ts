@@ -54,6 +54,14 @@ export async function runDates(
     const handed = handToTeam('dates_wrong', email, submission, details, reason)
     return { ...handed, workflow: { tag, by }, extracted, submissionId }
   }
+  if (issueDate && namesNoteDays(details, submission)) {
+    return {
+      ...replyOnly('cannot_modify'),
+      workflow: { tag: 'issue_or_eval_date', by: 'dates' },
+      extracted,
+      submissionId,
+    }
+  }
   const { firstDay } = details
   if (firstDay !== null && daysBeforeSubmission(firstDay, submission) > PAST_DAYS_LIMIT) {
     const reply = replyOnly('cannot_excuse', {
@@ -82,6 +90,16 @@ export async function runDates(
     extracted,
     submissionId,
   }
+}
+
+function namesNoteDays(
+  { firstDay, lastDay }: Pick<RequestDetails, 'firstDay' | 'lastDay'>,
+  submission: EmailAgentSubmission
+): boolean {
+  const note = noteDays(submission)
+  return (
+    (firstDay === null || firstDay === note.first) && (lastDay === null || lastDay === note.last)
+  )
 }
 
 function onlyLonger(

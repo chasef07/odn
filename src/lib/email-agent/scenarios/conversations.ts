@@ -1547,6 +1547,50 @@ export const CONVERSATIONS: Conversation[] = [
     ],
   },
   {
+    id: 'maybe-over-day-limit',
+    tag: 'maybe_reply',
+    title: 'MAYBE allowed one day and the patient asks for three: queued, and told the limit',
+    patient: 'maybeOneDay',
+    turns: [
+      {
+        subject: 'Re: Your doctor note request',
+        body: 'Can we do {daysAgo:2} to {daysAgo:0}?',
+        extracted: {
+          firstDay: '{daysAgo:2}',
+          lastDay: '{daysAgo:0}',
+          maybeAnswerSummary: 'Asks for {daysAgo:2} to {daysAgo:0}',
+        },
+        expect: {
+          tag: 'maybe_reply',
+          actions: [],
+          reply: 'queued_maybe_over_limit',
+          queue: 'MAYBE_REPLY',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'date-of-service',
+    tag: 'issue_or_eval_date',
+    title: 'A request to change the date of service gets the issue-date answer',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'My note',
+        body: 'Can you make the date of service say {daysAgo:3}?',
+        extracted: { aboutIssueDate: 'true' },
+        expect: {
+          tag: 'issue_or_eval_date',
+          actions: [],
+          reply: 'cannot_modify',
+          queue: null,
+          status: 'CLOSED',
+        },
+      },
+    ],
+  },
+  {
     id: 'maybe-reviewing-status',
     tag: 'note_status',
     title: 'MAYBE email only said the doctor needs more time; a status ask gets a reviewing reply',
@@ -1707,8 +1751,8 @@ export const CONVERSATIONS: Conversation[] = [
   },
   {
     id: 'refund-note-never-arrived',
-    tag: 'note_status',
-    title: 'A refund because the note never arrived resends the note instead',
+    tag: 'refund',
+    title: 'A refund because the note never arrived resends the note and queues the refund',
     patient: 'approved',
     turns: [
       {
@@ -1716,11 +1760,11 @@ export const CONVERSATIONS: Conversation[] = [
         body: "I'd like a refund. I paid but I never received my doctor's note.",
         classified: { tag: 'refund', probability: 0.9 },
         expect: {
-          tag: 'note_status',
+          tag: 'refund',
           actions: ['resendNote'],
-          reply: 'note_resent',
-          queue: null,
-          status: 'CLOSED',
+          reply: 'queued_refund_resent',
+          queue: 'REFUND',
+          status: 'WAITING_DOCTOR',
         },
       },
     ],

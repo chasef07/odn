@@ -2,7 +2,7 @@ import type { EmailAgentSubmission } from '@/db/email-agent'
 import { refundState } from '@/db/submission-lifecycle'
 import { SubmissionStatus } from '@/db/types'
 import { isDeepStrictEqual } from 'node:util'
-import { dateOnlyFromUtcDate, inclusiveDayCount, type DateOnly } from '@/lib/dates'
+import { dateOnlyFromUtcDate, formatDateOnly, inclusiveDayCount, type DateOnly } from '@/lib/dates'
 import type { IntentTag } from '@/lib/email-agent/classify'
 import { maybeOnlyUpdatesPatient } from '@/lib/maybe-reasons'
 import type { NoteStatusExtraction } from '../extract'
@@ -59,6 +59,7 @@ type QueuedId =
   | 'queued_refund'
   | 'queued_refund_duplicate'
   | 'queued_maybe_reply'
+  | 'queued_maybe_over_limit'
   | 'queued_form'
   | 'queued_review'
   | 'queued_while_reviewing'
@@ -273,7 +274,10 @@ function dates(request: Request, reason: string, extra: Record<string, unknown>)
   const current = noteDays(request.submission)
   if (days.first === current.first && days.last === current.last) {
     return named === null
-      ? review(request, 'patient gave the dates the note already has')
+      ? reply('already_covered', {
+          firstDay: formatDateOnly(current.first),
+          lastDay: formatDateOnly(current.last),
+        })
       : ask(request, 'ask_correct_dates')
   }
   return queue(request, 'queued_dates', {
@@ -416,12 +420,22 @@ function maybeReply(request: Request): WorkflowResult {
 
 function queueMaybeAnswer(request: Request, summary: string): WorkflowResult {
   const { firstDay, lastDay } = request.details
-  return queue(request, 'queued_maybe_reply', {
-    kind: 'MAYBE_REPLY',
+  const item = {
+    kind: 'MAYBE_REPLY' as const,
     proposed: { summary, ...(firstDay && { firstDay }), ...(lastDay && { lastDay }) },
     summary,
     reason: "patient answered the doctor's question",
-  })
+  }
+  const limit = request.submission.maybeApprovedDays
+  const days = newDays(request)
+  const asked = days === null ? 0 : inclusiveDayCount(days.first, days.last)
+  if (limit === null || asked <= limit) return queue(request, 'queued_maybe_reply', item)
+  return queue(
+    request,
+    'queued_maybe_over_limit',
+    { ...item, summary: `${summary} (${dayCount(asked)}, the limit is ${limit})` },
+    { limit: dayCount(limit), asked: dayCount(asked) }
+  )
 }
 
 const MAX_ANSWER_QUOTE = 2000
@@ -592,7 +606,8 @@ function reply(templateId: TemplateId, slots: Record<string, string> = {}): Work
 function queue(
   request: Request,
   templateId: QueuedId,
-  item: Omit<QueueRequest, 'submissionId'>
+  item: Omit<QueueRequest, 'submissionId'>,
+  slots: Record<string, string> = {}
 ): WorkflowResult {
   const existing = (request.email.requests ?? []).find(
     (earlier) =>
@@ -602,7 +617,7 @@ function queue(
   )
   if (existing) return statusOf(existing)
   return {
-    ...reply(templateId),
+    ...reply(templateId, slots),
     queue: { ...item, submissionId: request.submission.id },
   }
 }
