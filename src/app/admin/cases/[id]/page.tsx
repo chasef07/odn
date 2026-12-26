@@ -2,15 +2,18 @@ import Link from 'next/link'
 import { notFound } from 'next/navigation'
 import { AdminPageShell } from '@/components/admin/AdminPageShell'
 import { ActionButton } from '@/components/admin/inbox/ActionButton'
+import { flagViews, onWholeCase } from '@/components/admin/inbox/agent-flags'
 import { MessageItem } from '@/components/admin/inbox/CaseConversation'
 import { CaseReplyBox } from '@/components/admin/inbox/CaseReplyBox'
 import { CaseDecisions } from '@/components/admin/inbox/CaseDecisions'
 import { DecidedRequests } from '@/components/admin/inbox/DecidedRequests'
 import { DecisionNotices } from '@/components/admin/inbox/DecisionNotices'
 import { CloseCaseButton, type OtherTicket } from '@/components/admin/inbox/CloseCaseButton'
+import { FlagAgent } from '@/components/admin/inbox/FlagAgent'
 import { GapAnswerForm } from '@/components/admin/inbox/GapAnswerForm'
 import { PatientPanel } from '@/components/admin/inbox/PatientPanel'
 import { UnsentDecisionReply } from '@/components/admin/inbox/UnsentDecisionReply'
+import { listCaseFlags } from '@/db/agent-reply-flags'
 import { listLinkedCloses } from '@/db/close-links'
 import { agentPause } from '@/db/email-agent-pause'
 import { listKnowledgeGaps } from '@/db/knowledge-gaps'
@@ -48,7 +51,7 @@ export default async function SupportCasePage({ params }: { params: Promise<{ id
   const { id } = await params
   const supportCase = await findSupportCase(id)
   if (!supportCase) notFound()
-  const [messages, requests, gaps, panel, replaced, pause, links] = await Promise.all([
+  const [messages, requests, gaps, panel, replaced, pause, links, caseFlags] = await Promise.all([
     listCaseMessages(id),
     listCaseChangeRequests(id),
     listKnowledgeGaps(),
@@ -56,7 +59,9 @@ export default async function SupportCasePage({ params }: { params: Promise<{ id
     listReplacedDrafts(id),
     agentPause(),
     listLinkedCloses(id),
+    listCaseFlags(id),
   ])
+  const flags = flagViews(caseFlags, admin.email)
   const undecided = requests.filter((r) => isUndecided(r.status))
   const notes = await notesFor(undecided)
   const refunds = await listOpenRefundRequests(supportCase.patientEmail, [...notes.keys()])
@@ -117,6 +122,7 @@ export default async function SupportCasePage({ params }: { params: Promise<{ id
                 </>
               )}
             </p>
+            <FlagAgent caseId={id} messageId={null} flags={flags.filter(onWholeCase)} />
           </div>
           <div className="flex flex-wrap gap-2">
             {supportCase.status === 'NEEDS_HUMAN' ? (
@@ -217,7 +223,7 @@ export default async function SupportCasePage({ params }: { params: Promise<{ id
             <h2 className="mb-2 text-lg font-semibold">Conversation</h2>
             <ol className="mb-6 flex flex-col gap-3">
               {messages.map((message) => (
-                <MessageItem key={message.id} message={message} />
+                <MessageItem key={message.id} message={message} flags={flags} />
               ))}
             </ol>
             {replaced.length > 0 && (

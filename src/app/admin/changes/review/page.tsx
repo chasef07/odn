@@ -1,15 +1,18 @@
 import Link from 'next/link'
 import { redirect } from 'next/navigation'
 import { AdminPageShell } from '@/components/admin/AdminPageShell'
+import { flagViews, onWholeCase } from '@/components/admin/inbox/agent-flags'
 import { CaseConversation } from '@/components/admin/inbox/CaseConversation'
 import { CaseDecisions } from '@/components/admin/inbox/CaseDecisions'
 import { DecidedRequests } from '@/components/admin/inbox/DecidedRequests'
 import { DecisionNotices } from '@/components/admin/inbox/DecisionNotices'
+import { FlagAgent } from '@/components/admin/inbox/FlagAgent'
 import { listCaseIssues, notesFor, ordersOf, type CaseIssues } from '@/components/admin/inbox/notes'
 import { PatientChartSection } from '@/components/admin/inbox/PatientChartSection'
 import { PatientPanel } from '@/components/admin/inbox/PatientPanel'
 import { UnsentDecisionReply } from '@/components/admin/inbox/UnsentDecisionReply'
 import { Button } from '@/components/ui/button'
+import { listCaseFlags } from '@/db/agent-reply-flags'
 import { loadPatientPanel } from '@/db/patient-panel'
 import { listOpenRefundRequests } from '@/db/refund-requests'
 import { isUndecided } from '@/db/support-case-lifecycle'
@@ -81,11 +84,13 @@ export default async function ReviewSupportIssuePage({
 
   const { caseId } = current
   const nextId = (cases.at(found + 1) ?? (found > 0 ? cases[0] : null))?.requests[0].id
-  const [supportCase, onCase, messages] = await Promise.all([
+  const [supportCase, onCase, messages, caseFlags] = await Promise.all([
     findSupportCase(caseId),
     listCaseChangeRequests(caseId),
     listCaseMessages(caseId),
+    listCaseFlags(caseId),
   ])
+  const flags = flagViews(caseFlags, admin.email)
   if (!supportCase) throw new Error(`Support case ${caseId} was not found`)
   const undecided = onCase.filter((request) => isUndecided(request.status))
   const [orders, panel] = await Promise.all([
@@ -113,6 +118,7 @@ export default async function ReviewSupportIssuePage({
               {supportCase.patientEmail}
               {undecided.length > 1 && ` · ${undecided.length} requests to decide`}
             </p>
+            <FlagAgent caseId={caseId} messageId={null} flags={flags.filter(onWholeCase)} />
           </div>
           {nextId && (
             <Link href={reviewHref(nextId)} className="text-sm underline">
@@ -129,7 +135,7 @@ export default async function ReviewSupportIssuePage({
         <UnsentDecisionReply supportCase={supportCase} />
         <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
           <div className="min-w-0 lg:sticky lg:top-4">
-            <CaseConversation key={caseId} messages={messages} orders={emailed} />
+            <CaseConversation key={caseId} messages={messages} orders={emailed} flags={flags} />
           </div>
           <div key={caseId} className="flex min-w-0 flex-col gap-6">
             <section aria-label="Decisions">
@@ -159,14 +165,16 @@ async function decidedIssue(
   nextId: string | undefined,
   email: string
 ) {
-  const [supportCase, onCase, messages, notes] = request
+  const [supportCase, onCase, messages, notes, caseFlags] = request
     ? await Promise.all([
         findSupportCase(request.caseId),
         listCaseChangeRequests(request.caseId),
         listCaseMessages(request.caseId),
         notesFor([request]),
+        listCaseFlags(request.caseId),
       ])
-    : [null, [], [], new Map()]
+    : [null, [], [], new Map(), []]
+  const flags = flagViews(caseFlags, email)
   const note = request?.submissionId ? (notes.get(request.submissionId) ?? null) : null
   const waiting = onCase.filter((other) => other.id !== id && isUndecided(other.status))
   return (
@@ -188,6 +196,11 @@ async function decidedIssue(
             ? decidedText(request)
             : 'If the patient corrected their request, the new one is in the list.'}
         </p>
+        {request && (
+          <div className="mb-4">
+            <FlagAgent caseId={request.caseId} messageId={null} flags={flags.filter(onWholeCase)} />
+          </div>
+        )}
         {supportCase && <UnsentDecisionReply supportCase={supportCase} />}
         {waiting.length > 0 && (
           <div className="mb-4 rounded-md border bg-white p-3 text-sm">
@@ -209,7 +222,7 @@ async function decidedIssue(
           )}
         </div>
         <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
-          <CaseConversation messages={messages} orders={note ? [note] : []} />
+          <CaseConversation messages={messages} orders={note ? [note] : []} flags={flags} />
           {note && <PatientChartSection submission={note} issueId={id} />}
         </div>
       </DecisionNotices>

@@ -70,6 +70,13 @@ case** link.
 - **A message that mentions a refund** asks before it is sent when no refund is recorded. Sending it
   refunds nothing.
 
+**When the agent got it wrong**, use the small **Flag this reply** link under an agent reply, or
+**Flag this case** under the patient's address, here or on the case page. Pick **I'd word this
+differently** and write what you would say, or **The agent should have handled this** with a note if
+you want. Nothing is sent and the case does not change. The flag shows who wrote it and when, and
+only that person can edit or remove it. The **Flagged** tab in Customer support issues lists them,
+newest first. It is not the **Flagged** tab in the Inbox, which holds cases the agent could not handle.
+
 **Email history**, at the bottom of the full patient chart, lists the support cases linked to that
 order, then others from the same email address, with every message, decision and what the agent did.
 

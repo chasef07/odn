@@ -303,6 +303,7 @@ Form PDFs are the first files we store. They need a private GCS bucket. Open que
 Agent-related:
 
 - **Customer support issues** (Jason): works like the pending review queue, with a button and count on the dashboard. A list with one row per case, then one case at a time: the whole thread with the order's emails as dated lines, all open requests grouped by order, and the chart, editable in place. An unlinked request can be linked to an order there. The buttons are listed in section 4; each runs the action, then emails the patient once.
+- **Flags on the agent**: an admin can flag an agent reply or a whole case with "I'd word this differently" (their wording is required) or "The agent should have handled this" (note optional). Stored in `agent_reply_flags` with reason `WORDING` or `SHOULD_HANDLE`, listed under **Flagged** in Customer support issues, and read by the nightly review. A flag sends, decides and closes nothing.
 - **Forms**: the PDF, the email thread, prefilled patient basics. Jason completes the form, uploads it, and marks it sent to the patient and employer; it is emailed through Resend.
 - **Inbox** (Acuity's internal view): **Flagged** (everything the agent did not send or could not resolve, urgent first), **Open**, **Waiting on patient**, **Closed**, **Knowledge gaps**, and links to Customer support issues, the knowledge base and the **Pause the agent** button.
 - **Case page**: the conversation across email and SMS, the agent's actions, the pause button, and a reply box.
