@@ -75,7 +75,7 @@ export type HistoryResponse = {
   nextPageToken?: string
 }
 
-const IMPORTED_LABELS = ['INBOX', 'SENT']
+const IMPORTED_LABELS = ['INBOX', 'SPAM', 'SENT']
 
 class GmailNotFound extends Error {}
 
@@ -263,11 +263,15 @@ export function addedMessageIds(page: HistoryResponse): string[] {
   )
 }
 
+function withoutNul(text: string): string {
+  return text.replaceAll('\0', '')
+}
+
 export function parseMessage(message: MessageResponse): GmailEmail {
   const headers: Record<string, string> = {}
   for (const { name, value } of message.payload.headers ?? []) {
     const key = name.toLowerCase()
-    headers[key] ??= value
+    headers[key] ??= withoutNul(value)
   }
   return {
     id: message.id,
@@ -297,7 +301,7 @@ function findPart(part: MessagePart, mimeType: string): MessagePart | null {
 }
 
 function decode(part: MessagePart): string {
-  return Buffer.from(part.body?.data ?? '', 'base64url').toString('utf8')
+  return withoutNul(Buffer.from(part.body?.data ?? '', 'base64url').toString('utf8'))
 }
 
 function bodyText(payload: MessagePart): string {

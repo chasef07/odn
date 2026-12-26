@@ -22,8 +22,10 @@ import {
   SUPPORT_EMAIL_STATUS,
   SUPPORT_MESSAGE_DIRECTION,
   type SupportCaseMessage,
+  type DmarcVerdict,
   type SupportEmailMessage,
 } from '@/db/types'
+import { forwardedEmail, isClinicAddress, type ForwardedEmail } from '@/lib/clinic-forward'
 import { noiseReason, type NoiseReason } from '@/lib/email-noise'
 import {
   dmarcVerdict,
@@ -42,8 +44,26 @@ export const MAX_ATTEMPTS = 3
 export const IMPORT_BATCH = 10
 export const STALE_CLAIM_MS = 10 * 60_000
 
+export const FORWARD_UNREADABLE =
+  "forwarded by Platinum Health and the patient's address could not be read; a reply on this case goes to Platinum Health, not to the patient"
+
 export type StoreResult =
   { stored: true } | { stored: false; reason: 'duplicate' | 'own-send' | NoiseReason }
+
+function asReceived(email: GmailEmail): ForwardedEmail {
+  return {
+    fromAddress: email.fromAddress,
+    fromHeader: email.headers.from ?? email.fromAddress,
+    subject: email.subject,
+    bodyText: withoutQuotedReply(email.bodyText),
+  }
+}
+
+function patientEmail(email: GmailEmail, dmarc: DmarcVerdict): ForwardedEmail {
+  if (!isClinicAddress(email.fromAddress)) return asReceived(email)
+  const forwarded = dmarc === 'pass' ? forwardedEmail(email) : null
+  return forwarded ?? { ...asReceived(email), bodyText: email.bodyText }
+}
 
 export async function storeGmailEmail(
   email: GmailEmail,
@@ -58,23 +78,23 @@ export async function storeGmailEmail(
   ) {
     return { stored: false, reason: 'own-send' }
   }
+  const dmarc = dmarcVerdict(email.headers, email.fromAddress)
+  const written = team ? asReceived(email) : patientEmail(email, dmarc)
   if (!team) {
-    const reason = noiseReason(email)
+    const headers = isClinicAddress(email.fromAddress) ? {} : email.headers
+    const reason = noiseReason({ headers, fromAddress: written.fromAddress })
     if (reason) return { stored: false, reason }
   }
   const stored = await storeSupportEmail({
     gmailMessageId: email.id,
     gmailThreadId: email.threadId,
     kind: team ? 'TEAM' : 'PATIENT',
-    fromAddress: email.fromAddress,
-    fromHeader: email.headers.from ?? email.fromAddress,
+    ...written,
     toAddress: email.toAddress,
-    subject: email.subject,
-    bodyText: withoutQuotedReply(email.bodyText),
     rfcMessageId: email.headers['message-id'] ?? null,
     referencesHeader: email.headers.references ?? null,
     replyTo: email.headers['reply-to'] ?? null,
-    dmarc: dmarcVerdict(email.headers, email.fromAddress),
+    dmarc,
     receivedAt: email.receivedAt,
     status: importing ? SUPPORT_EMAIL_STATUS.PENDING : SUPPORT_EMAIL_STATUS.SKIPPED,
   })
@@ -197,10 +217,14 @@ async function importPatientEmail(
   row: SupportEmailMessage,
   deps: ImportDeps
 ): Promise<Imported | 'unfinished'> {
+  if (isClinicAddress(row.fromAddress)) {
+    const reason = row.dmarc === 'pass' ? FORWARD_UNREADABLE : unauthenticated(row)
+    return handedOff(await handOff(row, null, reason, deps))
+  }
   const known =
     (await findThreadCaseId(row.gmailThreadId)) ?? (await findOpenEmailCaseId(row.fromAddress))
   if (row.dmarc !== 'pass') {
-    return handedOff(await handOff(row, known, `unauthenticated sender: dmarc=${row.dmarc}`, deps))
+    return handedOff(await handOff(row, known, unauthenticated(row), deps))
   }
   const caseId = known ?? (await openWithThreadHistory(row, deps))
   const result = await handleCaseMessage(
@@ -302,6 +326,10 @@ function namingFailedCalls(deps: WorkflowDeps): WorkflowDeps {
   }
 }
 
+function unauthenticated(row: SupportEmailMessage): string {
+  return `unauthenticated sender: dmarc=${row.dmarc}`
+}
+
 function refusalText(refusal: CaseRefusal): string {
   return refusal.reason === 'sender'
     ? `${refusal.sender} wrote on a thread that belongs to another patient`
@@ -371,6 +399,7 @@ async function openWithThreadHistory(
   deps: ImportDeps
 ): Promise<string | null> {
   const thread = await deps.gmail.getThread(row.gmailThreadId)
+  if (thread.some((email) => isClinicAddress(email.fromAddress))) return null
   const earlier = thread.filter(
     (email) =>
       email.id !== row.gmailMessageId && email.receivedAt.getTime() <= row.receivedAt.getTime()

@@ -27,6 +27,7 @@ const m = vi.hoisted(() => ({
   transitionCase: vi.fn(),
   sendDraft: vi.fn(),
   refund: vi.fn(),
+  finishRefund: vi.fn(),
   approveOrReapprove: vi.fn(),
   denyPending: vi.fn(),
   moveToMaybe: vi.fn(),
@@ -63,6 +64,7 @@ vi.mock('@/db/support-cases', () => ({
 }))
 vi.mock('@/app/admin/_actions/shared', () => ({
   refundForCustomer: m.refund,
+  finishPendingRefund: m.finishRefund,
   approveOrReapproveOrder: m.approveOrReapprove,
   denyPendingOrder: m.denyPending,
   moveSubmissionToMaybe: m.moveToMaybe,
@@ -627,12 +629,25 @@ describe('resolveIssue', () => {
     })
   })
 
-  it('decides nothing on a refund whose outcome is unknown', async () => {
-    m.findSubmission.mockResolvedValue(order({ stripeRefundId: 'pending_sub_1' }))
+  it('finishes a refund whose outcome is unknown, and decides nothing while it stays unknown', async () => {
+    const pending = order({ status: SubmissionStatus.DENIED, stripeRefundId: 'pending_sub_1' })
+    m.findSubmission.mockResolvedValue(pending)
+    m.finishRefund.mockResolvedValueOnce({ success: false, error: 'Stripe did not answer' })
 
-    expect(await resolveIssue('req_1', 'approve')).toMatchObject({ ok: false })
-    expect(m.refund).not.toHaveBeenCalled()
+    expect(await resolveIssue('req_1', 'approve')).toEqual({
+      ok: false,
+      error: 'Stripe did not answer',
+    })
     expect(m.decide).not.toHaveBeenCalled()
+
+    m.finishRefund.mockResolvedValueOnce({ success: true })
+    expect(await resolveIssue('req_1', 'approve')).toMatchObject({ ok: true })
+    expect(m.finishRefund.mock.calls[1][0]).toBe(pending)
+    expect(m.refund).not.toHaveBeenCalled()
+    expect(m.decide.mock.calls[0][3]).toMatchObject({
+      templateId: 'decision_refund_issued',
+      body: expect.stringContaining('$24.95'),
+    })
   })
 
   it('refuses to deny a refund request once the order has a refund or pending reservation', async () => {

@@ -357,16 +357,4 @@ describe('SupportIssueButtons', () => {
     await user.click(await screen.findByRole('button', { name: 'Mark as handled' }))
     expect(resolveIssue).toHaveBeenLastCalledWith('req_1', 'handled', SEEN, '', undefined)
   })
-
-  it('offers no second refund while one has started without a known outcome', () => {
-    render(
-      <Callout
-        request={request('refund', { kind: 'REFUND', submissionId: ORDER.id })}
-        note={{ ...ORDER, status: 'DENIED', stripeRefundId: 'pending_abcd1234-0000' }}
-      />
-    )
-
-    expect(screen.queryByRole('button', { name: 'Refund' })).toBeNull()
-    expect(screen.getByText(/No refundable payment is linked/)).not.toBeNull()
-  })
 })
