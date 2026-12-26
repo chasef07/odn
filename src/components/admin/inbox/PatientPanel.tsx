@@ -1,6 +1,7 @@
 import Link from 'next/link'
 import { StatusBadge } from '@/components/admin/StatusBadge'
 import type { PanelOrder, PatientPanel as Panel } from '@/db/patient-panel'
+import { chartHref } from '@/lib/admin-utils'
 import { dateOnlyFromUtcDate, formatDateOnlyRange, formatInstantET, instantOf } from '@/lib/dates'
 import { caseStatusLabel, SMS_STATUS_LABELS } from '@/lib/email-agent/labels'
 
@@ -8,10 +9,12 @@ export function PatientPanel({
   panel,
   caseId,
   chartEmail = null,
+  issueId = null,
 }: {
   panel: Panel
   caseId: string
   chartEmail?: string | null
+  issueId?: string | null
 }) {
   const otherCases = panel.openCases.filter((found) => found.id !== caseId)
   const match = panel.possibleMatch
@@ -34,7 +37,7 @@ export function PatientPanel({
         {panel.orders.length === 0 ? (
           <p className="text-muted-foreground text-xs">No orders under this email.</p>
         ) : (
-          <OrderList orders={panel.orders} email={panel.email} />
+          <OrderList orders={panel.orders} email={panel.email} issueId={issueId} />
         )}
       </div>
 
@@ -84,7 +87,7 @@ export function PatientPanel({
             ))}
           </ul>
           <div className="mt-2">
-            <OrderList orders={match.orders} email={panel.email} />
+            <OrderList orders={match.orders} email={panel.email} issueId={issueId} />
           </div>
         </details>
       )}
@@ -92,12 +95,20 @@ export function PatientPanel({
   )
 }
 
-function OrderList({ orders, email }: { orders: PanelOrder[]; email: string }) {
+function OrderList({
+  orders,
+  email,
+  issueId,
+}: {
+  orders: PanelOrder[]
+  email: string
+  issueId: string | null
+}) {
   return (
     <ul className="flex flex-col gap-2 text-xs">
       {orders.map((order) => (
         <li key={order.id} className="flex flex-wrap items-center gap-2">
-          <Link href={`/admin/search/${order.id}`} className="font-mono underline">
+          <Link href={chartHref(order.id, issueId)} className="font-mono underline">
             #{order.id.slice(0, 8).toUpperCase()}
           </Link>
           <StatusBadge status={order.status} size="sm" />

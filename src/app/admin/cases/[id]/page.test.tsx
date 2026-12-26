@@ -2,6 +2,8 @@ import { renderToString } from 'react-dom/server'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChangeRequest, SupportCase, SupportCaseMessage } from '@/db/types'
 
+import { ORDER } from '@/components/admin/inbox/__tests__/fixtures'
+
 const db = vi.hoisted(() => ({
   findSupportCase: vi.fn(),
   listCaseMessages: vi.fn(),
@@ -33,6 +35,9 @@ vi.mock('@/app/admin/cases/actions', () => ({
 }))
 vi.mock('@/app/admin/changes/actions', () => ({
   resolveIssue: vi.fn(),
+  updateChart: vi.fn(),
+  chooseOrder: vi.fn(),
+  findOrders: vi.fn(),
   retryDecisionReply: vi.fn(),
   markDecisionReplySent: vi.fn(),
 }))
@@ -141,15 +146,7 @@ beforeEach(() => {
     { id: 'gap_2', caseId: 'other', question: 'Other case question', createdAt: at },
   ])
   db.findSubmissionById.mockImplementation(async (id: string) =>
-    id === SUBMISSION
-      ? {
-          id: SUBMISSION,
-          status: 'APPROVED',
-          firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
-          lastDayOff: new Date('2026-12-02T00:00:00.000Z'),
-          stripeRefundId: null,
-        }
-      : null
+    id === SUBMISSION ? { ...ORDER, id: SUBMISSION } : null
   )
   db.loadPatientPanel.mockResolvedValue({
     email: CASE.patientEmail,
@@ -218,19 +215,17 @@ describe('support case page', () => {
 
     expect(decide?.textContent).toContain('Waiting on a decision (1)')
     expect(decide?.textContent).toContain('Change the dates to 2026-11-30')
-    expect(decide?.querySelector('input[id^="first-day"]')?.getAttribute('value')).toBe(
+    expect(decide?.querySelector('input[id^="firstDayOff"]')?.getAttribute('value')).toBe(
       '2026-11-30'
     )
     expect(decide?.textContent).toContain('Was 2026-12-01')
-    expect([...(decide?.querySelectorAll('li button') ?? [])].map((b) => b.textContent)).toEqual([
-      'Approve',
-      'Deny',
-      'Maybe',
-    ])
+    expect(
+      [...(decide?.querySelectorAll('article li button') ?? [])].map((b) => b.textContent)
+    ).toEqual(['Approve', 'Deny', 'Maybe'])
     expect(decide?.querySelector('section[aria-label="Note edits"]')).not.toBeNull()
     expect(withoutDetails(decide)).not.toContain('DATES')
-    const card = decide?.querySelector('article section[aria-label="Order"]')
-    expect(card?.querySelector(`a[href="/admin/search/${SUBMISSION}"]`)).not.toBeNull()
+    const card = decide?.querySelector('section[aria-label="Order"]')
+    expect(card?.querySelector(`a[href="/admin/search/${SUBMISSION}?issue=req_1"]`)).not.toBeNull()
     expect(card?.textContent).toContain('off Dec 1-2, 2026')
     expect(db.findSubmissionById).toHaveBeenCalledExactlyOnceWith(SUBMISSION)
     expect(page.innerHTML.indexOf('aria-label="Decisions"')).toBeLessThan(
@@ -286,7 +281,7 @@ describe('support case page', () => {
     const decide = page.querySelector('section[aria-label="Decisions"]')
     const answer = page.querySelector('section[aria-label="Answer the knowledge gap"]')
 
-    expect(decide?.textContent).not.toContain('Approve')
+    expect(decide?.querySelector('article')?.querySelectorAll('button')).toHaveLength(0)
     expect(decide?.textContent).not.toContain('Needs info')
     expect(decide?.querySelector('a[href="#answer-gap"]')?.textContent).toBe('Answer this')
     expect(decide?.querySelector('a[href="#reply"]')?.textContent).toBe('Reply to patient')

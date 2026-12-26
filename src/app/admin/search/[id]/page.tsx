@@ -11,12 +11,14 @@ interface PageProps {
   params: Promise<{
     id: string
   }>
+  searchParams: Promise<{ issue?: string }>
 }
 
-export default async function AdminSearchDetailPage({ params }: PageProps) {
+export default async function AdminSearchDetailPage({ params, searchParams }: PageProps) {
   const admin = await requireAdminSession()
 
   const { id } = await params
+  const { issue } = await searchParams
   const result = await getSubmissionById(id)
 
   if (!result.success || !result.submission) {
@@ -44,7 +46,7 @@ export default async function AdminSearchDetailPage({ params }: PageProps) {
       <main className="mx-auto max-w-5xl px-4 py-8 sm:px-6 lg:px-8">
         <div className="mb-6">
           <Link
-            href="/admin/search"
+            href={issue ? `/admin/changes/review?id=${encodeURIComponent(issue)}` : '/admin/search'}
             className="inline-flex items-center text-sm text-gray-500 hover:text-gray-700"
           >
             <svg className="mr-1 h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
@@ -55,7 +57,7 @@ export default async function AdminSearchDetailPage({ params }: PageProps) {
                 d="M15 19l-7-7 7-7"
               />
             </svg>
-            Back to Search
+            {issue ? 'Back to this case' : 'Back to Search'}
           </Link>
         </div>
 
