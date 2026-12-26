@@ -1042,7 +1042,7 @@ describe('the approval', () => {
         request: {
           submissionId: pending.id,
           kind: 'DATES',
-          proposed: { lastDay: '2026-12-05' },
+          proposed: { lastDay: '2026-03-04' },
           summary: 'Update dates',
           reason: 'patient asked',
         },
@@ -1170,7 +1170,7 @@ describe('the approval', () => {
         request: {
           submissionId: manualToApprove.id,
           kind: 'DATES',
-          proposed: { lastDay: '2026-12-05' },
+          proposed: { lastDay: '2026-03-04' },
           summary: 'Update dates',
           reason: 'patient asked',
         },

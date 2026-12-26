@@ -39,13 +39,16 @@ Every minute Cloud Scheduler calls `GET /api/cron/poll-gmail`
    - **Case.** Same Gmail thread → that case. Otherwise the sender's newest
      open email case. Otherwise a new case; when the Gmail thread already holds
      earlier messages, they are copied onto the new case first, so the agent
-     sees the history (a thread where the team answered last is handed off).
+     sees the history (a patient answering something the team asked is handed to
+     Jason).
    - **Team reply** → `recordTeamReply` on the thread's case. It drops any
-     unsent draft, so the agent never answers on top of a person.
+     unsent draft, so the agent never answers on top of a person. On a closed
+     case the message is recorded and the case stays closed.
    - **Patient email without `dmarc=pass`** → not shown to the agent. The
      message goes on the case with the hand-off reason
      `unauthenticated sender: dmarc=…` and the case is taken over
-     (`NEEDS_HUMAN`), so it is in **Flagged**. This is the issue #135 guard:
+     (`NEEDS_HUMAN`) with a "Needs a look" item, so it is in **Flagged** and in
+     Jason's queue. This is the issue #135 guard:
      no reissue, queue item or note resend runs for a sender whose From address
      is not authenticated.
    - **Patient email** → `handleCaseMessage`. A confident reply is recorded
@@ -53,10 +56,11 @@ Every minute Cloud Scheduler calls `GET /api/cron/poll-gmail`
      suggestion and nothing is sent.
    - **Poison guard.** A failure puts the row back to `PENDING` with
      `last_error`. On the third failure it is `PARKED`: the message goes on its
-     case with the reason `import failed 3 times: …`, the case is taken over and
-     shows in Flagged, and it is never retried. A row still `CLAIMED` 10 minutes
-     later (the process died mid-turn) is parked the same way instead of being
-     run twice.
+     case with the reason `import failed 3 times: <model call>: …` and a
+     "Needs a look" item goes to Jason. It is never retried. The case waits on
+     Jason but is not taken over, so the agent still answers the next email. A
+     row still `CLAIMED` 10 minutes later (the process died mid-turn) is parked
+     the same way instead of being run twice.
 4. **Send** (`src/lib/email-agent/gmail/send.ts`):
    - Jason's decisions in Customer support issues, admin **Reply**, and
      auto-sent agent replies all
@@ -202,11 +206,11 @@ it went out; do not send again. The `gmail_sends` row stays `SENDING`.
 
 ## Known limits
 
-- The agent is told nothing about our own system emails in the thread
-  (`lastSystemEmail` is always null for Gmail mail).
+- The agent knows an order email went out from the times on the order, so it
+  cannot tell an updated note from a first approval.
 - A message from a CC'd third party on a patient's thread opens its own
   Flagged case.
 - A failed auto-sent reply (pause flipped mid-send, Gmail error) is already on
-  the case as sent; the case is taken over and the error is in the logs and on
-  the `gmail_sends` row.
+  the case as sent; the case is taken over with a "Needs a look" item for Jason,
+  and the error is in the logs and on the `gmail_sends` row.
 - One mailbox per deployment.

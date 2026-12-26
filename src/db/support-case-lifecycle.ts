@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { db, type Db } from './pool'
 import { and, array, sql, type Sql } from './sql'
 import { insert, select, selectAll, set, type Patch } from './table'
@@ -9,6 +10,7 @@ import {
   SUPPORT_CASE_STATUS,
   SUPPORT_MESSAGE_DIRECTION,
   type ChangeRequest,
+  type ChangeRequestKind,
   type ChangeRequestStatus,
   type JsonObject,
   type JsonValue,
@@ -230,10 +232,10 @@ export async function decideChangeRequest(
         tx,
       })
       const step = await stepAfterDecision(name, row.caseId, tx)
-      const settled =
-        drafted.status === SUPPORT_CASE_STATUS.NEEDS_HUMAN ||
-        drafted.status === SUPPORT_CASE_STATUS.CLOSED
-      if (step && !settled) {
+      const stays =
+        drafted.status === SUPPORT_CASE_STATUS.CLOSED ||
+        (drafted.status === SUPPORT_CASE_STATUS.NEEDS_HUMAN && step !== 'closeDecided')
+      if (step && !stays) {
         const moved = await transitionCase(step, row.caseId, { at: input.at }, tx)
         if (!moved.ok) {
           throw new Error(
@@ -299,6 +301,7 @@ export type CaseTurn = Stamped & {
   readonly draft: boolean
   readonly reopen: boolean
   readonly answers: boolean
+  readonly submissionId?: string | null
 }
 
 export type StatusMove =
@@ -348,24 +351,20 @@ async function flagInstead(
     outcome: turn.outcome,
     writtenBy: null,
   })
-  const pending = await tx.rows(
-    sql`SELECT ${select(changeRequests, ['id'])} FROM change_requests WHERE ${and(sql`case_id = ${supportCase.id}`, sql`status = ${CHANGE_REQUEST_STATUS.PENDING}`)}`
+  const request = await saveRequest(
+    supportCase.id,
+    turn.request && turn.request.kind !== 'REVIEW'
+      ? turn.request
+      : {
+          kind: 'REVIEW',
+          submissionId: turn.request?.submissionId ?? supportCase.submissionId,
+          proposed: turn.request?.proposed ?? {},
+          summary: turn.request?.summary ?? summaryOf(turn.inbound.subject),
+          reason,
+        },
+    turn.at,
+    tx
   )
-  const request =
-    pending.length > 0
-      ? null
-      : await tx.one(
-          sql`${insert(changeRequests, {
-            kind: 'REVIEW',
-            submissionId: turn.request?.submissionId ?? supportCase.submissionId,
-            proposed: turn.request ? { queued: turn.request.kind, ...turn.request.proposed } : {},
-            summary: turn.request?.summary ?? turn.inbound.subject,
-            reason,
-            caseId: supportCase.id,
-            status: CHANGE_REQUEST_STATUS.PENDING,
-            createdAt: turn.at,
-          })} RETURNING ${selectAll(changeRequests)}`
-        )
   return {
     supportCase,
     inbound,
@@ -391,19 +390,160 @@ async function reopenClosed(found: SupportCase, at: Date, tx: Db): Promise<Suppo
   return reopenedCase.value
 }
 
-function heldReview(turn: CaseTurn, status: SupportCaseStatus): NewChangeRequest {
+function summaryOf(subject: string): string {
+  return subject.trim() === '' ? '(no subject)' : subject.trim()
+}
+
+const MAX_ANSWER_QUOTE = 300
+
+function newAnswer(body: string): string {
+  const words = body.replace(/\s+/g, ' ').trim()
+  return words === '' ? '' : `. New answer: ${words.slice(0, MAX_ANSWER_QUOTE)}`
+}
+
+function heldReview(turn: CaseTurn, held: SupportCase): NewChangeRequest {
   return {
     kind: 'REVIEW',
-    submissionId: turn.request?.submissionId ?? null,
-    proposed: turn.request ? { queued: turn.request.kind, ...turn.request.proposed } : {},
-    summary: turn.request?.summary ?? turn.inbound.subject,
-    reason: `patient wrote while the case is ${status}`,
+    submissionId: held.submissionId,
+    proposed: {},
+    summary: summaryOf(turn.inbound.subject),
+    reason: `patient wrote while the case is ${held.status}`,
   }
+}
+
+const CORRECTABLE_KINDS: readonly ChangeRequestKind[] = [
+  'DATES',
+  'EXTENSION',
+  'DIAGNOSIS',
+  'REFUND',
+]
+
+const EMERGENCY_REASON = 'emergency'
+
+type Asked = Pick<ChangeRequest, 'kind' | 'submissionId' | 'proposed' | 'reason'>
+
+function namesChange({ proposed }: Pick<Asked, 'proposed'>): boolean {
+  return (
+    typeof proposed === 'object' &&
+    proposed !== null &&
+    Object.keys(proposed).some((key) => key !== 'orderGuess')
+  )
+}
+
+function covers(open: Asked, wanted: Asked, ownItem: boolean): boolean {
+  if (open.kind !== wanted.kind) return false
+  if (wanted.kind !== 'REVIEW' || namesChange(wanted)) {
+    return (
+      open.submissionId === wanted.submissionId && isDeepStrictEqual(open.proposed, wanted.proposed)
+    )
+  }
+  if (ownItem || wanted.reason === PATIENT_WROTE_AGAIN_REASON) return open.reason === wanted.reason
+  return !namesChange(open)
+}
+
+async function saveRequest(
+  caseId: string,
+  wanted: NewChangeRequest,
+  at: Date,
+  tx: Db,
+  ownItem = wanted.reason === EMERGENCY_REASON
+): Promise<ChangeRequest | null> {
+  const undecided = await tx.rows(
+    sql`SELECT ${selectAll(changeRequests)} FROM change_requests WHERE ${and(sql`case_id = ${caseId}`, sql`status = ANY(${array(UNDECIDED_REQUEST_STATUSES)})`)}`
+  )
+  if (undecided.some((open) => covers(open, wanted, ownItem))) return null
+  const corrected = CORRECTABLE_KINDS.includes(wanted.kind)
+    ? undecided.find(
+        (open) => open.kind === wanted.kind && open.submissionId === wanted.submissionId
+      )
+    : undefined
+  if (corrected) {
+    await tx.affected(sql`DELETE FROM change_requests WHERE id = ${corrected.id}`)
+  }
+  return tx.one(
+    sql`${insert(changeRequests, {
+      ...wanted,
+      caseId,
+      status: CHANGE_REQUEST_STATUS.PENDING,
+      createdAt: corrected?.createdAt ?? at,
+    })} RETURNING ${selectAll(changeRequests)}`
+  )
+}
+
+async function linkOrder(
+  found: SupportCase,
+  submissionId: string | null,
+  at: Date,
+  tx: Db
+): Promise<SupportCase> {
+  if (submissionId === null || submissionId === found.submissionId) return found
+  const row = await tx.one(
+    sql`UPDATE support_cases SET ${set(supportCases, { submissionId, updatedAt: at })} WHERE id = ${found.id} RETURNING ${selectAll(supportCases)}`
+  )
+  if (!row) throw new Error(`Support case ${found.id} does not exist`)
+  return row
+}
+
+type HandOff = Stamped & {
+  readonly summary: string
+  readonly reason: string
+  readonly step: 'takeOver' | 'awaitDoctor'
+}
+
+async function handToJason(found: SupportCase, input: HandOff, tx: Db): Promise<SupportCase> {
+  const open =
+    found.status === SUPPORT_CASE_STATUS.CLOSED ? await reopenClosed(found, input.at, tx) : found
+  await saveRequest(
+    open.id,
+    {
+      kind: 'REVIEW',
+      submissionId: open.submissionId,
+      proposed: {},
+      summary: summaryOf(input.summary),
+      reason: input.reason,
+    },
+    input.at,
+    tx,
+    true
+  )
+  if (open.status === SUPPORT_CASE_STATUS.NEEDS_HUMAN) return open
+  const moved = await transitionCase(input.step, open.id, { at: input.at }, tx)
+  if (!moved.ok) throw new Error(`Support case ${open.id} could not be handed to Jason`)
+  return moved.value
+}
+
+export async function recordHandOff(
+  target: TurnTarget,
+  input: Omit<HandOff, 'summary'> & { readonly inbound: MessageFields }
+): Promise<{ readonly supportCase: SupportCase; readonly inbound: SupportCaseMessage }> {
+  return db.transaction(async (tx) => {
+    const found = await lockOrOpen(target, input.at, tx)
+    const inbound = await addCaseMessage({
+      ...input.inbound,
+      caseId: found.id,
+      direction: SUPPORT_MESSAGE_DIRECTION.INBOUND,
+      outcome: { toJason: { reason: input.reason } },
+      writtenBy: null,
+    })
+    const supportCase = await handToJason(found, { ...input, summary: input.inbound.subject }, tx)
+    return { supportCase, inbound }
+  })
+}
+
+export async function flagUndelivered(
+  caseId: string,
+  input: Omit<HandOff, 'step'>
+): Promise<SupportCase> {
+  return db.transaction(async (tx) =>
+    handToJason(await lockOrOpen({ caseId }, input.at, tx), { ...input, step: 'takeOver' }, tx)
+  )
 }
 
 export async function recordCaseTurn(target: TurnTarget, turn: CaseTurn): Promise<RecordedTurn> {
   return db.transaction(async (tx) => {
-    const found = await lockOrOpen(target, turn.at, tx)
+    const locked = await lockOrOpen(target, turn.at, tx)
+    const changed = changedSince(locked, target)
+    const found = await linkOrder(locked, turn.submissionId ?? null, turn.at, tx)
     if (!turn.reopen) {
       const inbound = await addCaseMessage({
         ...turn.inbound,
@@ -421,12 +561,12 @@ export async function recordCaseTurn(target: TurnTarget, turn: CaseTurn): Promis
       return { ...quiet, supportCase: closedCase.value, move: { kind: 'moved' } }
     }
     if (holdsDecisionReply(found)) return flagInstead(found, turn, UNSENT_DECISION_REASON, tx)
-    if (changedSince(found, target)) return flagInstead(found, turn, CASE_CHANGED_REASON, tx)
+    if (changed) return flagInstead(found, turn, CASE_CHANGED_REASON, tx)
     const supportCase =
       found.status === SUPPORT_CASE_STATUS.CLOSED ? await reopenClosed(found, turn.at, tx) : found
     const caseId = supportCase.id
     const pending = await tx.rows(
-      sql`SELECT ${select(changeRequests, ['id', 'reason'])} FROM change_requests WHERE case_id = ${caseId} AND status = ${CHANGE_REQUEST_STATUS.PENDING}`
+      sql`SELECT ${select(changeRequests, ['id'])} FROM change_requests WHERE case_id = ${caseId} AND status = ${CHANGE_REQUEST_STATUS.PENDING}`
     )
     const held =
       supportCase.status === SUPPORT_CASE_STATUS.NEEDS_HUMAN ||
@@ -444,7 +584,7 @@ export async function recordCaseTurn(target: TurnTarget, turn: CaseTurn): Promis
     })
     if (turn.answers) {
       await tx.affected(
-        sql`UPDATE change_requests SET ${set<ChangeRequest>(changeRequests, answered(turn))} WHERE ${and(sql`case_id = ${caseId}`, admitting(requests.answered))}`
+        sql`UPDATE change_requests SET ${set<ChangeRequest>(changeRequests, { ...answered(turn), summary: sql`summary || ${newAnswer(turn.inbound.body)}` })} WHERE ${and(sql`case_id = ${caseId}`, admitting(requests.answered))}`
       )
     }
     const reply = sent
@@ -468,26 +608,12 @@ export async function recordCaseTurn(target: TurnTarget, turn: CaseTurn): Promis
             })
           : supportCase
 
-    const wroteAgain =
-      turn.request?.reason === PATIENT_WROTE_AGAIN_REASON &&
-      !pending.some((request) => request.reason === PATIENT_WROTE_AGAIN_REASON)
-    const wanted = held
-      ? pending.length === 0
-        ? heldReview(turn, supportCase.status)
-        : wroteAgain
-          ? turn.request
-          : null
-      : turn.request
-    const request = wanted
-      ? await tx.one(
-          sql`${insert(changeRequests, {
-            ...wanted,
-            caseId,
-            status: CHANGE_REQUEST_STATUS.PENDING,
-            createdAt: turn.at,
-          })} RETURNING ${selectAll(changeRequests)}`
-        )
-      : null
+    const wanted =
+      turn.request ??
+      (supportCase.status === SUPPORT_CASE_STATUS.NEEDS_HUMAN || (held && drafted)
+        ? heldReview(turn, supportCase)
+        : null)
+    const request = wanted ? await saveRequest(caseId, wanted, turn.at, tx) : null
 
     if (held) {
       return {
@@ -499,7 +625,9 @@ export async function recordCaseTurn(target: TurnTarget, turn: CaseTurn): Promis
         move: { kind: 'held', status: supportCase.status },
       }
     }
-    const moved = await transitionCase(turn.step, caseId, { at: turn.at }, tx)
+    const step =
+      turn.step === 'close' && (await hasUndecided(caseId, tx)) ? 'awaitDoctor' : turn.step
+    const moved = await transitionCase(step, caseId, { at: turn.at }, tx)
     return moved.ok
       ? { supportCase: moved.value, inbound, reply, drafted, request, move: { kind: 'moved' } }
       : {

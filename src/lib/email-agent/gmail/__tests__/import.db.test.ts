@@ -2,9 +2,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createVerifiedUser } from '@/db/auth'
 import { setAgentPause } from '@/db/email-agent-pause'
 import { claimGmailSend, listCaseGmailSends } from '@/db/gmail-sends'
-import { listCaseMessages, findSupportCase } from '@/db/support-cases'
-import { closeCase, openSupportCase } from '@/db/support-case-lifecycle'
+import { findSupportCase, listCaseChangeRequests, listCaseMessages } from '@/db/support-cases'
+import { closeCase, flagUndelivered, openSupportCase } from '@/db/support-case-lifecycle'
 import { claimPendingEmails, findSupportEmail } from '@/db/support-email'
+import { instantOf } from '@/lib/dates'
 import { INTENT_TAGS, type IntentTag } from '@/lib/email-agent/classify'
 import { NO_DETAILS } from '@/lib/email-agent/extract-request'
 import { GmailSendRejected, type GmailClient, type GmailEmail, type GmailReply } from '@/lib/gmail'
@@ -15,6 +16,11 @@ import type { ModelDeps } from '../../scenarios/turn'
 import type { WorkflowDeps } from '../../types'
 import { importPendingEmails, MAX_ATTEMPTS, storeGmailEmail, type ImportDeps } from '../import'
 import { mailCaseDraft, mailTeamReply, type MailDeps } from '../send'
+
+vi.mock('@/db/support-case-lifecycle', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/db/support-case-lifecycle')>()
+  return { ...actual, flagUndelivered: vi.fn(actual.flagUndelivered) }
+})
 
 const MAILBOX = 'demo@example.test'
 const PATIENT = PLAYGROUND_PATIENTS.pending.email
@@ -129,6 +135,14 @@ function workflow(): WorkflowDeps {
   return {
     ...liveDeps({ sendPatientEmail: vi.fn(async () => ({ delivered: true })) }),
     ...models,
+  }
+}
+
+function clockAt(moment: Date) {
+  deps = {
+    ...deps,
+    now: () => moment,
+    workflow: { ...deps.workflow, now: () => instantOf(moment) },
   }
 }
 
@@ -319,6 +333,133 @@ describe('importPendingEmails', () => {
     expect((await findSupportCase(caseId))?.status).toBe('NEEDS_HUMAN')
     const [inbound] = await listCaseMessages(caseId)
     expect(inbound.outcome).toEqual({ toJason: { reason: 'unauthenticated sender: dmarc=fail' } })
+    expect(await listCaseChangeRequests(caseId)).toEqual([
+      expect.objectContaining({ kind: 'REVIEW', reason: 'unauthenticated sender: dmarc=fail' }),
+    ])
+  })
+
+  it('names the failed call and why the model stopped', async () => {
+    models.classifyIntent.mockRejectedValueOnce(
+      Object.assign(new Error('No output generated.'), { finishReason: 'length' })
+    )
+    await receive(email('m1'))
+
+    await importPendingEmails(deps)
+
+    expect((await row('m1')).lastError).toBe(
+      'classifyIntent: No output generated. (finish reason: length)'
+    )
+  })
+
+  it.each([
+    ['Gmail refuses it', new GmailSendRejected('blocked')],
+    ['Gmail does not answer', new Error('socket hang up')],
+  ])('queues a reply that did not go out when %s', async (_name, failure) => {
+    gmail.failNext = failure
+    await receive(email('m1'))
+
+    expect(await importPendingEmails(deps)).toMatchObject({ sent: 0, sendFailures: 1 })
+
+    const caseId = await caseOf('m1')
+    expect((await findSupportCase(caseId))?.status).toBe('NEEDS_HUMAN')
+    expect(await listCaseChangeRequests(caseId)).toEqual([
+      expect.objectContaining({
+        kind: 'REVIEW',
+        status: 'PENDING',
+        summary: 'Where is my note?',
+        reason: expect.stringMatching(/^reply not delivered: /),
+      }),
+    ])
+  })
+
+  it('never runs a recorded turn again when flagging the undelivered reply fails', async () => {
+    gmail.failNext = new GmailSendRejected('blocked')
+    vi.mocked(flagUndelivered).mockRejectedValueOnce(new Error('database is down'))
+    await receive(email('m1'))
+
+    expect(await importPendingEmails(deps)).toMatchObject({ sendFailures: 1, retrying: 0 })
+    expect(await row('m1')).toMatchObject({ status: 'CLAIMED' })
+    expect(await importPendingEmails(deps)).toMatchObject({ imported: 0 })
+    expect(gmail.sent).toHaveLength(0)
+  })
+
+  it('knows a Maybe email went out and answers a refund with its own item beside the answer', async () => {
+    const from = PLAYGROUND_PATIENTS.maybe.email
+    const later = new Date(Date.now() + 60_000)
+    models.classifyIntent.mockResolvedValueOnce(verdict('maybe_reply'))
+    models.extractRequest.mockResolvedValueOnce({
+      ...NO_DETAILS,
+      refundReason: 'no_longer_needed' as const,
+      maybeAnswerSummary: 'Two days is fine',
+    } as never)
+    await receive(
+      email('m1', {
+        receivedAt: later,
+        fromAddress: from,
+        bodyText: 'Two days is fine, December 1 and 2.',
+      })
+    )
+    await importPendingEmails(deps)
+
+    expect(models.classifyIntent).toHaveBeenCalledWith(
+      expect.objectContaining({ lastSystemEmail: 'maybe' })
+    )
+
+    models.classifyIntent.mockResolvedValueOnce(verdict('refund'))
+    await receive(
+      email('m2', {
+        receivedAt: new Date(later.getTime() + 60_000),
+        fromAddress: from,
+        bodyText: 'Actually, please refund me.',
+      })
+    )
+    await importPendingEmails(deps)
+
+    const caseId = await caseOf('m1')
+    expect(await caseOf('m2')).toBe(caseId)
+    expect(
+      (await listCaseChangeRequests(caseId)).map(({ kind, status }) => [kind, status])
+    ).toEqual([
+      ['MAYBE_REPLY', 'PENDING'],
+      ['REFUND', 'PENDING'],
+    ])
+    expect((await findSupportCase(caseId))?.submissionId).not.toBeNull()
+  })
+
+  it('answers a status question after a team reply, and sends an answer to Jason to him', async () => {
+    const team = (id: string, bodyText: string) =>
+      email(id, {
+        fromAddress: MAILBOX,
+        toAddress: PATIENT,
+        labelIds: ['SENT'],
+        bodyText,
+        headers: { from: `Jason <${MAILBOX}>` },
+      })
+    clockAt(new Date('2026-12-14T15:01:30.000Z'))
+    await receive(email('m1'))
+    await importPendingEmails(deps)
+    await receive(team('t1', 'Hi, Jason here. We are on it.'))
+    await importPendingEmails(deps)
+    const sent = gmail.sent.length
+    minute += 5 * 60
+    clockAt(new Date('2026-12-14T20:03:30.000Z'))
+    await receive(email('m2', { bodyText: 'Is it reviewed now?' }))
+    await importPendingEmails(deps)
+    expect(gmail.sent).toHaveLength(sent + 1)
+    const caseId = await caseOf('m1')
+    expect((await listCaseMessages(caseId)).map((message) => message.body)).toContain(
+      'Hi, Jason here. We are on it.'
+    )
+    expect(await listCaseChangeRequests(caseId)).toEqual([])
+
+    await receive(team('t2', 'Please send me the name of your clinic.'))
+    await importPendingEmails(deps)
+    await receive(email('m3', { bodyText: 'Example Clinic' }))
+    await importPendingEmails(deps)
+    expect(gmail.sent).toHaveLength(sent + 1)
+    expect(await listCaseChangeRequests(caseId)).toEqual([
+      expect.objectContaining({ kind: 'REVIEW', reason: 'patient replied to a team member' }),
+    ])
   })
 
   it('retries a failing email and parks it as flagged after the last try', async () => {
@@ -330,7 +471,7 @@ describe('importPendingEmails', () => {
       expect(await row('m1')).toMatchObject({
         status: 'PENDING',
         attempts: attempt,
-        lastError: 'model timeout',
+        lastError: 'checkSafety: model timeout',
         claimedAt: null,
       })
     }
@@ -339,12 +480,24 @@ describe('importPendingEmails', () => {
 
     expect(await row('m1')).toMatchObject({ status: 'PARKED', attempts: MAX_ATTEMPTS })
     const caseId = await caseOf('m1')
-    expect((await findSupportCase(caseId))?.status).toBe('NEEDS_HUMAN')
+    expect((await findSupportCase(caseId))?.status).toBe('WAITING_DOCTOR')
     const [inbound] = await listCaseMessages(caseId)
     expect(inbound.outcome).toEqual({
-      toJason: { reason: `import failed ${MAX_ATTEMPTS} times: model timeout` },
+      toJason: { reason: `import failed ${MAX_ATTEMPTS} times: checkSafety: model timeout` },
     })
+    expect(await listCaseChangeRequests(caseId)).toEqual([
+      expect.objectContaining({
+        kind: 'REVIEW',
+        status: 'PENDING',
+        summary: 'Where is my note?',
+        reason: `import failed ${MAX_ATTEMPTS} times: checkSafety: model timeout`,
+      }),
+    ])
     models.checkSafety.mockResolvedValue({ emergency: 0.01, model: 'fake-safety' })
+
+    await receive(email('m2', { bodyText: 'Is my note ready?' }))
+    expect(await importPendingEmails(deps)).toMatchObject({ sent: 1 })
+    expect(await listCaseChangeRequests(caseId)).toHaveLength(1)
   })
 
   it('parks an email whose import stopped part way instead of running it again', async () => {
@@ -452,6 +605,7 @@ describe('importPendingEmails', () => {
     expect(messages.map((m) => [m.direction, m.body])).toEqual([
       ['OUTBOUND', 'Jason: we are looking into it.'],
       ['INBOUND', 'Thanks, any news?'],
+      ['OUTBOUND', expect.stringContaining('in the queue for physician review')],
     ])
     expect(messages[1].outcome).not.toMatchObject({
       toJason: { reason: 'patient replied to a team member' },

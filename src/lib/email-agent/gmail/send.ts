@@ -12,7 +12,6 @@ import {
   holdsDecisionReply,
   recordTeamReply,
   sendDraft,
-  transitionCase,
   type SentDraft,
   type TeamReply,
 } from '@/db/support-case-lifecycle'
@@ -220,7 +219,6 @@ export async function deliverAgentReply(
     return { ok: true }
   }
   logger.error(`Agent reply ${message.id} on case ${message.caseId}: ${mailed.error}`)
-  await transitionCase('takeOver', message.caseId, { at: deps.now() })
   return mailed
 }
 

@@ -2,11 +2,17 @@ import { AGENT_SENDER, isTeamSender } from './senders'
 import { agentPause } from '@/db/email-agent-pause'
 import {
   holdsDecisionReply,
+  isUndecided,
   recordCaseTurn,
   type CaseTransition,
   type RecordedTurn,
 } from '@/db/support-case-lifecycle'
-import { findSupportCase, listCaseChangeRequests, listCaseMessages } from '@/db/support-cases'
+import {
+  findSupportCase,
+  listCaseChangeRequests,
+  listCaseMessages,
+  listEarlierCases,
+} from '@/db/support-cases'
 import { PATIENT_WROTE_AGAIN_REASON } from '@/db/support-case-lifecycle'
 import type {
   ChangeRequest,
@@ -19,7 +25,14 @@ import { recordKnowledgeGap } from '@/db/knowledge-gaps'
 import { isAfterHoursET, parseInstant, type Instant } from '@/lib/dates'
 import { INTENT_TAGS, type GateConfig, type IntentTag } from '@/lib/email-agent/classify'
 import { crossedOurLast } from './communicate'
-import { bestGuessOrder, processEmail } from './pipeline'
+import {
+  CONTEXT_MS,
+  EARLIER_CASES,
+  lastOrderEmail,
+  withPatientContext,
+  type EarlierCase,
+} from './patient-context'
+import { ASKS_PATIENT, bestGuessOrder, processEmail } from './pipeline'
 import { REPLY_EFFECT, stepAfterReply } from './reply-effects'
 import {
   TEMPLATES,
@@ -40,6 +53,7 @@ import type {
   WorkflowDeps,
 } from './types'
 import { senderAddress } from './workflows/note-status'
+import { isReissueTag } from './workflows/reissue'
 
 export { AGENT_SENDER, RECORDED_SENDER, TEAM_SENDER } from './senders'
 
@@ -66,6 +80,8 @@ const STEP_FOR: Record<PatientCaseStatus, CaseTransition> = {
   CLOSED: 'reopen',
 }
 
+export const PATIENT_ANSWERED_TEAM_REASON = 'patient replied to a team member'
+
 export async function handleCaseMessage(
   caseId: string | null,
   message: CaseMessage,
@@ -80,23 +96,39 @@ export async function handleCaseMessage(
     if (refusal) return { ok: false, refusal }
   }
   const messages = existing ? await listCaseMessages(existing.id) : []
-  const history = toHistory(messages)
-  const requests = existing ? toRequests(await listCaseChangeRequests(existing.id)) : []
+  const caseRequests = existing ? await listCaseChangeRequests(existing.id) : []
   const caseState = existing ? toCaseState(existing, messages) : undefined
   const sentAt = receivedAt(message)
-  const hold: Hold = {
-    paused: (await agentPause())?.paused === true,
-    humanReplied: humanReplied(messages),
+  const channel = existing?.channel ?? opts.channel ?? 'EMAIL'
+  const [pause, snapshot, earlier] = await Promise.all([
+    agentPause(),
+    deps.loadSnapshot(sender),
+    loadEarlierCases(sender, existing?.id ?? null, channel, sentAt),
+  ])
+  const own = toHistory(messages)
+  const history = withPatientContext(own, snapshot, earlier, sentAt)
+  const read = {
+    ...message,
+    history,
+    lastSystemEmail: message.lastSystemEmail ?? lastOrderEmail(snapshot, sentAt),
   }
+  const drafts = opts.drafts !== false
+  const hold: Hold = {
+    paused: pause?.paused === true,
+    teamAsked: drafts && answersTeam(messages, caseRequests, sentAt),
+  }
+  const waitsOnTeam = drafts && (hold.teamAsked || existing?.status === 'NEEDS_HUMAN')
+  const teamWrote = drafts && humanReplied(messages)
   const outcome = await processEmail(
-    { ...message, history, requests, ...(caseState && { caseState }) },
-    deps,
+    { ...read, requests: toRequests(caseRequests), ...(caseState && { caseState }) },
+    { ...deps, loadSnapshot: async () => snapshot },
     {
       ...opts,
-      acts: async () =>
+      acts: async (tag) =>
         !hold.paused &&
         !(existing && holdsDecisionReply(existing)) &&
-        (opts.drafts === false || !hold.humanReplied),
+        !waitsOnTeam &&
+        !(teamWrote && isReissueTag(tag) && tag !== 'name_correction'),
     }
   )
 
@@ -105,18 +137,22 @@ export async function handleCaseMessage(
   }
 
   const at = deps.now()
-  const draft = draftsReply(outcome, existing, opts.drafts !== false, hold)
+  const answered =
+    hold.teamAsked && (outcome.patientCase.status !== 'CLOSED' || !onlyThanks(message))
+  const draft = draftsReply(outcome, existing, drafts, hold)
   const order = bestGuessOrder(
-    { ...message, history, ...(outcome.snapshot && { snapshot: outcome.snapshot }) },
+    { ...read, snapshot },
     outcome.workflow?.tag ?? outcome.intent?.tag ?? null,
     outcome.submissionId
   )
-  const request =
-    outcome.queue ?? (draft && !hold.paused ? heldReply(message.subject, order) : null)
+  const request = answered
+    ? answerToTeam(outcome, message.subject, order)
+    : (outcome.queue ??
+      (draft && !hold.paused ? review(message.subject, order, HELD_REPLY_REASON) : null))
   const recorded = await recordCaseTurn(
     existing
       ? { caseId: existing.id, seen: { status: existing.status, updatedAt: existing.updatedAt } }
-      : { open: { channel: opts.channel ?? 'EMAIL', patientEmail: sender, submissionId: null } },
+      : { open: { channel, patientEmail: sender, submissionId: null } },
     {
       at,
       inbound: { from: message.from, subject: message.subject, body: message.bodyText, sentAt },
@@ -131,8 +167,9 @@ export async function handleCaseMessage(
       request: request && { ...request, proposed: asJson(request.proposed) },
       step: request ? 'awaitDoctor' : caseStep(outcome, draft),
       draft,
-      reopen: outcome.patientCase.status !== 'CLOSED',
-      answers: !crossedOurLast({ ...message, history }),
+      reopen: answered || outcome.patientCase.status !== 'CLOSED',
+      answers: !crossedOurLast({ ...message, history: own }),
+      submissionId: outcome.submissionId ?? null,
     }
   )
   if (outcome.knowledgeGap) {
@@ -154,16 +191,63 @@ export async function handleCaseMessage(
 
 const HELD_REPLY_REASON = 'agent reply held for review'
 
-function heldReply(
+function review(
   subject: string,
-  order: Pick<QueueRequest, 'submissionId' | 'proposed'>
+  order: Pick<QueueRequest, 'submissionId' | 'proposed'>,
+  reason: string
 ): QueueRequest {
   return {
     kind: 'REVIEW',
     ...order,
     summary: subject.trim() === '' ? '(no subject)' : subject.trim(),
-    reason: HELD_REPLY_REASON,
+    reason,
   }
+}
+
+function answerToTeam(
+  outcome: Outcome,
+  subject: string,
+  order: Pick<QueueRequest, 'submissionId' | 'proposed'>
+): QueueRequest {
+  const { queue } = outcome
+  if (queue && (queue.kind !== 'REVIEW' || outcome.toJason?.reason === 'emergency')) return queue
+  return review(
+    subject,
+    queue ? { submissionId: queue.submissionId, proposed: queue.proposed } : order,
+    PATIENT_ANSWERED_TEAM_REASON
+  )
+}
+
+async function loadEarlierCases(
+  patientEmail: string,
+  exceptCaseId: string | null,
+  channel: SupportCaseChannel,
+  before: Date
+): Promise<EarlierCase[]> {
+  const found = await listEarlierCases({
+    patientEmail,
+    exceptCaseId,
+    channel,
+    since: new Date(before.getTime() - CONTEXT_MS),
+    before,
+    limit: EARLIER_CASES,
+  })
+  return Promise.all(
+    found.map(async (earlier) => {
+      const [messages, requests] = await Promise.all([
+        listCaseMessages(earlier.id),
+        listCaseChangeRequests(earlier.id),
+      ])
+      const last = messages.findLast((message) => message.direction === 'OUTBOUND')
+      return {
+        createdAt: earlier.createdAt,
+        status: earlier.status,
+        topic: toCaseState(earlier, messages).tag,
+        requests,
+        lastReply: last ? { templateId: last.templateId, byTeam: isTeamSender(last.from) } : null,
+      }
+    })
+  )
 }
 
 export function caseStep(outcome: Outcome, drafted: boolean): CaseTransition {
@@ -172,7 +256,7 @@ export function caseStep(outcome: Outcome, drafted: boolean): CaseTransition {
   return STEP_FOR[outcome.patientCase.status]
 }
 
-export type Hold = { paused: boolean; humanReplied: boolean }
+export type Hold = { paused: boolean; teamAsked: boolean }
 
 export function replyToSend(
   reply: Reply,
@@ -187,6 +271,67 @@ export function humanReplied(messages: SupportCaseMessage[]): boolean {
   return messages.some((message) => message.direction === 'OUTBOUND' && isTeamSender(message.from))
 }
 
+function writtenByTeam(message: SupportCaseMessage): boolean {
+  return isTeamSender(message.from) || message.templateId === 'decision_doctor_answer'
+}
+
+const MORE_QUESTIONS =
+  "(?:have|there are) any (?:(?:other|further|more|additional) )?(?:questions?|concerns?|issues?|problems?)(?: (?:or|and) (?:questions?|concerns?|issues?|problems?))?|need (?:anything(?: else)?|any (?:(?:other|further|more) )?help)|there(?: is|'s) anything else"
+const CONTACT_US =
+  "(?:please )?(?:feel free to |don't hesitate to |do not hesitate to )?(?:let (?:us|me) know|reply|write(?: back)?|reach out|contact us|email us)(?: to us| back| here)?"
+
+const OFFERS_HELP = new RegExp(
+  `\\b${CONTACT_US} (?:if|should) you (?:${MORE_QUESTIONS})\\b|\\bif (?:you )?(?:${MORE_QUESTIONS}),? ${CONTACT_US}\\b`,
+  'gi'
+)
+
+const ASKS =
+  /\?|\b(please|kindly|pls|por favor)\b|\blet (us|me) know\b|\b(we|i|the doctor)( will| would|'ll|'d| still| just| also)* (need|require)s?\b|\bnecesit(o|amos)\b|\b(waiting|wait) (on|for) (your|you)\b|\b(once|when|after|if) (i|we) (have|get|receive) your\b|\byou( will|'ll)? (need|have) to\b|\b(can|could|would|will) you\b|^\W*(send|reply|respond|provide|attach|upload|confirm|tell|clarify|specify|what|which|how many|how long|env[ií]e|confirme)\b/im
+
+const THANKS =
+  /\b(thank(s| you)|thx|ty|gracias|muchas|so|very|much|a lot|again|really|i|we|you|it|this|that|appreciate|appreciated|for|your|the|all|help|helping|quick|response|reply|ok|okay|great|perfect|awesome|wonderful|got|no (problem|worries|rush)|dr|doctor|jason|have a (great|good|nice|wonderful) (day|night|evening|weekend|one)|sent from my \w+)\b/gi
+
+function onlyThanks(message: Pick<CaseMessage, 'bodyText' | 'from'>): boolean {
+  const names: string[] = message.from.toLowerCase().match(/\p{L}+/gu) ?? []
+  const rest =
+    message.bodyText
+      .replace(THANKS, ' ')
+      .toLowerCase()
+      .match(/[\p{L}\p{N}]+/gu) ?? []
+  return rest.every((word) => names.includes(word))
+}
+
+export function asksPatient(text: string): boolean {
+  return text
+    .replace(OFFERS_HELP, ' ')
+    .split(/(?<=[.!?])\s+/)
+    .some((sentence) => ASKS.test(sentence))
+}
+
+function writtenByPerson(message: SupportCaseMessage): boolean {
+  if (message.direction !== 'OUTBOUND') return false
+  if (isTemplateId(message.templateId) && ASKS_PATIENT.includes(message.templateId)) return false
+  return writtenByTeam(message) || message.writtenBy !== null
+}
+
+export function answersTeam(
+  messages: SupportCaseMessage[],
+  requests: Pick<ChangeRequest, 'status'>[],
+  receivedAt: Date
+): boolean {
+  const last = messages.findLastIndex((message) => message.direction === 'OUTBOUND')
+  const before = messages.findLastIndex(
+    (message, index) => index <= last && !writtenByPerson(message)
+  )
+  const asked = messages
+    .slice(before + 1, last + 1)
+    .some(
+      (message) => message.sentAt.getTime() <= receivedAt.getTime() && asksPatient(message.body)
+    )
+  const answeredBefore = messages.length > last + 1
+  return asked && (!answeredBefore || requests.some((request) => isUndecided(request.status)))
+}
+
 export function draftsReply(
   outcome: Outcome,
   existing: SupportCase | null,
@@ -197,7 +342,7 @@ export function draftsReply(
   if (hold.paused) return true
   if (!drafts) return false
   if (outcome.toJason?.reason === 'emergency') return false
-  if (hold.humanReplied || existing?.status === 'NEEDS_HUMAN') return true
+  if (hold.teamAsked || existing?.status === 'NEEDS_HUMAN') return true
   if (outcome.toJason) return true
   if (outcome.queue?.kind === 'REVIEW' && outcome.queue.reason !== PATIENT_WROTE_AGAIN_REASON) {
     return true
@@ -221,7 +366,7 @@ export function toHistory(messages: SupportCaseMessage[]): HistoryMessage[] {
           sentAt: message.sentAt.toISOString(),
         }
       : {
-          from: isTeamSender(message.from) ? 'team' : 'us',
+          from: writtenByTeam(message) ? 'team' : 'us',
           text: withoutAfterHoursNotice(message.body),
           sentAt: message.sentAt.toISOString(),
           ...(isTemplateId(message.templateId) && { templateId: message.templateId }),
@@ -263,7 +408,12 @@ function isTemplateId(value: unknown): value is TemplateId {
 }
 
 function toRequests(requests: ChangeRequest[]): CaseRequest[] {
-  return requests.map(({ kind, proposed, status }) => ({ kind, proposed, status }))
+  return requests.map(({ kind, submissionId, proposed, status }) => ({
+    kind,
+    submissionId,
+    proposed,
+    status,
+  }))
 }
 
 function receivedAt(message: CaseMessage): Date {
