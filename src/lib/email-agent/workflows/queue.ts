@@ -268,12 +268,14 @@ function dates(request: Request, reason: string, extra: Record<string, unknown>)
   if (notApproved) return notApproved
   const days = newDays(request)
   if (days === null) return ask(request, 'ask_correct_dates')
-  const current = noteDays(request.submission)
-  if (days.first === current.first && days.last === current.last) {
-    return review(request, 'patient gave the dates the note already has')
-  }
   const { firstDay, lastDay } = request.details
   const named = firstDay === null ? 'last' : lastDay === null ? 'first' : null
+  const current = noteDays(request.submission)
+  if (days.first === current.first && days.last === current.last) {
+    return named === null
+      ? review(request, 'patient gave the dates the note already has')
+      : ask(request, 'ask_correct_dates')
+  }
   return queue(request, 'queued_dates', {
     kind: 'DATES',
     proposed: { firstDay: days.first, lastDay: days.last, ...extra },

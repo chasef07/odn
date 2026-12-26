@@ -128,7 +128,7 @@ const daysSchema = z.object({
     'The first day the patient wants the note to excuse, as YYYY-MM-DD, including a first day their employer or school says the note must cover. The day symptoms began is not a first day off unless they ask to be excused from it. null when they give no first day.'
   ),
   lastDay: text(
-    'The last day the patient wants the note to excuse, as YYYY-MM-DD, including a last day their employer or school says the note must cover. A return date is the day they are back at work or school, so the last day is the day before it. When they want one single day, it is both the first and the last day. null when they give no last day.'
+    'The last day the patient wants the note to excuse, as YYYY-MM-DD, including a last day their employer or school says the note must cover. If they name a last day in any of their messages, use that day, even when they also give a later return date. Only when they give a return date and never a last day, the last day is the day before the return date. When they want one single day, it is both the first and the last day. null when they give no last day.'
   ),
   dateChange: z
     .enum(['none', ...DATE_CHANGES])
