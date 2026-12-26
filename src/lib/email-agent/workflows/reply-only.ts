@@ -41,7 +41,8 @@ export async function runReplyOnly(
   deps: WorkflowDeps
 ): Promise<ReplyOnlyResult> {
   const details = await deps.extractReplyDetails(email)
-  if (details.followUp !== null) {
+  const isTheChange = tag === 'accommodations' && NO_RESTRICTIONS.test(email.bodyText)
+  if (details.followUp !== null && !(isTheChange && details.followUp === 'change')) {
     return { extracted: { ...details }, ...toJason(`also asks for a ${details.followUp}`) }
   }
 

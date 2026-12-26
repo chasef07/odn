@@ -1,15 +1,17 @@
 import { isAppGmailSend } from '@/db/gmail-sends'
 import {
   describeRefusal,
+  flagUndelivered,
   openSupportCase,
+  recordHandOff,
   recordTeamReply,
-  transitionCase,
 } from '@/db/support-case-lifecycle'
 import { addCaseMessage, findSupportCase } from '@/db/support-cases'
 import {
   claimPendingEmails,
   finishClaimedEmail,
   findOpenEmailCaseId,
+  findSenderThreadCaseId,
   findThreadCaseId,
   linkClaimedEmail,
   listStaleClaims,
@@ -18,11 +20,13 @@ import {
   type FinishedEmail,
 } from '@/db/support-email'
 import {
-  SUPPORT_CASE_STATUS,
   SUPPORT_EMAIL_STATUS,
   SUPPORT_MESSAGE_DIRECTION,
+  type SupportCaseMessage,
+  type DmarcVerdict,
   type SupportEmailMessage,
 } from '@/db/types'
+import { forwardedEmail, isClinicAddress, type ForwardedEmail } from '@/lib/clinic-forward'
 import { noiseReason, type NoiseReason } from '@/lib/email-noise'
 import {
   dmarcVerdict,
@@ -33,16 +37,38 @@ import {
 } from '@/lib/gmail'
 import { logger } from '@/lib/logger'
 import { handleCaseMessage, type CaseRefusal } from '../cases'
+import { EMERGENCY_THRESHOLD } from '../pipeline'
 import { PLAYGROUND_GATE } from '../scenarios/turn'
 import type { WorkflowDeps } from '../types'
+import { acknowledgeHandOff } from './acknowledge'
 import { deliverAgentReply, type MailDeps } from './send'
 
 export const MAX_ATTEMPTS = 3
 export const IMPORT_BATCH = 10
 export const STALE_CLAIM_MS = 10 * 60_000
 
+export const FORWARD_UNREADABLE =
+  "forwarded by Platinum Health and the patient's address could not be read; a reply on this case goes to Platinum Health, not to the patient"
+
+const UNCHECKED = 'The emergency check failed, so read this one first'
+
 export type StoreResult =
   { stored: true } | { stored: false; reason: 'duplicate' | 'own-send' | NoiseReason }
+
+function asReceived(email: GmailEmail): ForwardedEmail {
+  return {
+    fromAddress: email.fromAddress,
+    fromHeader: email.headers.from ?? email.fromAddress,
+    subject: email.subject,
+    bodyText: withoutQuotedReply(email.bodyText),
+  }
+}
+
+function patientEmail(email: GmailEmail, dmarc: DmarcVerdict): ForwardedEmail {
+  if (!isClinicAddress(email.fromAddress)) return asReceived(email)
+  const forwarded = dmarc === 'pass' ? forwardedEmail(email) : null
+  return forwarded ?? { ...asReceived(email), bodyText: email.bodyText }
+}
 
 export async function storeGmailEmail(
   email: GmailEmail,
@@ -57,23 +83,23 @@ export async function storeGmailEmail(
   ) {
     return { stored: false, reason: 'own-send' }
   }
+  const dmarc = dmarcVerdict(email.headers, email.fromAddress)
+  const written = team ? asReceived(email) : patientEmail(email, dmarc)
   if (!team) {
-    const reason = noiseReason(email)
+    const headers = isClinicAddress(email.fromAddress) ? {} : email.headers
+    const reason = noiseReason({ headers, fromAddress: written.fromAddress })
     if (reason) return { stored: false, reason }
   }
   const stored = await storeSupportEmail({
     gmailMessageId: email.id,
     gmailThreadId: email.threadId,
     kind: team ? 'TEAM' : 'PATIENT',
-    fromAddress: email.fromAddress,
-    fromHeader: email.headers.from ?? email.fromAddress,
+    ...written,
     toAddress: email.toAddress,
-    subject: email.subject,
-    bodyText: withoutQuotedReply(email.bodyText),
     rfcMessageId: email.headers['message-id'] ?? null,
     referencesHeader: email.headers.references ?? null,
     replyTo: email.headers['reply-to'] ?? null,
-    dmarc: dmarcVerdict(email.headers, email.fromAddress),
+    dmarc,
     receivedAt: email.receivedAt,
     status: importing ? SUPPORT_EMAIL_STATUS.PENDING : SUPPORT_EMAIL_STATUS.SKIPPED,
   })
@@ -113,12 +139,21 @@ export async function importPendingEmails(
   }
   const at = deps.now()
   for (const row of await listStaleClaims(new Date(at.getTime() - STALE_CLAIM_MS))) {
-    await park(row, 'the import stopped part way; check the case before replying', deps)
+    const told = await park(
+      row,
+      'the import stopped part way; check the case before replying',
+      deps
+    )
     summary.parked += 1
+    if (told) summary.sent += 1
   }
   for (const row of await claimPendingEmails(limit, at)) {
     try {
       const done = await importOne(row, deps)
+      if (done === 'unfinished') {
+        summary.sendFailures += 1
+        continue
+      }
       await finishClaimedEmail(row.id, {
         status: done.status,
         caseId: done.caseId,
@@ -133,8 +168,9 @@ export async function importPendingEmails(
       const message = error instanceof Error ? error.message : String(error)
       logger.error(`Gmail import of ${row.gmailMessageId} failed (try ${row.attempts}):`, error)
       if (row.attempts >= MAX_ATTEMPTS) {
-        await park(row, `import failed ${row.attempts} times: ${message}`, deps)
+        const told = await park(row, `import failed ${row.attempts} times: ${message}`, deps)
         summary.parked += 1
+        if (told) summary.sent += 1
       } else {
         await releaseClaimedEmail(row.id, message)
         summary.retrying += 1
@@ -144,7 +180,10 @@ export async function importPendingEmails(
   return summary
 }
 
-async function importOne(row: SupportEmailMessage, deps: ImportDeps): Promise<Imported> {
+async function importOne(
+  row: SupportEmailMessage,
+  deps: ImportDeps
+): Promise<Imported | 'unfinished'> {
   return row.kind === 'TEAM' ? importTeamReply(row) : importPatientEmail(row, deps)
 }
 
@@ -162,21 +201,42 @@ async function importTeamReply(row: SupportEmailMessage): Promise<Imported> {
     body: row.bodyText,
     writtenBy: row.fromAddress,
   })
-  if (!recorded.ok) return skipped(caseId, `not recorded: ${describeRefusal(recorded.refusal)}`)
+  if (!recorded.ok && recorded.refusal.reason !== 'status') {
+    return skipped(caseId, `not recorded: ${describeRefusal(recorded.refusal)}`)
+  }
+  const message = recorded.ok
+    ? recorded.value
+    : await addCaseMessage({
+        caseId,
+        direction: SUPPORT_MESSAGE_DIRECTION.OUTBOUND,
+        from: row.fromHeader,
+        subject: row.subject,
+        body: row.bodyText,
+        sentAt: row.receivedAt,
+        outcome: null,
+        writtenBy: row.fromAddress,
+      })
   return {
     status: SUPPORT_EMAIL_STATUS.IMPORTED,
     caseId,
-    caseMessageId: recorded.value.id,
+    caseMessageId: message.id,
     lastError: null,
   }
 }
 
-async function importPatientEmail(row: SupportEmailMessage, deps: ImportDeps): Promise<Imported> {
-  const known =
-    (await findThreadCaseId(row.gmailThreadId)) ?? (await findOpenEmailCaseId(row.fromAddress))
-  if (row.dmarc !== 'pass') {
-    return handedOff(await handOff(row, known, `unauthenticated sender: dmarc=${row.dmarc}`, deps))
+async function importPatientEmail(
+  row: SupportEmailMessage,
+  deps: ImportDeps
+): Promise<Imported | 'unfinished'> {
+  if (isClinicAddress(row.fromAddress)) {
+    return handedOff(await handOffUnanswered(row, clinicReason(row), deps))
   }
+  if (row.dmarc !== 'pass') {
+    const known =
+      (await findThreadCaseId(row.gmailThreadId)) ?? (await findOpenEmailCaseId(row.fromAddress))
+    return handedOff(await handOff(row, known, unauthenticated(row), deps))
+  }
+  const { caseId: known } = await findCaseFor(row, deps)
   const caseId = known ?? (await openWithThreadHistory(row, deps))
   const result = await handleCaseMessage(
     caseId,
@@ -189,11 +249,11 @@ async function importPatientEmail(row: SupportEmailMessage, deps: ImportDeps): P
       receivedAt: row.receivedAt.toISOString(),
       lastSystemEmail: null,
     },
-    deps.workflow,
+    namingFailedCalls(deps.workflow),
     { mode: 'live', gate: PLAYGROUND_GATE, channel: 'EMAIL' }
   )
   if (!result.ok) {
-    return handedOff(await handOff(row, caseId, refusalText(result.refusal), deps))
+    return handedOff(await handOffUnanswered(row, refusalText(result.refusal), deps))
   }
   const recorded = result.recorded
   if (!recorded) throw new Error(`Gmail import of ${row.gmailMessageId} recorded no turn`)
@@ -203,21 +263,95 @@ async function importPatientEmail(row: SupportEmailMessage, deps: ImportDeps): P
     caseMessageId: recorded.inbound.id,
     lastError: null,
   }
-  if (!recorded.reply) return imported
+  const asksNothing = result.outcome.patientCase.status === 'CLOSED' && !recorded.request
+  if (!recorded.reply && asksNothing) return imported
   await linkClaimedEmail(row.id, {
     caseId: recorded.supportCase.id,
     caseMessageId: recorded.inbound.id,
   })
-  try {
-    const delivered = await deliverAgentReply(deps.mail, recorded.reply)
-    return delivered.ok
-      ? { ...imported, sent: true }
-      : { ...imported, sent: false, lastError: delivered.error }
-  } catch (error) {
-    logger.error(`Agent reply ${recorded.reply.id} was recorded but not delivered:`, error)
-    const message = error instanceof Error ? error.message : String(error)
-    return { ...imported, sent: false, lastError: `reply not delivered: ${message}` }
+  if (!recorded.reply) {
+    const told = await acknowledgeHandOff(
+      row,
+      recorded.supportCase.id,
+      result.outcome.intent?.tag ?? null,
+      deps
+    )
+    if (told.sent) return { ...imported, sent: true }
+    return told.error === null
+      ? imported
+      : { ...imported, sent: false, lastError: `patient not told: ${told.error}` }
   }
+  const lastError = await deliveryError(deps.mail, recorded.reply)
+  if (lastError === null) return { ...imported, sent: true }
+  try {
+    await flagUndelivered(recorded.supportCase.id, {
+      at: deps.now(),
+      summary: row.subject,
+      reason: `reply not delivered: ${lastError}`,
+    })
+  } catch (error) {
+    logger.error(`Undelivered reply on case ${recorded.supportCase.id} was not flagged:`, error)
+    return 'unfinished'
+  }
+  return { ...imported, sent: false, lastError }
+}
+
+async function deliveryError(mail: MailDeps, reply: SupportCaseMessage): Promise<string | null> {
+  try {
+    const delivered = await deliverAgentReply(mail, reply)
+    return delivered.ok ? null : delivered.error
+  } catch (error) {
+    logger.error(`Agent reply ${reply.id} was recorded but not delivered:`, error)
+    return error instanceof Error ? error.message : String(error)
+  }
+}
+
+export function describeFailedCall(name: string, error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error)
+  const finish =
+    typeof error === 'object' && error !== null && 'finishReason' in error
+      ? error.finishReason
+      : null
+  return typeof finish === 'string' && !message.includes(finish)
+    ? `${name}: ${message} (finish reason: ${finish})`
+    : `${name}: ${message}`
+}
+
+function named<A extends unknown[], R>(
+  name: string,
+  call: (...args: A) => Promise<R>
+): (...args: A) => Promise<R> {
+  return async (...args) => {
+    try {
+      return await call(...args)
+    } catch (error) {
+      throw new Error(describeFailedCall(name, error), { cause: error })
+    }
+  }
+}
+
+function namingFailedCalls(deps: WorkflowDeps): WorkflowDeps {
+  return {
+    ...deps,
+    checkSafety: named('checkSafety', deps.checkSafety),
+    classifyIntent: named('classifyIntent', deps.classifyIntent),
+    extract: named('extract', deps.extract),
+    extractRequest: named('extractRequest', deps.extractRequest),
+    extractReplyDetails: named('extractReplyDetails', deps.extractReplyDetails),
+    extractCorrection: named('extractCorrection', deps.extractCorrection),
+    emptyReply: named('emptyReply', deps.emptyReply),
+    acknowledgesOnly: named('acknowledgesOnly', deps.acknowledgesOnly),
+    addsNothing: named('addsNothing', deps.addsNothing),
+    noteUnwanted: named('noteUnwanted', deps.noteUnwanted),
+    extractEmailChange: named('extractEmailChange', deps.extractEmailChange),
+    judgeKnowledge: named('judgeKnowledge', deps.judgeKnowledge),
+    answerFromKnowledge: named('answerFromKnowledge', deps.answerFromKnowledge),
+    clarify: named('clarify', deps.clarify),
+  }
+}
+
+function unauthenticated(row: SupportEmailMessage): string {
+  return `unauthenticated sender: dmarc=${row.dmarc}`
 }
 
 function refusalText(refusal: CaseRefusal): string {
@@ -241,47 +375,129 @@ function handedOff(found: HandedOff): Imported {
   }
 }
 
+type CaseFor = { caseId: string | null; stranger: boolean }
+
+async function findCaseFor(row: SupportEmailMessage, deps: ImportDeps): Promise<CaseFor> {
+  const latest = await findThreadCaseId(row.gmailThreadId)
+  const owner = latest ? (await findSupportCase(latest))?.patientEmail : null
+  if (latest && owner !== row.fromAddress) {
+    const own = await findSenderThreadCaseId(row.gmailThreadId, row.fromAddress)
+    if (!own && !hasClinicMail(await deps.gmail.getThread(row.gmailThreadId))) {
+      return { caseId: latest, stranger: true }
+    }
+    const ownIsOpen = own !== null && (await findSupportCase(own))?.status !== 'CLOSED'
+    const open = ownIsOpen ? own : await findOpenEmailCaseId(row.fromAddress)
+    return { caseId: open ?? own, stranger: false }
+  }
+  return { caseId: latest ?? (await findOpenEmailCaseId(row.fromAddress)), stranger: false }
+}
+
+async function findCaseToPark(row: SupportEmailMessage, deps: ImportDeps): Promise<CaseFor> {
+  if (row.caseId || (await findThreadCaseId(row.gmailThreadId)) === null) {
+    return { caseId: row.caseId, stranger: false }
+  }
+  try {
+    return await findCaseFor(row, deps)
+  } catch (error) {
+    logger.error(`Finding the case of parked email ${row.gmailMessageId} failed:`, error)
+    return { caseId: null, stranger: true }
+  }
+}
+
+function clinicReason(row: SupportEmailMessage): string {
+  return row.dmarc === 'pass' ? FORWARD_UNREADABLE : unauthenticated(row)
+}
+
+function hasClinicMail(thread: readonly GmailEmail[]): boolean {
+  return thread.some((email) => isClinicAddress(email.fromAddress))
+}
+
+type EmergencyCheck = 'emergency' | 'none' | 'failed'
+
+async function checkEmergency(row: SupportEmailMessage, deps: ImportDeps): Promise<EmergencyCheck> {
+  try {
+    const safety = await namingFailedCalls(deps.workflow).checkSafety({
+      messages: [
+        {
+          from: 'patient',
+          text: `Subject: ${row.subject}\n\n${row.bodyText}`,
+          sentAt: row.receivedAt.toISOString(),
+        },
+      ],
+      lastSystemEmail: null,
+    })
+    return safety.emergency >= EMERGENCY_THRESHOLD ? 'emergency' : 'none'
+  } catch (error) {
+    if (row.attempts < MAX_ATTEMPTS) throw error
+    logger.error(`The emergency check of ${row.gmailMessageId} failed:`, error)
+    return 'failed'
+  }
+}
+
+async function handOffUnanswered(
+  row: SupportEmailMessage,
+  reason: string,
+  deps: ImportDeps
+): Promise<HandedOff> {
+  const check = await checkEmergency(row, deps)
+  if (check === 'emergency') {
+    return { ...(await handOff(row, null, 'emergency', deps, 'takeOver', reason)), reason }
+  }
+  return handOff(row, null, reason, deps, 'takeOver', check === 'failed' ? UNCHECKED : undefined)
+}
+
 async function handOff(
   row: SupportEmailMessage,
   caseId: string | null,
   reason: string,
-  deps: Pick<ImportDeps, 'now'>
+  deps: Pick<ImportDeps, 'now'>,
+  step: 'takeOver' | 'awaitDoctor' = 'takeOver',
+  note?: string
 ): Promise<HandedOff> {
-  const at = deps.now()
   const existing = caseId ? await findSupportCase(caseId) : null
-  const target =
+  const recorded = await recordHandOff(
     existing && existing.patientEmail === row.fromAddress
-      ? existing
-      : await openSupportCase({
-          channel: 'EMAIL',
-          patientEmail: row.fromAddress,
-          submissionId: null,
-          at,
-        })
-  if (target.status === SUPPORT_CASE_STATUS.CLOSED) {
-    await transitionCase('reopenClosed', target.id, { at })
-  }
-  const message = await addCaseMessage({
-    caseId: target.id,
-    direction: SUPPORT_MESSAGE_DIRECTION.INBOUND,
-    from: row.fromHeader,
-    subject: row.subject,
-    body: row.bodyText,
-    sentAt: row.receivedAt,
-    outcome: { toJason: { reason } },
-    writtenBy: null,
-  })
-  await transitionCase('takeOver', target.id, { at })
-  return { caseId: target.id, caseMessageId: message.id, reason }
+      ? { caseId: existing.id }
+      : { open: { channel: 'EMAIL', patientEmail: row.fromAddress, submissionId: null } },
+    {
+      at: deps.now(),
+      inbound: {
+        from: row.fromHeader,
+        subject: row.subject,
+        body: row.bodyText,
+        sentAt: row.receivedAt,
+      },
+      reason,
+      note,
+      step,
+    }
+  )
+  return { caseId: recorded.supportCase.id, caseMessageId: recorded.inbound.id, reason }
 }
 
-async function park(row: SupportEmailMessage, reason: string, deps: ImportDeps): Promise<void> {
-  const found = await handOff(
-    row,
-    row.caseId ?? (await findThreadCaseId(row.gmailThreadId)),
-    reason,
-    deps
-  )
+async function park(row: SupportEmailMessage, reason: string, deps: ImportDeps): Promise<boolean> {
+  const fromClinic = isClinicAddress(row.fromAddress)
+  const { caseId, stranger } = fromClinic
+    ? { caseId: null, stranger: true }
+    : await findCaseToPark(row, deps)
+  if (stranger) {
+    const last = { ...row, attempts: MAX_ATTEMPTS }
+    const why = fromClinic ? clinicReason(row) : reason
+    await finishParked(row, await handOffUnanswered(last, why, deps), reason)
+    return false
+  }
+  const found = await handOff(row, caseId, reason, deps, 'awaitDoctor')
+  await finishParked(row, found, reason)
+  const replyMayBeOut = row.caseMessageId !== null
+  if (replyMayBeOut) return false
+  return (await acknowledgeHandOff(row, found.caseId, null, deps)).sent
+}
+
+async function finishParked(
+  row: SupportEmailMessage,
+  found: HandedOff,
+  reason: string
+): Promise<void> {
   await finishClaimedEmail(row.id, {
     status: SUPPORT_EMAIL_STATUS.PARKED,
     caseId: found.caseId,
@@ -295,6 +511,7 @@ async function openWithThreadHistory(
   deps: ImportDeps
 ): Promise<string | null> {
   const thread = await deps.gmail.getThread(row.gmailThreadId)
+  if (hasClinicMail(thread)) return null
   const earlier = thread.filter(
     (email) =>
       email.id !== row.gmailMessageId && email.receivedAt.getTime() <= row.receivedAt.getTime()

@@ -126,7 +126,7 @@ describe('inbox page', () => {
     expect(page.textContent).toContain('Emergency')
     expect(page.querySelector('ul')?.textContent).not.toContain('emergency')
     expect(page.textContent).toContain(
-      'Nothing sent. Agent suggests: asked for the reference number'
+      'Not answered. Agent suggests: asked for the reference number'
     )
     expect(page.textContent).not.toMatch(/draft/i)
     expect([...page.querySelectorAll('h1 + div a')].map((a) => a.getAttribute('href'))).toEqual([

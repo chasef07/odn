@@ -4,14 +4,14 @@ import { AdminStats } from '@/components/admin/AdminStats'
 import { Button } from '@/components/ui/button'
 import { LogoutButton } from '@/components/admin/LogoutButton'
 import { getDashboardStats } from '@/app/admin/_actions/queues'
-import { listSupportIssues } from '@/components/admin/inbox/notes'
+import { listCaseIssues } from '@/components/admin/inbox/notes'
 import { requireAdminSession } from '@/lib/admin-session'
 
 export default async function AdminDashboardPage() {
   const admin = await requireAdminSession()
 
-  const [statsResult, issues] = await Promise.all([getDashboardStats(), listSupportIssues()])
-  const supportIssues = issues.length
+  const [statsResult, cases] = await Promise.all([getDashboardStats(), listCaseIssues()])
+  const supportIssues = cases.length
 
   if (!statsResult.success || !statsResult.data) {
     return (

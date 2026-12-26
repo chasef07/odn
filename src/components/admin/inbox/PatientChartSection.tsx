@@ -1,7 +1,9 @@
 import Link from 'next/link'
+import type { ReactNode } from 'react'
 import { StatusBadge } from '@/components/admin/StatusBadge'
 import { refundState } from '@/db/submission-lifecycle'
 import type { Submission } from '@/db/types'
+import { chartHref } from '@/lib/admin-utils'
 import {
   ageOn,
   dateOnlyFromUtcDate,
@@ -20,7 +22,15 @@ import {
   symptomAnswers,
 } from '@/lib/intake-answers'
 
-export function PatientChartSection({ submission }: { submission: Submission }) {
+export function PatientChartSection({
+  submission,
+  issueId = null,
+  children,
+}: {
+  submission: Submission
+  issueId?: string | null
+  children?: ReactNode
+}) {
   const today = todayUTC()
   const patientDob = dateOnlyFromUtcDate(submission.patientDateOfBirth)
   const guardianDob = submission.guardianDateOfBirth
@@ -35,11 +45,7 @@ export function PatientChartSection({ submission }: { submission: Submission }) 
   const refund = refundState(submission.stripeRefundId)
 
   return (
-    <section
-      id="patient-chart"
-      aria-label="Patient chart"
-      className="rounded-xl border bg-white p-4 shadow-sm"
-    >
+    <section aria-label="Patient chart" className="rounded-xl border bg-white p-4 shadow-sm">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b pb-2">
         <div className="flex flex-wrap items-center gap-2">
           <h2 className="text-lg font-semibold">Patient chart</h2>
@@ -48,7 +54,7 @@ export function PatientChartSection({ submission }: { submission: Submission }) 
             #{submission.id.slice(0, 8).toUpperCase()}
           </span>
         </div>
-        <Link href={`/admin/search/${submission.id}`} className="text-xs underline">
+        <Link href={chartHref(submission.id, issueId)} className="text-xs underline">
           Open full patient chart
         </Link>
       </div>
@@ -163,6 +169,7 @@ export function PatientChartSection({ submission }: { submission: Submission }) 
           </p>
         </div>
       </div>
+      {children}
     </section>
   )
 }

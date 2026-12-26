@@ -4,12 +4,14 @@ import type { ChangeRequest } from '@/db/types'
 import { PATIENT_WROTE_AGAIN_REASON } from '@/db/support-case-lifecycle'
 
 const db = vi.hoisted(() => ({
+  listFlaggedCases: vi.fn(),
   listChangeRequests: vi.fn(),
   listDecidedChangeRequests: vi.fn(),
   findSupportCase: vi.fn(),
   listCaseMessages: vi.fn(),
   loadPatientSnapshot: vi.fn(),
   findSubmissionById: vi.fn(),
+  listActiveCases: vi.fn(),
 }))
 
 vi.mock('@/lib/admin-session', () => ({
@@ -24,7 +26,9 @@ vi.mock('@/db/support-cases', () => ({
   findSupportCase: db.findSupportCase,
   listCaseMessages: db.listCaseMessages,
 }))
+vi.mock('@/db/agent-reply-flags', () => ({ listFlaggedCases: db.listFlaggedCases }))
 vi.mock('@/db/patient-snapshot', () => ({ loadPatientSnapshot: db.loadPatientSnapshot }))
+vi.mock('@/db/support-inbox', () => ({ listActiveCases: db.listActiveCases }))
 vi.mock('@/db/submissions', () => ({ findSubmissionById: db.findSubmissionById }))
 
 const { default: ChangesForReviewPage } = await import('./page')
@@ -73,6 +77,7 @@ beforeEach(() => {
     request('done', { status: 'APPROVED', decidedBy: 'doc', decidedAt: at }),
   ])
   db.findSupportCase.mockResolvedValue(null)
+  db.listActiveCases.mockResolvedValue([])
   db.findSubmissionById.mockResolvedValue(null)
   db.listCaseMessages.mockResolvedValue([
     { direction: 'INBOUND', body: 'Please fix my dates.' },
@@ -85,12 +90,12 @@ describe('Customer support issues', () => {
     const page = await render()
 
     expect(page.querySelector('h1')?.textContent).toBe('Customer support issues')
-    expect(page.textContent).toContain('2 issues waiting on the doctor')
+    expect(page.textContent).toContain('2 cases waiting on the doctor')
     expect(
       [...page.querySelectorAll('nav[aria-label="Customer support issues tabs"] a')].map(
         (a) => a.textContent
       )
-    ).toEqual(['To decide (2)', 'Activity'])
+    ).toEqual(['To decide (2)', 'Activity', 'Flagged'])
     const rows = [...page.querySelectorAll('tbody tr')]
     expect(rows).toHaveLength(2)
     expect(rows[0].textContent).toContain('date change')
@@ -179,6 +184,81 @@ describe('Customer support issues', () => {
     expect(rows[1].textContent).not.toContain('New message')
   })
 
+  it('puts emergencies first, oldest first, and marks only them', async () => {
+    const emergency = { kind: 'REVIEW', reason: 'emergency' } as const
+    db.listChangeRequests.mockImplementation(async (status: string) =>
+      status === 'PENDING'
+        ? [
+            request('dates', {}),
+            request('refund', { caseId: 'case_both', kind: 'REFUND' }),
+            request('again', { kind: 'REVIEW', reason: PATIENT_WROTE_AGAIN_REASON }),
+            request('first', { ...emergency, caseId: 'case_both' }),
+            request('second', emergency),
+          ]
+        : []
+    )
+
+    const rows = [...(await render()).querySelectorAll('tbody tr')]
+
+    expect(rows.map((row) => row.querySelector('a')?.getAttribute('href'))).toEqual(
+      ['first', 'second', 'again', 'dates'].map((id) => `/admin/changes/review?id=${id}`)
+    )
+    expect(rows.map((row) => row.querySelector('[data-emergency]') !== null)).toEqual([
+      true,
+      true,
+      false,
+      false,
+    ])
+  })
+
+  it('gives a case with several open requests one row, waiting since the oldest', async () => {
+    db.listChangeRequests.mockImplementation(async (status: string) =>
+      status === 'PENDING'
+        ? [
+            request('refund', { caseId: 'case_1', kind: 'REFUND' }),
+            request('other', { kind: 'REVIEW' }),
+            request('dates', {
+              caseId: 'case_1',
+              createdAt: new Date('2026-11-20T15:00:00.000Z'),
+            }),
+          ]
+        : []
+    )
+
+    const page = await render()
+
+    expect(page.textContent).toContain('2 cases waiting on the doctor')
+    const rows = [...page.querySelectorAll('tbody tr')]
+    expect(rows).toHaveLength(2)
+    expect(rows[0].textContent).toContain('refund')
+    expect(rows[0].textContent).toContain('date change')
+    expect(rows[0].textContent).toContain('Nov 20')
+    expect(rows[0].querySelector('a')?.getAttribute('href')).toBe('/admin/changes/review?id=refund')
+  })
+
+  it('lists cases whose decision email was not sent', async () => {
+    db.listActiveCases.mockResolvedValue([
+      {
+        id: 'case_unsent',
+        patientEmail: 'pat@example.com',
+        draftedAt: at,
+        draftTemplateId: 'decision_refund_issued',
+      },
+      {
+        id: 'case_draft',
+        patientEmail: 'sam@example.com',
+        draftedAt: at,
+        draftTemplateId: 'general',
+      },
+    ])
+
+    const unsent = (await render()).querySelector('section[aria-label="Emails not sent"]')
+
+    expect([...(unsent?.querySelectorAll('a') ?? [])].map((a) => a.getAttribute('href'))).toEqual([
+      '/admin/cases/case_unsent',
+    ])
+  })
+
   it('lists decided and waiting requests on Activity, without hand-offs or buttons', async () => {
     db.listDecidedChangeRequests.mockResolvedValue([
       request('done', { status: 'APPROVED', decidedBy: 'doc', decidedAt: at }),
@@ -205,5 +285,32 @@ describe('Customer support issues', () => {
 
     expect(page.textContent).toContain('Nothing to decide')
     expect(page.querySelector('a[href="/admin/changes/review"]')).toBeNull()
+  })
+
+  it('lists what the team flagged, with who said it and a link to the case', async () => {
+    db.listFlaggedCases.mockResolvedValue([
+      {
+        id: 'f1',
+        caseId: 'case_9',
+        messageId: 'm1',
+        replyBody: 'Your request is noted.',
+        tag: null,
+        templateId: null,
+        reason: 'WORDING',
+        note: '',
+        suggestedBody: 'We fixed your dates.',
+        flaggedBy: 'ava@example.test',
+        createdAt: at,
+        patientEmail: 'pat@example.com',
+      },
+    ])
+
+    const row = (await render('flagged')).querySelector('[data-flag]')
+
+    expect(row?.textContent).toContain('pat@example.com')
+    expect(row?.textContent).toContain('ava@example.test')
+    expect(row?.textContent).toContain('Your request is noted.')
+    expect(row?.textContent).toContain('We fixed your dates.')
+    expect(row?.querySelector('a')?.getAttribute('href')).toBe('/admin/cases/case_9')
   })
 })

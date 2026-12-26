@@ -72,3 +72,7 @@ export function formatNotePurpose(purpose: string): string {
   }
   return purposes[purpose] || purpose
 }
+
+export function chartHref(orderId: string, issueId: string | null): string {
+  return `/admin/search/${orderId}${issueId ? `?issue=${encodeURIComponent(issueId)}` : ''}`
+}

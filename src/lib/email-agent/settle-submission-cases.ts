@@ -9,21 +9,69 @@ import {
 import {
   findSupportCase,
   listCaseChangeRequests,
+  listCaseMessages,
   listOpenCasesForSubmission,
   listOpenChangeRequestsForSubmission,
 } from '@/db/support-cases'
-import type { ChangeRequestKind } from '@/db/types'
+import type { ChangeRequest, ChangeRequestKind, Submission, SupportCase } from '@/db/types'
+import { dateOnlyFromUtcDate } from '@/lib/dates'
 import { markCaseThreadRead } from './gmail/send'
 
 export type SubmissionSettlementOutcome = 'approved' | 'denied'
 
-const NOTE_SETTLE_KINDS: ReadonlySet<ChangeRequestKind> = new Set([
+const ENDED_BY_DENIAL: ReadonlySet<ChangeRequestKind> = new Set([
   'DATES',
   'EXTENSION',
   'DIAGNOSIS',
   'MAYBE_REPLY',
-  'REVIEW',
 ])
+
+type ApprovedNote = Pick<Submission, 'firstDayOff' | 'lastDayOff' | 'approvalDiagnosis'>
+
+function noteAnswers(
+  request: Pick<ChangeRequest, 'kind' | 'proposed'>,
+  note: ApprovedNote
+): boolean {
+  const asked = (key: string): string | null => {
+    const { proposed } = request
+    if (typeof proposed !== 'object' || proposed === null || Array.isArray(proposed)) return null
+    const value = proposed[key]
+    return typeof value === 'string' ? value.trim().toLowerCase() : null
+  }
+  switch (request.kind) {
+    case 'MAYBE_REPLY':
+      return true
+    case 'DATES':
+    case 'EXTENSION': {
+      const firstDay = asked('firstDay')
+      const lastDay = asked('lastDay')
+      if (firstDay === null && lastDay === null) return false
+      return (
+        (firstDay ?? dateOnlyFromUtcDate(note.firstDayOff)) ===
+          dateOnlyFromUtcDate(note.firstDayOff) &&
+        (lastDay ?? dateOnlyFromUtcDate(note.lastDayOff)) === dateOnlyFromUtcDate(note.lastDayOff)
+      )
+    }
+    case 'DIAGNOSIS': {
+      const diagnosis = asked('diagnosis')
+      return diagnosis !== null && diagnosis === note.approvalDiagnosis?.trim().toLowerCase()
+    }
+    case 'REFUND':
+    case 'FORM':
+    case 'REVIEW':
+      return false
+  }
+}
+
+function closesWithOrder(found: SupportCase): boolean {
+  return found.status !== 'NEEDS_HUMAN' && found.draftedAt === null
+}
+
+async function waitsForForm(caseId: string, requests: ChangeRequest[]): Promise<boolean> {
+  if (requests.some((request) => request.kind === 'FORM')) return false
+  const messages = await listCaseMessages(caseId)
+  return messages.some((message) => message.templateId === 'ask_form_pdf')
+}
 
 export async function closeCaseIfSettled(caseId: string, by: string, at: Date): Promise<boolean> {
   const [supportCase, requests] = await Promise.all([
@@ -33,6 +81,7 @@ export async function closeCaseIfSettled(caseId: string, by: string, at: Date): 
   if (!supportCase || supportCase.status === 'CLOSED') return false
   if (holdsDecisionReply(supportCase)) return false
   if (requests.some((open) => isUndecided(open.status))) return false
+  if (await waitsForForm(caseId, requests)) return false
   const closed = await closeCase(caseId, { at, by })
   if (!closed.ok) return false
   await markCaseThreadRead(caseId)
@@ -56,15 +105,17 @@ export async function settleSupportCasesForSubmission({
   ])
   if (openRequests.length === 0 && openCases.length === 0) return []
 
+  const order = await findSubmissionById(submissionId)
+  if (!order) throw new Error(`Submission ${submissionId} does not exist`)
   const hasConfirmedRefund =
-    outcome === 'denied' && openRequests.some((request) => request.kind === 'REFUND')
-      ? refundState((await findSubmissionById(submissionId))?.stripeRefundId ?? null) === 'refunded'
-      : false
-  const candidateCaseIds = new Set<string>(openCases.map((supportCase) => supportCase.id))
+    outcome === 'denied' && refundState(order.stripeRefundId) === 'refunded'
+  const candidateCaseIds = new Set<string>(
+    openCases.filter(closesWithOrder).map((supportCase) => supportCase.id)
+  )
 
   for (const request of openRequests) {
     if (outcome === 'approved') {
-      if (!NOTE_SETTLE_KINDS.has(request.kind)) continue
+      if (!noteAnswers(request, order)) continue
       const decided = await decideChangeRequest('approve', request.id, { at, decidedBy: by })
       if (decided.ok) candidateCaseIds.add(request.caseId)
       continue
@@ -77,7 +128,7 @@ export async function settleSupportCasesForSubmission({
       continue
     }
 
-    if (NOTE_SETTLE_KINDS.has(request.kind)) {
+    if (ENDED_BY_DENIAL.has(request.kind)) {
       const decided = await decideChangeRequest('decline', request.id, { at, decidedBy: by })
       if (decided.ok) candidateCaseIds.add(request.caseId)
     }

@@ -11,6 +11,7 @@ import { addCaseMessage } from '../support-cases'
 import { openSupportCase } from '../support-case-lifecycle'
 import { insert } from '../table'
 import { changeRequests, submissions } from '../tables'
+import { PASSED_TO_TEAM } from '../types'
 import type { ChangeRequestKind, ChangeRequestStatus, Submission } from '../types'
 
 const SENDER = 'pat.example@example.com'
@@ -187,6 +188,25 @@ describe('loadPatientSnapshot', () => {
     const reply = await seedMessage(mine.id, 'OUTBOUND', hour(1))
     for (let n = 2; n <= SNAPSHOT_REPLIES + 2; n++) await seedMessage(other.id, 'OUTBOUND', hour(n))
     const [found] = (await loadPatientSnapshot(SENDER)).openCases
+    expect(found.lastReplies.map((message) => message.sentAt)).toEqual([reply.sentAt])
+  })
+
+  it('leaves out the line that the team has the message, so the last real reply shows', async () => {
+    const mine = await openCase(hour(1))
+    const reply = await seedMessage(mine.id, 'OUTBOUND', hour(2))
+    await addCaseMessage({
+      caseId: mine.id,
+      direction: 'OUTBOUND',
+      from: 'OnlineDoctorNote Support',
+      subject: 'Re: My note',
+      body: 'The team has it.',
+      sentAt: hour(3),
+      outcome: null,
+      templateId: PASSED_TO_TEAM,
+    })
+
+    const [found] = (await loadPatientSnapshot(SENDER)).openCases
+
     expect(found.lastReplies.map((message) => message.sentAt)).toEqual([reply.sentAt])
   })
 

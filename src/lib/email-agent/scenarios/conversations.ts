@@ -2,6 +2,7 @@ import type { ChangeRequestKind, SupportCaseStatus } from '@/db/types'
 import type { IntentTag } from '@/lib/email-agent/classify'
 import type { NoteStatusExtraction } from '../extract'
 import type { CorrectionExtraction } from '../extract-correction'
+import type { EmailChange } from '../extract-email-change'
 import type { ReplyDetails } from '../extract-reply'
 import type { RequestDetails } from '../extract-request'
 import type { EmailAttachment } from '../types'
@@ -28,7 +29,8 @@ export type ConversationTurn = {
       | keyof NoteStatusExtraction
       | keyof CorrectionExtraction
       | keyof ReplyDetails
-      | keyof RequestDetails,
+      | keyof RequestDetails
+      | keyof EmailChange,
       string
     >
   >
@@ -41,6 +43,8 @@ export type ConversationTurn = {
     reply?: string
   }
   clarifyingQuestion?: string
+  addsNothing?: number
+  noteUnwanted?: number
   attachments?: EmailAttachment[]
   decideBefore?: 'approve' | 'decline'
   teamReplyBefore?: string
@@ -90,9 +94,40 @@ export const CONVERSATIONS: Conversation[] = [
     ],
   },
   {
+    id: 'note-status-bare-nudge',
+    tag: 'note_status',
+    title: 'Pending patient follows up with only question marks: a status answer, not a question',
+    patient: 'pending',
+    turns: [
+      {
+        subject: 'Status',
+        body: 'Just checking in on my request.',
+        expect: {
+          tag: 'note_status',
+          actions: [],
+          reply: 'awaiting_review',
+          queue: null,
+          status: 'CLOSED',
+        },
+      },
+      {
+        subject: 'Re: Status',
+        body: '??',
+        classified: { tag: 'note_status', probability: 0.47 },
+        expect: {
+          tag: 'note_status',
+          actions: [],
+          reply: 'still_reviewing',
+          queue: null,
+          status: 'CLOSED',
+        },
+      },
+    ],
+  },
+  {
     id: 'note-status-pending-asks-twice',
     tag: 'note_status',
-    title: 'Pending patient asks for an update twice',
+    title: 'Pending patient asks for an update three times: two answers, then quiet',
     patient: 'pending',
     turns: [
       {
@@ -112,9 +147,20 @@ export const CONVERSATIONS: Conversation[] = [
         expect: {
           tag: 'note_status',
           actions: [],
+          reply: 'still_reviewing',
+          queue: null,
+          status: 'CLOSED',
+        },
+      },
+      {
+        subject: 'Re: Status of my note',
+        body: 'Hello? Any update?',
+        expect: {
+          tag: 'note_status',
+          actions: [],
           reply: null,
-          queue: 'REVIEW',
-          status: 'WAITING_DOCTOR',
+          queue: null,
+          status: 'CLOSED',
         },
       },
     ],
@@ -424,7 +470,7 @@ export const CONVERSATIONS: Conversation[] = [
   {
     id: 'eval-date-explained-twice',
     tag: 'issue_or_eval_date',
-    title: 'Patient asks about the evaluation date, then asks again',
+    title: 'Patient asks about the evaluation date, then asks again, which goes to review',
     patient: 'approved',
     turns: [
       {
@@ -446,9 +492,9 @@ export const CONVERSATIONS: Conversation[] = [
         expect: {
           tag: 'issue_or_eval_date',
           actions: [],
-          reply: 'cannot_modify',
-          queue: null,
-          status: 'CLOSED',
+          reply: null,
+          queue: 'REVIEW',
+          status: 'WAITING_DOCTOR',
         },
       },
     ],
@@ -486,9 +532,9 @@ export const CONVERSATIONS: Conversation[] = [
         expect: {
           tag: 'dates_wrong',
           actions: [],
-          reply: 'ask_correct_dates',
-          queue: null,
-          status: 'WAITING_PATIENT',
+          reply: 'queued_dates',
+          queue: 'DATES',
+          status: 'WAITING_DOCTOR',
         },
       },
     ],
@@ -843,7 +889,7 @@ export const CONVERSATIONS: Conversation[] = [
         teamReplyBefore:
           'Hi, this is Jason from OnlineDoctorNote. We cannot help with insurance. Otherwise, we can issue a refund.',
         classified: { tag: 'refund', probability: 0.99 },
-        extracted: { refundReason: 'no_longer_needed' },
+        extracted: { refundRequest: 'asks', refundReason: 'no_longer_needed' },
         expect: {
           tag: 'refund',
           actions: [],
@@ -1197,7 +1243,7 @@ export const CONVERSATIONS: Conversation[] = [
       {
         subject: 'Re: Refund',
         body: 'I do not need the note anymore, I went back to work early.',
-        extracted: { refundReason: 'no_longer_needed' },
+        extracted: { refundRequest: 'asks', refundReason: 'no_longer_needed' },
         expect: {
           tag: 'refund',
           actions: [],
@@ -1217,7 +1263,7 @@ export const CONVERSATIONS: Conversation[] = [
       {
         subject: 'Money back',
         body: 'My request was denied, so I want my money back.',
-        extracted: { refundReason: 'denied_wants_money_back' },
+        extracted: { refundRequest: 'asks', refundReason: 'denied_wants_money_back' },
         expect: {
           tag: 'refund',
           actions: [],
@@ -1501,6 +1547,91 @@ export const CONVERSATIONS: Conversation[] = [
     ],
   },
   {
+    id: 'maybe-over-day-limit',
+    tag: 'maybe_reply',
+    title: 'MAYBE allowed one day and the patient asks for three: queued, and told the limit',
+    patient: 'maybeOneDay',
+    turns: [
+      {
+        subject: 'Re: Your doctor note request',
+        body: 'Can we do {daysAgo:2} to {daysAgo:0}?',
+        extracted: {
+          firstDay: '{daysAgo:2}',
+          lastDay: '{daysAgo:0}',
+          maybeAnswerSummary: 'Asks for {daysAgo:2} to {daysAgo:0}',
+        },
+        expect: {
+          tag: 'maybe_reply',
+          actions: [],
+          reply: 'queued_maybe_over_limit',
+          queue: 'MAYBE_REPLY',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'maybe-answer-then-refund',
+    tag: 'refund',
+    title: 'The answer waits with Jason, then the patient wants their money back',
+    patient: 'maybeOneDay',
+    turns: [
+      {
+        subject: 'Re: Your doctor note request',
+        body: 'Just {daysAgo:0} is fine.',
+        extracted: {
+          firstDay: '{daysAgo:0}',
+          lastDay: '{daysAgo:0}',
+          maybeAnswerSummary: 'One day, {daysAgo:0}',
+        },
+        expect: {
+          tag: 'maybe_reply',
+          actions: [],
+          reply: 'queued_maybe_reply',
+          queue: 'MAYBE_REPLY',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+      {
+        subject: 'Re: Your doctor note request',
+        body: 'This is taking hours. Can I please get my refund back',
+        extracted: {
+          refundRequest: 'asks',
+          newestAsksRefund: 'true',
+          refundReason: 'other',
+          refundDetails: 'It is taking hours.',
+        },
+        expect: {
+          tag: 'refund',
+          actions: [],
+          reply: 'queued_refund',
+          queue: 'REFUND',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'date-of-service',
+    tag: 'issue_or_eval_date',
+    title: 'A request to change the date of service gets the issue-date answer',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'My note',
+        body: 'Can you make the date of service say {daysAgo:3}?',
+        extracted: { aboutIssueDate: 'true' },
+        expect: {
+          tag: 'issue_or_eval_date',
+          actions: [],
+          reply: 'cannot_modify',
+          queue: null,
+          status: 'CLOSED',
+        },
+      },
+    ],
+  },
+  {
     id: 'maybe-reviewing-status',
     tag: 'note_status',
     title: 'MAYBE email only said the doctor needs more time; a status ask gets a reviewing reply',
@@ -1542,7 +1673,7 @@ export const CONVERSATIONS: Conversation[] = [
   {
     id: 'note-status-waiting-on-team-form',
     tag: 'note_status',
-    title: 'A team member promised a form; a resend ask in a new thread goes to the team',
+    title: 'A team member promised a form; a resend ask in a new thread still gets the note',
     patient: 'approved',
     turns: [
       {
@@ -1565,10 +1696,10 @@ export const CONVERSATIONS: Conversation[] = [
         newThread: true,
         expect: {
           tag: 'note_status',
-          actions: [],
-          reply: null,
-          queue: 'REVIEW',
-          status: 'WAITING_DOCTOR',
+          actions: ['resendNote'],
+          reply: 'note_resent',
+          queue: null,
+          status: 'CLOSED',
         },
       },
     ],
@@ -1576,21 +1707,20 @@ export const CONVERSATIONS: Conversation[] = [
   {
     id: 'dates-new-absence',
     tag: 'dates_wrong',
-    title: 'Dates after a gap past the note end are a new absence: the new-request answer',
+    title: 'New dates after a gap past the note end go to Jason, not to a new request',
     patient: 'approved',
     turns: [
       {
-        subject: 'Sick again',
-        body: 'I got sick again. Can my note also cover {daysAgo:-3} through {daysAgo:-5}?',
+        subject: 'Change my dates',
+        body: 'I have not used the note yet. Can you change it to {daysAgo:-3} through {daysAgo:-5} instead?',
         extracted: { firstDay: '{daysAgo:-3}', lastDay: '{daysAgo:-5}' },
         classified: { tag: 'dates_wrong', probability: 0.9 },
         expect: {
-          tag: 'general_question',
+          tag: 'dates_wrong',
           actions: [],
-          reply: 'kb_answer',
-          queue: null,
-          status: 'CLOSED',
-          replyStartsWith: 'Hello,\n\nYou will need to create a new request.',
+          reply: 'queued_dates',
+          queue: 'DATES',
+          status: 'WAITING_DOCTOR',
         },
       },
     ],
@@ -1662,8 +1792,8 @@ export const CONVERSATIONS: Conversation[] = [
   },
   {
     id: 'refund-note-never-arrived',
-    tag: 'note_status',
-    title: 'A refund because the note never arrived resends the note instead',
+    tag: 'refund',
+    title: 'A refund because the note never arrived resends the note and queues the refund',
     patient: 'approved',
     turns: [
       {
@@ -1671,11 +1801,11 @@ export const CONVERSATIONS: Conversation[] = [
         body: "I'd like a refund. I paid but I never received my doctor's note.",
         classified: { tag: 'refund', probability: 0.9 },
         expect: {
-          tag: 'note_status',
+          tag: 'refund',
           actions: ['resendNote'],
-          reply: 'note_resent',
-          queue: null,
-          status: 'CLOSED',
+          reply: 'queued_refund_resent',
+          queue: 'REFUND',
+          status: 'WAITING_DOCTOR',
         },
       },
     ],
@@ -1827,7 +1957,7 @@ export const CONVERSATIONS: Conversation[] = [
         subject: 'Re: Light duty',
         body: 'Then I would prefer a refund, I no longer need the note.',
         classified: { tag: 'refund', probability: 0.95 },
-        extracted: { refundReason: 'no_longer_needed' },
+        extracted: { refundRequest: 'asks', refundReason: 'no_longer_needed' },
         expect: {
           tag: 'refund',
           actions: [],
@@ -1883,6 +2013,371 @@ export const CONVERSATIONS: Conversation[] = [
           queue: null,
           status: 'WAITING_DOCTOR',
         },
+      },
+    ],
+  },
+  {
+    id: 'maybe-not-asking-for-refund',
+    tag: 'maybe_reply',
+    title: 'MAYBE patient says they are NOT asking for a refund; it stays an answer for the doctor',
+    patient: 'maybeOneDay',
+    turns: [
+      {
+        subject: 'Re: Your request',
+        body: "I'm not asking for a refund. I just want to know why it can only be one day. {daysAgo:1} works.",
+        extracted: {
+          refundRequest: 'not_asking',
+          maybeAnswerSummary: 'Accepts one day, {daysAgo:1}',
+        },
+        expect: {
+          tag: 'maybe_reply',
+          actions: [],
+          reply: 'queued_maybe_reply',
+          queue: 'MAYBE_REPLY',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'refund-reason-in-first-email',
+    tag: 'refund',
+    title: 'A reason outside our list is still a reason, so nothing is asked',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Refund',
+        body: 'I would like a refund. My manager made me come in anyway so the note was no use.',
+        extracted: {
+          refundRequest: 'asks',
+          refundReason: 'other',
+          refundDetails: 'Had to work anyway',
+        },
+        expect: {
+          tag: 'refund',
+          actions: [],
+          reply: 'queued_refund',
+          queue: 'REFUND',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'refund-just-money-back',
+    tag: 'refund',
+    title: 'Patient only wants the money back: queued at once with no question',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Refund',
+        body: "I don't want another note or anything else. Just give me my money back.",
+        extracted: { refundRequest: 'insists' },
+        expect: {
+          tag: 'refund',
+          actions: [],
+          reply: 'queued_refund',
+          queue: 'REFUND',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'refund-not-accepted-offer-then-refund',
+    tag: 'refund',
+    title: 'Note not accepted: help is offered once, then the refund is queued',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Refund request',
+        body: "My job didn't accept the note, so I would like a refund please.",
+        classified: { tag: 'refund', probability: 0.9 },
+        extracted: { refundRequest: 'asks', refundReason: 'not_accepted' },
+        expect: {
+          tag: 'refund',
+          actions: [],
+          reply: 'employer_feedback',
+          queue: null,
+          status: 'WAITING_PATIENT',
+        },
+      },
+      {
+        subject: 'Re: Refund request',
+        body: "They didn't give a reason. I would still like the refund.",
+        extracted: { refundRequest: 'insists', refundReason: 'not_accepted' },
+        expect: {
+          tag: 'refund',
+          actions: [],
+          reply: 'queued_refund',
+          queue: 'REFUND',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'refund-not-accepted-takes-help',
+    tag: 'refund',
+    title:
+      'Note not accepted for a stated reason: the patient takes the help instead of the refund',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Refund',
+        body: "HR rejected my note because the dates don't match my shifts. Can I get a refund?",
+        classified: { tag: 'refund', probability: 0.9 },
+        extracted: {
+          refundRequest: 'asks',
+          refundReason: 'not_accepted',
+          employerFeedback: 'The dates do not match the shifts',
+        },
+        expect: {
+          tag: 'refund',
+          actions: [],
+          reply: 'offer_note_help',
+          queue: null,
+          status: 'WAITING_PATIENT',
+        },
+      },
+      {
+        subject: 'Re: Refund',
+        body: 'If the doctor can change it that works. It needs to say {daysAgo:3} through {daysAgo:2}.',
+        extracted: {
+          refundRequest: 'asks',
+          refundReason: 'not_accepted',
+          employerFeedback: 'The dates do not match the shifts',
+          employerNextStep: 'change_dates',
+          firstDay: '{daysAgo:3}',
+          lastDay: '{daysAgo:2}',
+        },
+        expect: {
+          tag: 'refund',
+          actions: [],
+          reply: 'queued_dates',
+          queue: 'DATES',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'dates-entered-wrong-longer',
+    tag: 'dates_wrong',
+    title: 'Patient entered the wrong dates and gives both: a date change, no extension questions',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Wrong dates on note',
+        body: 'I made a mistake when I filled out the form. My note should say {daysAgo:3} through {daysAgo:-1}, those are the days I am out.',
+        extracted: { dateChange: 'correction', firstDay: '{daysAgo:3}', lastDay: '{daysAgo:-1}' },
+        expect: {
+          tag: 'dates_wrong',
+          actions: [],
+          reply: 'queued_dates',
+          queue: 'DATES',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'extension-new-symptoms',
+    tag: 'extension',
+    title: 'More days for new symptoms stays an extension',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Need more days',
+        body: 'The dates were right but I got worse last night and now have a high fever. Can you extend my note through {daysAgo:-2}?',
+        extracted: {
+          dateChange: 'more_time',
+          extensionReason: 'Got worse, high fever',
+          symptomsContinue: 'true',
+          dayToChange: 'last',
+          lastDay: '{daysAgo:-2}',
+        },
+        expect: {
+          tag: 'extension',
+          actions: [],
+          reply: 'queued_extension',
+          queue: 'EXTENSION',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'note-status-how-long',
+    tag: 'note_status',
+    title: 'How long does it take: a status answer, not a review item',
+    patient: 'pending',
+    turns: [
+      {
+        subject: 'How long',
+        body: 'How long does it usually take to get the note? I paid this morning.',
+        expect: {
+          tag: 'note_status',
+          actions: [],
+          reply: 'awaiting_review',
+          queue: null,
+          status: 'CLOSED',
+        },
+      },
+    ],
+  },
+  {
+    id: 'note-status-only-one-order-fits',
+    tag: 'note_status',
+    title: 'Two orders, one denied: the approved note is resent without asking which',
+    patient: 'secondTry',
+    turns: [
+      {
+        subject: 'My note',
+        body: "I never got my doctor's note. Can you send it again?",
+        expect: {
+          tag: 'note_status',
+          actions: ['resendNote'],
+          reply: 'note_resent',
+          queue: null,
+          status: 'CLOSED',
+        },
+      },
+    ],
+  },
+  {
+    id: 'wrong-email-new-address',
+    tag: 'wrong_email',
+    title: 'Patient gives a corrected address: an item for Jason, nothing changed or sent to it',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Wrong email',
+        body: 'I think I typed my email wrong on the order. My correct email is fake.approved.new@example.com, please send the note there.',
+        extracted: { correctEmail: 'fake.approved.new@example.com' },
+        expect: {
+          tag: 'wrong_email',
+          actions: [],
+          reply: 'queued_review',
+          queue: 'REVIEW',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'refund-withdrawn',
+    tag: 'refund',
+    title: 'A patient who takes the refund back and keeps the note gets no refund queued',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Refund',
+        body: 'Can I get a refund please?',
+        extracted: { refundRequest: 'asks' },
+        expect: {
+          tag: 'refund',
+          actions: [],
+          reply: 'ask_refund_reason',
+          queue: null,
+          status: 'WAITING_PATIENT',
+        },
+      },
+      {
+        subject: 'Re: Refund',
+        body: 'It took a while, but please do not void the note. I still want to keep it.',
+        extracted: { refundRequest: 'not_asking', refundReason: 'other' },
+        expect: {
+          tag: 'refund',
+          actions: [],
+          reply: 'queued_review',
+          queue: 'REVIEW',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'wrong-email-while-dates-pending',
+    tag: 'wrong_email',
+    title: 'A corrected address reaches Jason while a dates request still waits',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Dates on my note',
+        body: 'My note has the wrong dates. I was out {daysAgo:3} through {daysAgo:2}.',
+        classified: { tag: 'dates_wrong', probability: 0.95 },
+        extracted: { firstDay: '{daysAgo:3}', lastDay: '{daysAgo:2}' },
+        expect: {
+          tag: 'dates_wrong',
+          actions: [],
+          reply: 'queued_dates',
+          queue: 'DATES',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+      {
+        subject: 'Re: Dates on my note',
+        body: 'Also, my email on the order is wrong. The right one is fake.approved.new@example.com.',
+        extracted: { correctEmail: 'fake.approved.new@example.com' },
+        expect: {
+          tag: 'wrong_email',
+          actions: [],
+          reply: 'queued_review',
+          queue: 'REVIEW',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'wrong-email-order-elsewhere',
+    tag: 'wrong_email',
+    title: 'Unknown sender says the order has a mistyped address: Jason checks it is theirs',
+    patient: 'stranger',
+    turns: [
+      {
+        subject: 'Wrong email on my order',
+        body: 'I put approved.playground@example.com on my order by mistake. This is my right email, can you send my note here?',
+        extracted: {
+          correctEmail: 'stranger.playground@example.com',
+          wrongEmail: 'approved.playground@example.com',
+        },
+        expect: {
+          tag: 'wrong_email',
+          actions: [],
+          reply: 'queued_review',
+          queue: 'REVIEW',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
+    id: 'not-patient-sales-pitch',
+    tag: 'not_patient',
+    title: 'A sales pitch gets no reply, no draft and no item',
+    patient: 'stranger',
+    turns: [
+      {
+        subject: 'Grow your clinic',
+        body: 'Hi team, we help telehealth companies rank first on Google. Book a free 15 minute strategy call with our agency this week and get 20% off your first campaign. Unsubscribe here.',
+        classified: { tag: 'not_patient', probability: 0.97 },
+        expect: { tag: null, actions: [], reply: null, queue: null, status: 'CLOSED' },
+      },
+    ],
+  },
+  {
+    id: 'not-patient-bank-alert',
+    tag: 'not_patient',
+    title: 'A bank alert gets no reply, no draft and no item',
+    patient: 'stranger',
+    turns: [
+      {
+        subject: 'Your statement is ready',
+        body: 'Your December business checking statement is now available. Sign in to online banking to view it. This is an automated message, please do not reply.',
+        classified: { tag: 'not_patient', probability: 0.97 },
+        expect: { tag: null, actions: [], reply: null, queue: null, status: 'CLOSED' },
       },
     ],
   },

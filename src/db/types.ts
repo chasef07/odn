@@ -428,6 +428,8 @@ export type SupportCase = {
   updatedAt: Date
 }
 
+export const PASSED_TO_TEAM = 'passed_to_team'
+
 export const SUPPORT_MESSAGE_DIRECTION = { INBOUND: 'INBOUND', OUTBOUND: 'OUTBOUND' } as const
 
 export type SupportMessageDirection =
@@ -509,14 +511,15 @@ export const AGENT_REPLY_FLAG_REASONS = [
   'OTHER',
   'WORDING',
   'EDITED',
+  'SHOULD_HANDLE',
 ] as const
 
 export const ADMIN_FLAG_REASONS = [
-  'WRONG_INFO',
-  'WRONG_TONE',
-  'SHOULD_HAND_OFF',
-  'OTHER',
+  'WORDING',
+  'SHOULD_HANDLE',
 ] as const satisfies readonly AgentReplyFlagReason[]
+
+export type AdminFlagReason = (typeof ADMIN_FLAG_REASONS)[number]
 
 export type AgentReplyFlagReason = (typeof AGENT_REPLY_FLAG_REASONS)[number]
 
@@ -524,7 +527,7 @@ export type AgentReplyFlag = {
   id: string
   caseId: string
   messageId: string | null
-  replyBody: string
+  replyBody: string | null
   tag: string | null
   templateId: string | null
   reason: AgentReplyFlagReason

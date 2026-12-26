@@ -11,6 +11,7 @@ import {
   findCaseThread,
   findGmailHistoryId,
   findOpenEmailCaseId,
+  findSenderThreadCaseId,
   findSupportEmail,
   findThreadCaseId,
   finishClaimedEmail,
@@ -20,6 +21,7 @@ import {
   releaseClaimedEmail,
   saveGmailHistoryId,
   storeSupportEmail,
+  teamWroteAfter,
   type NewSupportEmail,
 } from '../support-email'
 
@@ -585,6 +587,61 @@ describe('findThreadCaseId', () => {
     await storeSupportEmail(newEmail({ gmailMessageId: 'msg_2', gmailThreadId: 'thread_m' }))
 
     expect(await findThreadCaseId('thread_m')).toBeNull()
+  })
+})
+
+describe('findSenderThreadCaseId', () => {
+  it("finds the sender's latest case on that thread, an open one first", async () => {
+    const at = (minute: number) => new Date(`2026-12-05T09:${minute}:00.000Z`)
+    const cases = [
+      await openCase('patient@example.test', at(10)),
+      await openCase('patient@example.test', at(30)),
+      await openCase('patient@example.test', at(20)),
+      await openCase('other@example.test', at(40)),
+    ]
+    for (const [index, { id }] of cases.entries()) {
+      await storeForCase(
+        newEmail({ gmailMessageId: `msg_${index}`, gmailThreadId: 'thread_m', receivedAt: at(50) }),
+        id
+      )
+    }
+    const elsewhere = await openCase('patient@example.test', at(45))
+    await storeForCase(
+      newEmail({ gmailMessageId: 'msg_9', gmailThreadId: 'thread_z' }),
+      elsewhere.id
+    )
+
+    expect(await findSenderThreadCaseId('thread_m', 'patient@example.test')).toBe(cases[1].id)
+    expect(await findSenderThreadCaseId('thread_m', 'nobody@example.test')).toBeNull()
+
+    await transitionCase('close', cases[1].id, { at: at(55) })
+    expect(await findSenderThreadCaseId('thread_m', 'patient@example.test')).toBe(cases[2].id)
+  })
+})
+
+describe('teamWroteAfter', () => {
+  const wrote = new Date('2026-12-05T10:05:00.000Z')
+  const before = new Date('2026-12-05T10:04:00.000Z')
+  const asked = (thread = 'thread_1', patient = 'patient@example.test', at = before) =>
+    teamWroteAfter(thread, patient, at)
+
+  it('sees a team email to that patient on that thread after that time, and nothing else', async () => {
+    await storeSupportEmail(newEmail({ toAddress: 'patient@example.test', receivedAt: wrote }))
+    expect(await asked()).toBe(false)
+
+    await storeSupportEmail(
+      newEmail({
+        gmailMessageId: 'team',
+        kind: 'TEAM',
+        toAddress: 'Pat <Patient@Example.test>',
+        receivedAt: wrote,
+      })
+    )
+    expect(await asked()).toBe(true)
+    expect(await asked('thread_1', 'PATIENT@example.test')).toBe(true)
+    expect(await asked('thread_2')).toBe(false)
+    expect(await asked('thread_1', 'other@example.test')).toBe(false)
+    expect(await asked('thread_1', 'patient@example.test', wrote)).toBe(false)
   })
 })
 

@@ -19,6 +19,8 @@ export const INTENT_TAGS = [
   'under_18',
   'employer_verification',
   'technical_issue',
+  'wrong_email',
+  'not_patient',
   'other',
 ] as const
 

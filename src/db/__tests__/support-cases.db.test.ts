@@ -11,6 +11,7 @@ import {
   listCaseMessages,
   listChangeRequests,
   listDecidedChangeRequests,
+  listEarlierCases,
   listOpenCasesForSubmission,
   listOpenChangeRequestsForSubmission,
   listReplacedDrafts,
@@ -295,5 +296,42 @@ describe('listOpenChangeRequestsForSubmission and listOpenCasesForSubmission', (
 
     expect(await listOpenChangeRequestsForSubmission(subA.id)).toEqual([pending, needsInfo])
     expect(await listOpenCasesForSubmission(subA.id)).toEqual([openEarlyA, openLaterA])
+  })
+})
+
+describe('listEarlierCases', () => {
+  it("lists the patient's newest other cases on the channel inside the window", async () => {
+    const minutes = (count: number) => new Date(at.getTime() + count * 60_000)
+    const open = (createdAt: Date, patientEmail = 'pat@example.com') =>
+      openSupportCase({ channel: 'EMAIL', patientEmail, submissionId: null, at: createdAt })
+    await open(minutes(-1))
+    const first = await open(minutes(0))
+    const second = await open(minutes(1))
+    const third = await open(minutes(2))
+    const current = await open(minutes(3))
+    await open(minutes(4))
+    await open(minutes(2), 'other@example.com')
+    await openSupportCase({
+      channel: 'PLAYGROUND',
+      patientEmail: 'pat@example.com',
+      submissionId: null,
+      at: minutes(2),
+    })
+    const window = {
+      patientEmail: 'pat@example.com',
+      channel: 'EMAIL' as const,
+      since: minutes(0),
+      before: minutes(4),
+    }
+
+    expect(await listEarlierCases({ ...window, exceptCaseId: current.id, limit: 5 })).toEqual([
+      third,
+      second,
+      first,
+    ])
+    expect(await listEarlierCases({ ...window, exceptCaseId: null, limit: 2 })).toEqual([
+      current,
+      third,
+    ])
   })
 })

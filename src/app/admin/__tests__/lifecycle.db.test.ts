@@ -66,6 +66,8 @@ import { changeSubmissionStatus } from '@/app/admin/_actions/change-status'
 import { denySubmission } from '@/app/admin/_actions/deny'
 import { markAsManual, maybeSubmission } from '@/app/admin/_actions/maybe'
 import {
+  finishPendingRefund,
+  refundForCustomer,
   settleRefundReservation,
   type ActionResult,
   type RefundSettlement,
@@ -223,6 +225,39 @@ describe('a failed refund restores the prior status', () => {
     expect(after.updatedAt.getTime()).toBeGreaterThanOrEqual(before.updatedAt.getTime())
   })
 
+  it('refunds once when a declined refund is retried with a different reason', async () => {
+    const pending = await seedPending()
+    const sent = new Map<string, string>()
+    let refunds = 0
+    mockRefundsCreate.mockImplementation(
+      async (params: unknown, { idempotencyKey }: { idempotencyKey: string }) => {
+        const body = JSON.stringify(params)
+        const first = sent.get(idempotencyKey)
+        if (first !== undefined && first !== body) {
+          throw stripeError('StripeIdempotencyError', 'Keys can only be used with the same params')
+        }
+        sent.set(idempotencyKey, body)
+        if (first === undefined) throw stripeError('StripeCardError', 'Declined')
+        refunds += 1
+        return { id: 're_retry', amount: 2495 }
+      }
+    )
+    const refund = (reason: 'Refund (Customer)' | 'Refund (Denial)') =>
+      refundForCustomer(pending.id, adminId, new Date(), { reason, note: null })
+
+    expect((await refund('Refund (Customer)')).success).toBe(false)
+    expect((await reload(pending.id)).status).toBe(SubmissionStatus.PENDING_REVIEW)
+    expect(await refund('Refund (Denial)')).toEqual({ success: true })
+
+    expect(refunds).toBe(1)
+    expect(sent.size).toBe(1)
+    expect(await reload(pending.id)).toMatchObject({
+      status: SubmissionStatus.DENIED,
+      denialReason: 'Refund (Denial)',
+      stripeRefundId: 're_retry',
+    })
+  })
+
   it('keeps the row denied with its refund pending when the Stripe outcome is unknown, and refuses every later action', async () => {
     const pending = await seedPending()
     mockRefundsCreate.mockRejectedValueOnce(new Error('socket hang up'))
@@ -248,6 +283,74 @@ describe('a failed refund restores the prior status', () => {
       success: false,
     })
     expect(mockSendApprovalEmail).not.toHaveBeenCalled()
+    expect(await reload(pending.id)).toEqual(reserved)
+  })
+
+  it.each([
+    ['went through at Stripe without sending it again', true],
+    ['never reached Stripe by sending it again', false],
+  ])('finishes a refund that %s, and voids the note', async (_case, wentThrough) => {
+    const pending = await seedPending()
+    expect(await approveSubmission(pending.id)).toEqual({ success: true })
+    mockRefundsCreate.mockImplementationOnce(async () => {
+      if (wentThrough) {
+        stripeRefunds.push({
+          id: 're_first',
+          amount: 2495,
+          status: 'succeeded',
+          payment_intent: pending.stripePaymentIntentId,
+          metadata: {},
+        })
+      }
+      throw stripeError('StripeAPIError', 'An unknown error occurred')
+    })
+    const reason = { reason: 'Refund (Customer)', note: null } as const
+    expect(await refundForCustomer(pending.id, adminId, new Date(), reason)).toMatchObject({
+      success: false,
+    })
+    expect(await activeNotes(pending.id)).toBe(1)
+
+    mockRefundsList.mockRejectedValueOnce(new Error('socket hang up'))
+    const reserved = await reload(pending.id)
+    expect(await finishPendingRefund(reserved, new Date())).toMatchObject({ success: false })
+    expect(await reload(pending.id)).toEqual(reserved)
+
+    mockRefundsCreate.mockResolvedValueOnce({ id: 're_second', amount: 2495 })
+    expect(await finishPendingRefund(reserved, new Date())).toEqual({ success: true })
+
+    expect(mockRefundsCreate).toHaveBeenCalledTimes(wentThrough ? 1 : 2)
+    if (!wentThrough) expect(mockRefundsCreate.mock.calls[1]).toHaveLength(1)
+    expect(await reload(pending.id)).toMatchObject({
+      status: SubmissionStatus.DENIED,
+      stripeRefundId: wentThrough ? 're_first' : 're_second',
+    })
+    expect(await activeNotes(pending.id)).toBe(0)
+    expect(mockSendDenialEmail).not.toHaveBeenCalled()
+  })
+})
+
+describe('finishing a refund when Stripe shows no full refund', () => {
+  it.each([
+    ['part of the payment was refunded', 500, 'succeeded'],
+    ['the refund failed', 2495, 'failed'],
+  ])('sends and records nothing when %s', async (_case, amount, status) => {
+    const pending = await seedPending()
+    mockRefundsCreate.mockRejectedValueOnce(new Error('socket hang up'))
+    await denySubmission(pending.id, { reason: 'Legal', note: null })
+    const reserved = await reload(pending.id)
+    stripeRefunds.push({
+      id: 're_other',
+      amount,
+      status,
+      payment_intent: pending.stripePaymentIntentId,
+      metadata: {},
+    })
+
+    expect(await finishPendingRefund(reserved, new Date())).toEqual({
+      success: false,
+      error: expect.stringContaining('re_other'),
+    })
+    expect(mockRefundsCreate).toHaveBeenCalledTimes(1)
     expect(await reload(pending.id)).toEqual(reserved)
   })
 })
@@ -662,7 +765,6 @@ describe('the detail-page deny', () => {
         reason: 'requested_by_customer',
         metadata: {
           submissionId: pending.id,
-          denialReason: 'Legal',
           processedBy: 'admin-status-change',
         },
       },
@@ -1009,7 +1111,7 @@ describe('the approval', () => {
         request: {
           submissionId: pending.id,
           kind: 'DATES',
-          proposed: { lastDay: '2026-12-05' },
+          proposed: { lastDay: '2026-03-04' },
           summary: 'Update dates',
           reason: 'patient asked',
         },
@@ -1137,7 +1239,7 @@ describe('the approval', () => {
         request: {
           submissionId: manualToApprove.id,
           kind: 'DATES',
-          proposed: { lastDay: '2026-12-05' },
+          proposed: { lastDay: '2026-03-04' },
           summary: 'Update dates',
           reason: 'patient asked',
         },

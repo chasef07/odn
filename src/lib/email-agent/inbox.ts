@@ -26,6 +26,11 @@ function record(value: unknown): Record<string, unknown> | null {
 }
 
 const HAND_OFF_LABELS: readonly [RegExp, string][] = [
+  [/^import failed \d+ times: /, 'The agent could not read this email'],
+  [/^the import stopped part way/, 'The agent stopped part way: check what was sent'],
+  [/^unauthenticated sender: /, 'Sender not verified'],
+  [/wrote on a thread that belongs to another patient$/, 'Someone else wrote on this thread'],
+  [/^reply not delivered: /, "The agent's reply was not delivered"],
   [/^emergency$/, 'Emergency'],
   [/^(knowledge base cannot answer|knowledge gap)$/, 'Not in knowledge base'],
   [/^generated reply refused: banned promise/, "Reply blocked: promised something we can't"],
@@ -104,7 +109,7 @@ export function caseLine(
   if (reason) return `Needs a look: ${handOffLabel(reason)}`
   if (found.draftedAt) {
     const label = templateLabel(found.draftTemplateId)
-    return label ? `Nothing sent. Agent suggests: ${label}` : 'Nothing sent'
+    return label ? `Not answered. Agent suggests: ${label}` : 'Not answered'
   }
   if (found.status === 'NEEDS_HUMAN') return 'Needs a look: Taken over by the team'
   const nothing =

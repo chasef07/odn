@@ -12,7 +12,6 @@ import {
   holdsDecisionReply,
   recordTeamReply,
   sendDraft,
-  transitionCase,
   type SentDraft,
   type TeamReply,
 } from '@/db/support-case-lifecycle'
@@ -22,6 +21,7 @@ import { SUPPORT_CASE_STATUS, SUPPORT_MESSAGE_DIRECTION, type SupportCaseMessage
 import { gmailAgentMailbox } from '@/lib/env'
 import { gmailClient, GmailSendRejected, type GmailClient } from '@/lib/gmail'
 import { logger } from '@/lib/logger'
+import { withSignOff } from '../templates'
 
 export type MailDeps = { gmail: GmailClient; mailbox: string; now: () => Date }
 
@@ -163,9 +163,10 @@ export async function mailCaseDraft(
 
 export async function mailTeamReply(
   caseId: string,
-  reply: TeamReply,
+  written: TeamReply,
   mailDeps: () => MailDeps | null = gmailMailDeps
 ): Promise<SendResult> {
+  const reply = { ...written, body: withSignOff(written.body) }
   if (!(await findCaseThread(caseId))) return lifecycleResult(await recordTeamReply(caseId, reply))
   const deps = mailDeps()
   if (!deps) return { ok: false, error: GMAIL_OFF }
@@ -220,7 +221,6 @@ export async function deliverAgentReply(
     return { ok: true }
   }
   logger.error(`Agent reply ${message.id} on case ${message.caseId}: ${mailed.error}`)
-  await transitionCase('takeOver', message.caseId, { at: deps.now() })
   return mailed
 }
 
