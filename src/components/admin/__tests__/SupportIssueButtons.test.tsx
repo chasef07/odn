@@ -9,10 +9,11 @@ import { DecisionNotices } from '../inbox/DecisionNotices'
 import { SubmissionStatus, type ChangeRequest, type Submission } from '@/db/types'
 
 const resolveIssue = vi.hoisted(() => vi.fn())
+const tellPatient = vi.hoisted(() => vi.fn())
 const router = vi.hoisted(() => ({ refresh: vi.fn(), push: vi.fn() }))
 
 vi.mock('next/navigation', () => ({ useRouter: () => router }))
-vi.mock('@/app/admin/changes/actions', () => ({ resolveIssue }))
+vi.mock('@/app/admin/changes/actions', () => ({ resolveIssue, tellPatient }))
 
 beforeEach(() => {
   resolveIssue.mockReset()
@@ -48,7 +49,7 @@ function Callout({ request, note }: { request: ChangeRequest; note: Submission |
 }
 
 describe('SupportIssueButtons', () => {
-  it('offers a confirmed refund on any issue only while its order is Maybe with a refundable payment', async () => {
+  it('offers a confirmed refund on any issue while its order is Maybe or approved with a refundable payment, with the reason prefilled', async () => {
     const user = userEvent.setup()
     const order = { ...ORDER, status: SubmissionStatus.MAYBE }
     const callout = (kind: ChangeRequest['kind'], change: Partial<Submission> = {}) => (
@@ -58,7 +59,7 @@ describe('SupportIssueButtons', () => {
       />
     )
     const button = () => screen.queryByRole('button', { name: 'Refund' })
-    const { rerender } = render(callout('REVIEW', { status: SubmissionStatus.APPROVED }))
+    const { rerender } = render(callout('REVIEW', { status: SubmissionStatus.PENDING_REVIEW }))
     expect(button()).toBeNull()
     for (const change of [
       { paymentAmount: null },
@@ -68,6 +69,8 @@ describe('SupportIssueButtons', () => {
       rerender(callout('REVIEW', change))
       expect(button()).toBeNull()
     }
+    rerender(callout('REVIEW', { status: SubmissionStatus.APPROVED }))
+    expect(button()).not.toBeNull()
     rerender(callout('MAYBE_REPLY'))
     expect(button()).not.toBeNull()
 
@@ -76,7 +79,70 @@ describe('SupportIssueButtons', () => {
     expect(resolveIssue).not.toHaveBeenCalled()
     expect(screen.getByRole('alert').textContent).toContain('guessed which order')
     await user.click(screen.getByRole('button', { name: 'Yes, refund' }))
-    expect(resolveIssue).toHaveBeenCalledExactlyOnceWith('req_1', 'refund', SEEN, '', undefined)
+    expect(resolveIssue).toHaveBeenCalledExactlyOnceWith('req_1', 'refund', SEEN, '', {
+      denial: { reason: 'Refund (Customer)', note: null },
+    })
+  })
+
+  it.each([
+    ['not_accepted', 'Refund (Denial)'],
+    ['duplicate_charge', 'Duplicate'],
+    ['no_longer_needed', 'Refund (Customer)'],
+  ])('prefills the refund reason from what the patient said: %s', async (said, reason) => {
+    const user = userEvent.setup()
+    render(
+      <Callout
+        request={request('req_1', { kind: 'REFUND', proposed: { reason: said } })}
+        note={ORDER}
+      />
+    )
+
+    await user.click(screen.getByRole('button', { name: 'Refund' }))
+    await user.click(screen.getByRole('button', { name: 'Yes, refund' }))
+
+    expect(resolveIssue.mock.calls[0][4]).toEqual({ denial: { reason, note: null } })
+  })
+
+  it('asks before sending a message that promises a refund nobody made', async () => {
+    const user = userEvent.setup()
+    render(<Callout request={request('req_1', { kind: 'REVIEW' })} note={ORDER} />)
+    await user.click(screen.getByRole('button', { name: 'Answer the patient' }))
+    const box = screen.getByLabelText('Your answer to the patient')
+    await user.type(box, 'We have refunded you.')
+    await user.click(screen.getByRole('button', { name: 'Send answer to patient' }))
+
+    expect(resolveIssue).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert').textContent).toContain('no refund is recorded')
+    await user.click(screen.getByRole('button', { name: 'Go back' }))
+    expect(screen.getByLabelText('Your answer to the patient')).toHaveValue('We have refunded you.')
+
+    await user.click(screen.getByRole('button', { name: 'Send answer to patient' }))
+    await user.click(screen.getByRole('button', { name: 'Send without refunding' }))
+    expect(resolveIssue).toHaveBeenCalledOnce()
+  })
+
+  it('tells the patient something without deciding the request', async () => {
+    const user = userEvent.setup()
+    tellPatient.mockResolvedValue({ ok: true, warning: null })
+    render(
+      <Callout
+        request={request('req_1', { kind: 'MAYBE_REPLY' })}
+        note={{ ...ORDER, status: 'MAYBE' }}
+      />
+    )
+    await user.click(screen.getByRole('button', { name: 'Maybe' }))
+    await user.click(screen.getByLabelText(/No answer needed/))
+    const box = screen.getByLabelText('Message to the patient')
+    await user.clear(box)
+    await user.type(box, 'I will look at this tonight.')
+    await user.click(screen.getByRole('button', { name: 'Email this to patient' }))
+
+    expect(tellPatient).toHaveBeenCalledExactlyOnceWith(
+      'req_1',
+      SEEN,
+      'I will look at this tonight.'
+    )
+    expect(resolveIssue).not.toHaveBeenCalled()
   })
 
   it('shows the prewritten question in an editable box and sends only the edited text on Maybe', async () => {

@@ -17,6 +17,7 @@ import {
 } from '@/lib/email-agent/decisions'
 import { guessedOrder, handOffLabel, requestChanges } from '@/lib/email-agent/inbox'
 import { refundReasonLabel } from '@/lib/email-agent/labels'
+import { refundReasonFor } from './refund-reason'
 import { wroteSinceText } from './wrote-since'
 
 const ISSUE_TITLES: Record<IssueKind, string> = {
@@ -47,6 +48,7 @@ export function ChangeRequestCallout({
   note,
   seen,
   sameOrder,
+  needsLook = false,
   elsewhere,
   wroteSince,
   nextHref,
@@ -58,6 +60,7 @@ export function ChangeRequestCallout({
   note: Submission | null
   seen: SeenOnScreen
   sameOrder: ChangeRequestKind[]
+  needsLook?: boolean
   elsewhere: number
   wroteSince: number
   nextHref: string | null
@@ -81,7 +84,10 @@ export function ChangeRequestCallout({
     refundState(note?.stripeRefundId ?? null) === 'refunded'
   const canRefund =
     alreadyRefunded ||
-    ((kind === 'refund' || note?.status === SubmissionStatus.MAYBE) && isRefundable(note))
+    ((kind === 'refund' ||
+      (!sameOrder.includes('REFUND') &&
+        (note?.status === SubmissionStatus.MAYBE || note?.status === SubmissionStatus.APPROVED))) &&
+      isRefundable(note))
 
   return (
     <article
@@ -147,10 +153,13 @@ export function ChangeRequestCallout({
             orderStatus={note?.status ?? null}
             seen={seen}
             sameOrder={sameOrder}
+            needsLook={needsLook}
             elsewhere={elsewhere}
             wroteSince={kind === 'refund' ? wroteSince : 0}
             canRefund={canRefund}
             alreadyRefunded={alreadyRefunded}
+            refundReason={refundReasonFor(request)}
+            refundRecorded={note !== null && refundState(note.stripeRefundId) === 'refunded'}
             orderGuessed={guessedOrder(request.proposed)}
             canAskForInfo={request.status === 'PENDING'}
             askText={askForInfo(request.kind, request.proposed)}

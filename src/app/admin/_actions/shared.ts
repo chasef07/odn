@@ -129,7 +129,7 @@ export async function denyAndRefund(
       {
         payment_intent: prior.stripePaymentIntentId,
         reason: 'requested_by_customer',
-        metadata: { submissionId: prior.id, denialReason: denial.reason, processedBy },
+        metadata: { submissionId: prior.id, processedBy },
       },
       {
         idempotencyKey: `refund_${prior.id}_${denial.adminId}${IDEMPOTENCY_SUFFIX[processedBy]}`,
@@ -165,13 +165,15 @@ export async function refundForCustomer(
   submissionId: string,
   adminId: string,
   at: Date,
-  permitted: 'deny' | 'overrideDeny' = 'overrideDeny'
+  reason: DenialChoice | undefined
 ): Promise<ActionResult> {
-  const allowed = await permit(submissionId, permitted)
+  const parsed = parseDenial(reason)
+  if (!parsed.ok) return { success: false, error: parsed.error }
+  const allowed = await permit(submissionId, 'overrideDeny')
   if (!allowed.ok) return refused('deny', allowed.refusal)
   return denyAndRefund(
     allowed.value,
-    { adminId, at, reason: 'Refund (Customer)', note: null },
+    { adminId, at, ...parsed.denial },
     'admin-status-change',
     false
   )
