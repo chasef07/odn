@@ -14,6 +14,7 @@ import {
   listEarlierCases,
 } from '@/db/support-cases'
 import { PATIENT_WROTE_AGAIN_REASON } from '@/db/support-case-lifecycle'
+import { PASSED_TO_TEAM } from '@/db/types'
 import type {
   ChangeRequest,
   JsonObject,
@@ -95,7 +96,7 @@ export async function handleCaseMessage(
     const refusal = refuse(caseId, existing, sender)
     if (refusal) return { ok: false, refusal }
   }
-  const messages = existing ? await listCaseMessages(existing.id) : []
+  const messages = existing ? await listConversation(existing.id) : []
   const caseRequests = existing ? await listCaseChangeRequests(existing.id) : []
   const caseState = existing ? toCaseState(existing, messages) : undefined
   const sentAt = receivedAt(message)
@@ -218,6 +219,14 @@ function answerToTeam(
   )
 }
 
+export function isPassedOn(message: Pick<SupportCaseMessage, 'templateId'>): boolean {
+  return message.templateId === PASSED_TO_TEAM
+}
+
+async function listConversation(caseId: string): Promise<SupportCaseMessage[]> {
+  return (await listCaseMessages(caseId)).filter((message) => !isPassedOn(message))
+}
+
 async function loadEarlierCases(
   patientEmail: string,
   exceptCaseId: string | null,
@@ -235,7 +244,7 @@ async function loadEarlierCases(
   return Promise.all(
     found.map(async (earlier) => {
       const [messages, requests] = await Promise.all([
-        listCaseMessages(earlier.id),
+        listConversation(earlier.id),
         listCaseChangeRequests(earlier.id),
       ])
       const last = messages.findLast((message) => message.direction === 'OUTBOUND')
@@ -289,16 +298,27 @@ const ASKS =
   /\?|\b(please|kindly|pls|por favor)\b|\blet (us|me) know\b|\b(we|i|the doctor)( will| would|'ll|'d| still| just| also)* (need|require)s?\b|\bnecesit(o|amos)\b|\b(waiting|wait) (on|for) (your|you)\b|\b(once|when|after|if) (i|we) (have|get|receive) your\b|\byou( will|'ll)? (need|have) to\b|\b(can|could|would|will) you\b|^\W*(send|reply|respond|provide|attach|upload|confirm|tell|clarify|specify|what|which|how many|how long|env[ií]e|confirme)\b/im
 
 const THANKS =
-  /\b(thank(s| you)|thx|ty|gracias|muchas|so|very|much|a lot|again|really|i|we|you|it|this|that|appreciate|appreciated|for|your|the|all|help|helping|quick|response|reply|ok|okay|great|perfect|awesome|wonderful|got|no (problem|worries|rush)|dr|doctor|jason|have a (great|good|nice|wonderful) (day|night|evening|weekend|one)|sent from my \w+)\b/gi
+  /\b(thank(s| you)|thx|ty|gracias|muchas|so|very|much|a lot|again|really|i|we|you|it|this|that|appreciate|appreciated|for|your|the|all|help|helping|quick|response|reply|ok|okay|great|perfect|awesome|wonderful|got|no (problem|worries|rush)|dr|doctor|jason|have a (great|good|nice|wonderful) (day|night|evening|weekend|one))\b/gi
+
+const SIGNATURE =
+  /(?:sent from (?:my (?:[\w&-]+ ){0,3}(?:iphone|ipad|phone|smartphone|device|galaxy|android)|(?:at&t )?yahoo mail(?: for \w+)?|the all new aol app(?: for \w+)?)|enviado desde mi (?:iphone|ipad)|get outlook for \w+(?:<\S*>)?)[ \t.]*$/gim
 
 function onlyThanks(message: Pick<CaseMessage, 'bodyText' | 'from'>): boolean {
   const names: string[] = message.from.toLowerCase().match(/\p{L}+/gu) ?? []
   const rest =
     message.bodyText
+      .replace(SIGNATURE, ' ')
       .replace(THANKS, ' ')
       .toLowerCase()
       .match(/[\p{L}\p{N}]+/gu) ?? []
   return rest.every((word) => names.includes(word))
+}
+
+const SAYS_THANKS =
+  /\b(thank(s| you)|thx|ty|gracias|appreciated?|ok|okay|great|perfect|awesome|wonderful|got it|no (problem|worries|rush))\b/i
+
+export function isPlainThanks(message: Pick<CaseMessage, 'bodyText' | 'from'>): boolean {
+  return SAYS_THANKS.test(message.bodyText.replace(SIGNATURE, ' ')) && onlyThanks(message)
 }
 
 export function asksPatient(text: string): boolean {

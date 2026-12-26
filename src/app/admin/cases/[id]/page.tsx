@@ -167,7 +167,7 @@ export default async function SupportCasePage({ params }: { params: Promise<{ id
             className="mb-6 rounded-lg border-2 border-amber-300 bg-amber-50 p-4"
           >
             <p className="text-sm font-semibold text-amber-900">
-              Nothing was sent. The agent suggests
+              Not answered yet. The agent suggests
               {templateLabel(supportCase.draftTemplateId) &&
                 `: ${templateLabel(supportCase.draftTemplateId)}`}
             </p>

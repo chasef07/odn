@@ -263,10 +263,10 @@ describe('reading the last agent turn', () => {
     )
     expect(
       caseLine(found('a', { lastOutcome: outcome, status: 'WAITING_PATIENT', draftedAt: t(1) }))
-    ).toBe('Nothing sent')
+    ).toBe('Not answered')
     expect(
       caseLine(found('a', { draftedAt: t(1), draftTemplateId: 'ask_reference', lastOutcome: null }))
-    ).toBe('Nothing sent. Agent suggests: asked for the reference number')
+    ).toBe('Not answered. Agent suggests: asked for the reference number')
     const sent = {
       actions: [
         { name: 'resendNote', executed: true },

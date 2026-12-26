@@ -19,6 +19,7 @@ import {
   describeRefusal,
   flagUndelivered,
   recordHandOff,
+  recordPassedOn,
   recordTeamReply,
   sendDraft,
   openSupportCase,
@@ -1581,6 +1582,35 @@ describe('draft history and decisions', () => {
     await recordCaseTurn({ caseId: found.id }, { ...drafting, at: later, draft: false })
 
     expect(await allReplaced()).toEqual([archived(found.id, 'AGENT_SENT', null)])
+  })
+
+  it('records the line that the team has it, and drops only a draft that says the same', async () => {
+    const found = await draftedCase()
+    const line = { ...reply, body: 'The team has it.', sentAt: later, templateId: 'passed_to_team' }
+
+    const message = await recordPassedOn(found.id, line, ['queued_review'])
+
+    expect(message).toMatchObject({ ...line, caseId: found.id, direction: 'OUTBOUND' })
+    expect(message).toMatchObject({ outcome: null, writtenBy: null })
+    expect(await findSupportCase(found.id)).toEqual(found)
+
+    await recordPassedOn(found.id, line, ['ask_correct_dates'])
+
+    expect(await findSupportCase(found.id)).toMatchObject({
+      status: found.status,
+      draftedAt: null,
+      draftBody: null,
+    })
+    expect(await allReplaced()).toEqual([archived(found.id, 'AGENT_SENT', null)])
+  })
+
+  it('keeps the draft when the line cannot be recorded', async () => {
+    const found = await draftedCase()
+    const broken = { ...reply, sentAt: later, body: null as unknown as string }
+
+    await expect(recordPassedOn(found.id, broken, ['ask_correct_dates'])).rejects.toThrow()
+
+    expect(await findSupportCase(found.id)).toEqual(found)
   })
 
   it('drops a stale draft into history when a new message gets no reply', async () => {

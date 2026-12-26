@@ -109,7 +109,7 @@ export function caseLine(
   if (reason) return `Needs a look: ${handOffLabel(reason)}`
   if (found.draftedAt) {
     const label = templateLabel(found.draftTemplateId)
-    return label ? `Nothing sent. Agent suggests: ${label}` : 'Nothing sent'
+    return label ? `Not answered. Agent suggests: ${label}` : 'Not answered'
   }
   if (found.status === 'NEEDS_HUMAN') return 'Needs a look: Taken over by the team'
   const nothing =

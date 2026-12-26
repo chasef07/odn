@@ -36,6 +36,7 @@ import { logger } from '@/lib/logger'
 import { handleCaseMessage, type CaseRefusal } from '../cases'
 import { PLAYGROUND_GATE } from '../scenarios/turn'
 import type { WorkflowDeps } from '../types'
+import { acknowledgeHandOff } from './acknowledge'
 import { deliverAgentReply, type MailDeps } from './send'
 
 export const MAX_ATTEMPTS = 3
@@ -114,8 +115,13 @@ export async function importPendingEmails(
   }
   const at = deps.now()
   for (const row of await listStaleClaims(new Date(at.getTime() - STALE_CLAIM_MS))) {
-    await park(row, 'the import stopped part way; check the case before replying', deps)
+    const told = await park(
+      row,
+      'the import stopped part way; check the case before replying',
+      deps
+    )
     summary.parked += 1
+    if (told) summary.sent += 1
   }
   for (const row of await claimPendingEmails(limit, at)) {
     try {
@@ -138,8 +144,9 @@ export async function importPendingEmails(
       const message = error instanceof Error ? error.message : String(error)
       logger.error(`Gmail import of ${row.gmailMessageId} failed (try ${row.attempts}):`, error)
       if (row.attempts >= MAX_ATTEMPTS) {
-        await park(row, `import failed ${row.attempts} times: ${message}`, deps)
+        const told = await park(row, `import failed ${row.attempts} times: ${message}`, deps)
         summary.parked += 1
+        if (told) summary.sent += 1
       } else {
         await releaseClaimedEmail(row.id, message)
         summary.retrying += 1
@@ -228,11 +235,24 @@ async function importPatientEmail(
     caseMessageId: recorded.inbound.id,
     lastError: null,
   }
-  if (!recorded.reply) return imported
+  const asksNothing = result.outcome.patientCase.status === 'CLOSED' && !recorded.request
+  if (!recorded.reply && asksNothing) return imported
   await linkClaimedEmail(row.id, {
     caseId: recorded.supportCase.id,
     caseMessageId: recorded.inbound.id,
   })
+  if (!recorded.reply) {
+    const told = await acknowledgeHandOff(
+      row,
+      recorded.supportCase.id,
+      result.outcome.intent?.tag ?? null,
+      deps
+    )
+    if (told.sent) return { ...imported, sent: true }
+    return told.error === null
+      ? imported
+      : { ...imported, sent: false, lastError: `patient not told: ${told.error}` }
+  }
   const lastError = await deliveryError(deps.mail, recorded.reply)
   if (lastError === null) return { ...imported, sent: true }
   try {
@@ -349,20 +369,19 @@ async function handOff(
   return { caseId: recorded.supportCase.id, caseMessageId: recorded.inbound.id, reason }
 }
 
-async function park(row: SupportEmailMessage, reason: string, deps: ImportDeps): Promise<void> {
-  const found = await handOff(
-    row,
-    row.caseId ?? (await findThreadCaseId(row.gmailThreadId)),
-    reason,
-    deps,
-    'awaitDoctor'
-  )
+async function park(row: SupportEmailMessage, reason: string, deps: ImportDeps): Promise<boolean> {
+  const threadCaseId = row.caseId ?? (await findThreadCaseId(row.gmailThreadId))
+  const found = await handOff(row, threadCaseId, reason, deps, 'awaitDoctor')
   await finishClaimedEmail(row.id, {
     status: SUPPORT_EMAIL_STATUS.PARKED,
     caseId: found.caseId,
     caseMessageId: found.caseMessageId,
     lastError: reason,
   })
+  const replyMayBeOut = row.caseMessageId !== null
+  const anotherPatientsThread = threadCaseId !== null && threadCaseId !== found.caseId
+  if (replyMayBeOut || anotherPatientsThread) return false
+  return (await acknowledgeHandOff(row, found.caseId, null, deps)).sent
 }
 
 async function openWithThreadHistory(

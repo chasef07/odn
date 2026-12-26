@@ -696,6 +696,26 @@ async function replaceDraft(
   return row
 }
 
+export async function recordPassedOn(
+  caseId: string,
+  message: ReplyFields,
+  sameDrafts: readonly string[]
+): Promise<SupportCaseMessage> {
+  return db.transaction(async (tx) => {
+    const live = await lockCase(caseId, tx)
+    if (live?.draftTemplateId && sameDrafts.includes(live.draftTemplateId)) {
+      await replaceDraft(caseId, null, { at: message.sentAt, reason: 'AGENT_SENT', by: null, tx })
+    }
+    return addCaseMessage({
+      ...message,
+      caseId,
+      direction: SUPPORT_MESSAGE_DIRECTION.OUTBOUND,
+      outcome: null,
+      writtenBy: null,
+    })
+  })
+}
+
 export async function closeCase(
   caseId: string,
   input: Stamped & { readonly by: string }

@@ -23,6 +23,7 @@ vi.mock('@/db/support-case-lifecycle', async (importOriginal) => {
 })
 
 const MAILBOX = 'demo@example.test'
+const PASSED_ON = "We've passed your message to our team for review."
 const PATIENT = PLAYGROUND_PATIENTS.pending.email
 const PASS = (address: string) =>
   `mx.google.com; dkim=pass; dmarc=pass (p=NONE) header.from=${address.split('@')[1]}`
@@ -30,6 +31,7 @@ const PASS = (address: string) =>
 class FakeGmail implements GmailClient {
   threads = new Map<string, GmailEmail[]>()
   sent: GmailReply[] = []
+  sends = 0
   markedRead: string[] = []
   failNext: Error | null = null
   failMarkRead: Error | null = null
@@ -53,7 +55,8 @@ class FakeGmail implements GmailClient {
       throw error
     }
     this.sent.push(reply)
-    return { id: `sent_${this.sent.length}`, threadId: reply.threadId }
+    this.sends += 1
+    return { id: `sent_${this.sends}`, threadId: reply.threadId }
   }
   async markThreadRead(threadId: string) {
     if (this.failMarkRead) {
@@ -284,9 +287,11 @@ describe('importPendingEmails', () => {
 
     models.classifyIntent.mockResolvedValueOnce(UNSURE)
     await receive(email('m2', { threadId: 'thread_2', fromAddress: 'other@example.com' }))
-    expect(await importPendingEmails(deps)).toMatchObject({ sent: 0 })
+    await importPendingEmails(deps)
     expect((await findSupportCase(await caseOf('m2')))?.draftTemplateId).toBe('clarify')
-    expect(gmail.sent).toHaveLength(1)
+    expect(gmail.sent.slice(1).map((reply) => reply.body)).toEqual([
+      expect.stringContaining(PASSED_ON),
+    ])
     expect(gmail.markedRead).toEqual(['thread_1'])
   })
 
@@ -311,7 +316,9 @@ describe('importPendingEmails', () => {
     expect(JSON.stringify(models.classifyIntent.mock.calls[1])).toContain(
       'has my note been reviewed yet'
     )
-    expect(gmail.sent).toHaveLength(1)
+    expect(gmail.sent.slice(1).map((reply) => reply.body)).toEqual([
+      expect.stringContaining(PASSED_ON),
+    ])
   })
 
   it('hands an unauthenticated sender to the team without running the agent', async () => {
@@ -456,7 +463,9 @@ describe('importPendingEmails', () => {
     await importPendingEmails(deps)
     await receive(email('m3', { bodyText: 'Example Clinic' }))
     await importPendingEmails(deps)
-    expect(gmail.sent).toHaveLength(sent + 1)
+    expect(gmail.sent.slice(sent + 1).map((reply) => reply.body)).toEqual([
+      expect.stringContaining(PASSED_ON),
+    ])
     expect(await listCaseChangeRequests(caseId)).toEqual([
       expect.objectContaining({ kind: 'REVIEW', reason: 'patient replied to a team member' }),
     ])
@@ -535,8 +544,8 @@ describe('importPendingEmails', () => {
 
     await importPendingEmails(deps)
 
-    const messages = await listCaseMessages(caseId)
-    expect(messages.at(-1)).toMatchObject({
+    const written = (await listCaseMessages(caseId)).find((m) => m.writtenBy === MAILBOX)
+    expect(written).toMatchObject({
       direction: 'OUTBOUND',
       from: `Jason <${MAILBOX}>`,
       writtenBy: MAILBOX,
@@ -545,7 +554,7 @@ describe('importPendingEmails', () => {
     expect(await row('team')).toMatchObject({
       status: 'IMPORTED',
       caseId,
-      caseMessageId: messages.at(-1)?.id,
+      caseMessageId: written?.id,
     })
     expect((await findSupportCase(caseId))?.draftedAt).toBeNull()
   })
@@ -638,7 +647,12 @@ describe('mailCaseDraft', () => {
     const caseId = await caseOf('m1')
     const found = await findSupportCase(caseId)
     if (!found?.draftedAt) throw new Error('the agent wrote no draft')
+    gmail.sent = []
     return { caseId, draftedAt: found.draftedAt, draftSubject: found.draftSubject }
+  }
+
+  async function listDraftSends(caseId: string) {
+    return (await listCaseGmailSends(caseId)).filter((send) => send.sendKey.startsWith('draft:'))
   }
 
   function input(draftedAt: Date) {
@@ -675,7 +689,7 @@ describe('mailCaseDraft', () => {
     ])
     const messages = await listCaseMessages(caseId)
     expect(messages.at(-1)).toMatchObject({ body: 'Edited reply', writtenBy: 'doctor@example.com' })
-    expect(await listCaseGmailSends(caseId)).toEqual([
+    expect(await listDraftSends(caseId)).toEqual([
       expect.objectContaining({ sendKey, status: 'SENT', caseMessageId: messages.at(-1)?.id }),
     ])
   })
@@ -723,7 +737,7 @@ describe('mailCaseDraft', () => {
       ok: false,
     })
     expect(gmail.sent).toEqual([])
-    expect(await listCaseGmailSends(caseId)).toEqual([
+    expect(await listDraftSends(caseId)).toEqual([
       expect.objectContaining({ status: 'SENDING', error: 'timeout' }),
     ])
   })
