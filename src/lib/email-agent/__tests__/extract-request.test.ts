@@ -22,6 +22,7 @@ const raw = {
   dateChange: 'none' as const,
   refundRequest: 'none' as const,
   newestAsksRefund: false,
+  refundForAnotherOrder: false,
   refundReason: 'none' as const,
   employerNextStep: 'none' as const,
 }

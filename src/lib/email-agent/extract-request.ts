@@ -41,6 +41,7 @@ export type RequestDetails = {
   authorizationQuote: string | null
   refundRequest: (typeof REFUND_REQUESTS)[number] | null
   newestAsksRefund: boolean | null
+  refundForAnotherOrder: boolean | null
   refundReason: RefundReason | null
   refundDetails: string | null
   maybeAnswerSummary: string | null
@@ -64,6 +65,7 @@ export const NO_DETAILS: RequestDetails = {
   authorizationQuote: null,
   refundRequest: null,
   newestAsksRefund: null,
+  refundForAnotherOrder: null,
   refundReason: null,
   refundDetails: null,
   maybeAnswerSummary: null,
@@ -148,6 +150,11 @@ const refundSchema = z.object({
     .describe(
       'true if the last patient message itself asks for a refund, a cancellation or money back, picks the refund when we offered a choice, or says we charged them twice, even without asking for money back. false if only an earlier message asked.'
     ),
+  refundForAnotherOrder: z
+    .boolean()
+    .describe(
+      'true only if the last patient message says it wants a refund of another, second or older order, of this order too, or of more than one order. false if it speaks of one refund without saying it is another one, or asks when a refund will arrive.'
+    ),
   refundReason: z
     .enum(['none', ...REFUND_REASONS])
     .describe(
@@ -193,6 +200,7 @@ function refundDetailsOf(raw: z.infer<typeof refundSchema>) {
   return {
     refundRequest: oneOf(REFUND_REQUESTS, raw.refundRequest),
     newestAsksRefund: raw.newestAsksRefund,
+    refundForAnotherOrder: raw.refundForAnotherOrder,
     refundReason: oneOf(REFUND_REASONS, raw.refundReason),
     refundDetails: nonEmpty(raw.refundDetails),
   }

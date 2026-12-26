@@ -1094,7 +1094,7 @@ describe('a refund the patient asks for is never lost', () => {
         tag: 'note_status',
         body: 'I also want a refund for my other order',
         orders: [order(), older],
-        details: { ...ASKS, refundReason: 'other' },
+        details: { ...ASKS, refundReason: 'other', refundForAnotherOrder: true },
         ...given,
       })
       expect(outcome.queue?.kind).toBe('REVIEW')
@@ -1102,6 +1102,48 @@ describe('a refund the patient asks for is never lost', () => {
       expect(outcome.reply?.templateId).not.toBe('refund_already_started')
       if (given.orders) expect(outcome.queue?.submissionId).toBeNull()
     })
+  })
+
+  it.each<[string, Partial<Given>, TemplateId]>([
+    [
+      'waits',
+      {
+        orders: [order(), order({ id: 'beef0000-0000-4000-8000-000000000002' })],
+        openRequests: [{ kind: 'REFUND', submissionId: ORDER_ID }] as never,
+        requests: [
+          {
+            kind: 'REFUND',
+            submissionId: ORDER_ID,
+            proposed: { reason: 'no_longer_needed', details: null },
+            status: 'PENDING',
+          },
+        ],
+        caseState: { status: 'WAITING_DOCTOR', tag: 'refund', lastReply: 'queued_refund' },
+      },
+      'request_pending',
+    ],
+    [
+      'was paid',
+      {
+        orders: [
+          order({ stripeRefundId: 're_1', createdAt: instantOf(at('2026-12-06T15:00:00.000Z')) }),
+          order({
+            id: 'beef0000-0000-4000-8000-000000000002',
+            createdAt: instantOf(at('2026-08-03T15:00:00.000Z')),
+          }),
+        ],
+      },
+      'refund_already_started',
+    ],
+  ])('answers "when will I get my refund?" when it %s, with no new item', async (_n, given, id) => {
+    const outcome = await run({
+      tag: 'refund',
+      body: 'When will I get my refund?',
+      details: { ...ASKS, refundForAnotherOrder: false },
+      ...given,
+    })
+    expect(outcome.reply?.templateId).toBe(id)
+    expect(outcome.queue).toBeNull()
   })
 
   it.each([
