@@ -36,6 +36,7 @@ import {
 } from '@/lib/gmail'
 import { logger } from '@/lib/logger'
 import { handleCaseMessage, type CaseRefusal } from '../cases'
+import { EMERGENCY_THRESHOLD } from '../pipeline'
 import { PLAYGROUND_GATE } from '../scenarios/turn'
 import type { WorkflowDeps } from '../types'
 import { acknowledgeHandOff } from './acknowledge'
@@ -226,13 +227,17 @@ async function importPatientEmail(
 ): Promise<Imported | 'unfinished'> {
   if (isClinicAddress(row.fromAddress)) {
     const reason = row.dmarc === 'pass' ? FORWARD_UNREADABLE : unauthenticated(row)
-    return handedOff(await handOff(row, null, reason, deps))
+    return handedOff(await handOffUnanswered(row, reason, deps))
   }
-  const known =
-    (await findThreadCaseId(row.gmailThreadId)) ?? (await findOpenEmailCaseId(row.fromAddress))
+  const threadCaseId = await findThreadCaseId(row.gmailThreadId)
   if (row.dmarc !== 'pass') {
+    const known = threadCaseId ?? (await findOpenEmailCaseId(row.fromAddress))
     return handedOff(await handOff(row, known, unauthenticated(row), deps))
   }
+  const known =
+    threadCaseId && !(await isOthersClinicCase(row, threadCaseId, deps))
+      ? threadCaseId
+      : await findOpenEmailCaseId(row.fromAddress)
   const caseId = known ?? (await openWithThreadHistory(row, deps))
   const result = await handleCaseMessage(
     caseId,
@@ -249,7 +254,7 @@ async function importPatientEmail(
     { mode: 'live', gate: PLAYGROUND_GATE, channel: 'EMAIL' }
   )
   if (!result.ok) {
-    return handedOff(await handOff(row, caseId, refusalText(result.refusal), deps))
+    return handedOff(await handOffUnanswered(row, refusalText(result.refusal), deps))
   }
   const recorded = result.recorded
   if (!recorded) throw new Error(`Gmail import of ${row.gmailMessageId} recorded no turn`)
@@ -371,12 +376,46 @@ function handedOff(found: HandedOff): Imported {
   }
 }
 
+async function isOthersClinicCase(
+  row: SupportEmailMessage,
+  caseId: string,
+  deps: ImportDeps
+): Promise<boolean> {
+  const found = await findSupportCase(caseId)
+  if (!found || found.patientEmail === row.fromAddress) return false
+  return hasClinicMail(await deps.gmail.getThread(row.gmailThreadId))
+}
+
+function hasClinicMail(thread: readonly GmailEmail[]): boolean {
+  return thread.some((email) => isClinicAddress(email.fromAddress))
+}
+
+async function handOffUnanswered(
+  row: SupportEmailMessage,
+  reason: string,
+  deps: ImportDeps
+): Promise<HandedOff> {
+  const safety = await namingFailedCalls(deps.workflow).checkSafety({
+    messages: [
+      {
+        from: 'patient',
+        text: `Subject: ${row.subject}\n\n${row.bodyText}`,
+        sentAt: row.receivedAt.toISOString(),
+      },
+    ],
+    lastSystemEmail: null,
+  })
+  const urgent = safety.emergency >= EMERGENCY_THRESHOLD
+  return handOff(row, null, reason, deps, 'takeOver', urgent)
+}
+
 async function handOff(
   row: SupportEmailMessage,
   caseId: string | null,
   reason: string,
   deps: Pick<ImportDeps, 'now'>,
-  step: 'takeOver' | 'awaitDoctor' = 'takeOver'
+  step: 'takeOver' | 'awaitDoctor' = 'takeOver',
+  urgent = false
 ): Promise<HandedOff> {
   const existing = caseId ? await findSupportCase(caseId) : null
   const recorded = await recordHandOff(
@@ -391,7 +430,7 @@ async function handOff(
         body: row.bodyText,
         sentAt: row.receivedAt,
       },
-      reason,
+      ...(urgent ? { reason: 'emergency', note: reason } : { reason }),
       step,
     }
   )
@@ -399,7 +438,8 @@ async function handOff(
 }
 
 async function park(row: SupportEmailMessage, reason: string, deps: ImportDeps): Promise<boolean> {
-  const threadCaseId = row.caseId ?? (await findThreadCaseId(row.gmailThreadId))
+  const fromClinic = isClinicAddress(row.fromAddress)
+  const threadCaseId = row.caseId ?? (fromClinic ? null : await findThreadCaseId(row.gmailThreadId))
   const found = await handOff(row, threadCaseId, reason, deps, 'awaitDoctor')
   await finishClaimedEmail(row.id, {
     status: SUPPORT_EMAIL_STATUS.PARKED,
@@ -409,7 +449,7 @@ async function park(row: SupportEmailMessage, reason: string, deps: ImportDeps):
   })
   const replyMayBeOut = row.caseMessageId !== null
   const anotherPatientsThread = threadCaseId !== null && threadCaseId !== found.caseId
-  if (replyMayBeOut || anotherPatientsThread) return false
+  if (fromClinic || replyMayBeOut || anotherPatientsThread) return false
   return (await acknowledgeHandOff(row, found.caseId, null, deps)).sent
 }
 
@@ -418,7 +458,7 @@ async function openWithThreadHistory(
   deps: ImportDeps
 ): Promise<string | null> {
   const thread = await deps.gmail.getThread(row.gmailThreadId)
-  if (thread.some((email) => isClinicAddress(email.fromAddress))) return null
+  if (hasClinicMail(thread)) return null
   const earlier = thread.filter(
     (email) =>
       email.id !== row.gmailMessageId && email.receivedAt.getTime() <= row.receivedAt.getTime()

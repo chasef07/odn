@@ -6,10 +6,12 @@ import { claimGmailSend, listCaseGmailSends } from '@/db/gmail-sends'
 import { findSupportCase, listCaseChangeRequests, listCaseMessages } from '@/db/support-cases'
 import { closeCase, flagUndelivered, openSupportCase } from '@/db/support-case-lifecycle'
 import { claimPendingEmails, findSupportEmail } from '@/db/support-email'
+import { listActiveCases } from '@/db/support-inbox'
 import { addDays, type DateOnly, instantOf, todayET } from '@/lib/dates'
 import { INTENT_TAGS, type IntentTag } from '@/lib/email-agent/classify'
 import { NO_DETAILS } from '@/lib/email-agent/extract-request'
 import { GmailSendRejected, type GmailClient, type GmailEmail, type GmailReply } from '@/lib/gmail'
+import { isUrgent } from '../../inbox'
 import { liveDeps } from '../../pipeline'
 import { PLAYGROUND_PATIENTS } from '../../scenarios/fixtures'
 import { seedPlaygroundPatients } from '../../scenarios/patients'
@@ -187,6 +189,8 @@ async function caseOf(id: string) {
 
 beforeEach(async () => {
   vi.clearAllMocks()
+  models.checkSafety.mockReset()
+  models.checkSafety.mockResolvedValue({ emergency: 0.01, model: 'fake-safety' })
   minute = 0
   gmail = new FakeGmail()
   const mail: MailDeps = { gmail, mailbox: MAILBOX, now: () => at }
@@ -614,7 +618,7 @@ describe('importPendingEmails', () => {
 
     expect(await importPendingEmails(deps)).toMatchObject({ imported: 2, sent: 0 })
 
-    expect(models.checkSafety).not.toHaveBeenCalled()
+    expect(models.classifyIntent).not.toHaveBeenCalled()
     expect(gmail.sent).toEqual([])
     expect(await caseOf('m1')).not.toBe(await caseOf('m2'))
     for (const id of ['m1', 'm2']) {
@@ -644,6 +648,123 @@ describe('importPendingEmails', () => {
     ).toEqual({ stored: false, reason: 'payment-notice' })
   })
 
+  describe('emergencies on a shared or unreadable thread', () => {
+    const EMERGENCY = 'I took all my pills'
+    const NOTE = { bodyText: `Please help.\n\n${forwardOf(PATIENT, 'My dates are wrong')}` }
+
+    beforeEach(() => {
+      models.checkSafety.mockImplementation(async (input: unknown = null) => ({
+        emergency: JSON.stringify(input).includes(EMERGENCY) ? 0.99 : 0.01,
+        model: 'fake-safety',
+      }))
+    })
+
+    async function urgentItem(id: string) {
+      const caseId = await caseOf(id)
+      const found = (await listActiveCases()).find((item) => item.id === caseId)
+      expect(found && isUrgent(found)).toBe(true)
+      return (await listCaseChangeRequests(caseId)).filter(
+        (item) => item.reason === 'emergency' && item.status === 'PENDING'
+      )
+    }
+
+    it("answers an emergency forwarded on a thread that opened the clinic's own case", async () => {
+      await receive(forward('m1', NOTE))
+      await importPendingEmails(deps)
+      expect(gmail.sent).toEqual([])
+
+      await receive(forward('m2', { bodyText: forwardOf(PATIENT, EMERGENCY) }))
+      await importPendingEmails(deps)
+
+      expect(gmail.sent.map(({ to, body }) => [to, body.includes('911')])).toEqual([
+        [PATIENT, true],
+      ])
+      expect(await urgentItem('m2')).toHaveLength(1)
+      expect(await findSupportCase(await caseOf('m2'))).toMatchObject({ patientEmail: PATIENT })
+      expect(JSON.stringify(await listCaseMessages(await caseOf('m2')))).not.toContain(
+        'Please help.'
+      )
+    })
+
+    it('keeps two patients on one clinic thread apart, also when one replies directly', async () => {
+      const other = 'other@example.com'
+      await receive(forward('m1'))
+      await importPendingEmails(deps)
+      await receive(forward('m2', { bodyText: forwardOf(other, 'Private: my dates are wrong') }))
+      await importPendingEmails(deps)
+      await receive(email('m3', { bodyText: EMERGENCY }))
+      await importPendingEmails(deps)
+
+      expect(await findSupportCase(await caseOf('m3'))).toMatchObject({ patientEmail: PATIENT })
+      expect(await caseOf('m3')).not.toBe(await caseOf('m2'))
+      expect(await caseOf('m2')).not.toBe(await caseOf('m1'))
+      expect(await urgentItem('m3')).toHaveLength(1)
+      expect(gmail.sent.at(-1)).toMatchObject({
+        to: PATIENT,
+        body: expect.stringContaining('911'),
+      })
+      expect(JSON.stringify(await listCaseMessages(await caseOf('m3')))).not.toContain('Private')
+      expect(JSON.stringify(models.checkSafety.mock.calls.at(-1))).not.toContain('Private')
+    })
+
+    it.each([
+      ['an unreadable forward', () => forward('m1', { bodyText: `Help her. ${EMERGENCY}` })],
+      [
+        'a forward that fails the sender check',
+        () =>
+          forward('m1', {
+            bodyText: forwardOf(PATIENT, EMERGENCY),
+            headers: { 'authentication-results': 'mx.google.com; dmarc=fail header.from=x.com' },
+          }),
+      ],
+    ])('marks %s as urgent for Jason and sends nothing', async (_, build) => {
+      await receive(build())
+
+      await importPendingEmails(deps)
+
+      const [item] = await urgentItem('m1')
+      expect(item.summary).toMatch(/could not be read|unauthenticated sender/)
+      expect(gmail.sent).toEqual([])
+    })
+
+    it("marks a stranger's emergency on a patient's thread as urgent and sends nothing", async () => {
+      await receive(email('m1'))
+      await importPendingEmails(deps)
+      gmail.sent = []
+      await receive(email('m2', { fromAddress: 'other@example.com', bodyText: EMERGENCY }))
+
+      await importPendingEmails(deps)
+
+      expect(await urgentItem('m2')).toHaveLength(1)
+      expect(gmail.sent).toEqual([])
+    })
+
+    it('never writes to the clinic when the check itself keeps failing', async () => {
+      await receive(forward('m1', NOTE))
+      await importPendingEmails(deps)
+      await mailTeamReply(
+        await caseOf('m1'),
+        {
+          at,
+          from: 'Jason',
+          subject: 'Re: this patient',
+          body: 'What is their address?',
+          writtenBy: 'doctor@example.com',
+        },
+        () => deps.mail
+      )
+      gmail.sent = []
+      models.checkSafety.mockRejectedValue(new Error('model timeout'))
+      await receive(forward('m2', NOTE))
+
+      for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) await importPendingEmails(deps)
+
+      expect(await row('m2')).toMatchObject({ status: 'PARKED' })
+      expect(await caseOf('m2')).not.toBe(await caseOf('m1'))
+      expect(gmail.sent).toEqual([])
+    })
+  })
+
   it('does not trust a forward that only claims to come from the clinic', async () => {
     await receive(
       forward('m1', {
@@ -656,7 +777,7 @@ describe('importPendingEmails', () => {
 
     await importPendingEmails(deps)
 
-    expect(models.checkSafety).not.toHaveBeenCalled()
+    expect(models.classifyIntent).not.toHaveBeenCalled()
     expect(gmail.sent).toEqual([])
     expect(await findSupportCase(await caseOf('m1'))).toMatchObject({ patientEmail: CLINIC })
   })

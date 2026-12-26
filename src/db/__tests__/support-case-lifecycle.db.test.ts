@@ -1064,6 +1064,20 @@ describe('recordHandOff', () => {
     expect(await findSupportCase(caseId)).toEqual(recorded.supportCase)
   })
 
+  it('puts the note for Jason after the subject, also when there is none', async () => {
+    const open = { channel: 'EMAIL', patientEmail: 'pat@example.com', submissionId: null } as const
+    await recordHandOff({ open }, { ...handOff, note: 'could not be read' })
+    await recordHandOff(
+      { open },
+      { ...handOff, inbound: { ...inbound, subject: ' ' }, note: 'could not be read' }
+    )
+
+    expect((await allRequests()).map(({ summary }) => summary).sort()).toEqual([
+      '(no subject). could not be read',
+      'My note. could not be read',
+    ])
+  })
+
   it('queues an email the agent could not read without silencing the agent', async () => {
     const opened = await caseIn('OPEN')
     const taken = await caseIn('NEEDS_HUMAN')
