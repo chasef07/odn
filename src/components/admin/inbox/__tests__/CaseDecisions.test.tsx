@@ -217,6 +217,7 @@ describe('deciding a case beside its chart', () => {
       })
     )
 
+    expect(screen.queryByRole('button', { name: 'Deny' })).toBeNull()
     await user.click(screen.getByRole('button', { name: 'Tell patient' }))
     await user.click(screen.getByRole('button', { name: 'Yes, send it' }))
 
@@ -264,6 +265,7 @@ describe('deciding a case beside its chart', () => {
     await user.click(screen.getByRole('button', { name: 'Save and send updated note' }))
     expect(actions.updateChart).toHaveBeenLastCalledWith('look', SEEN, expect.anything(), true)
     expect(router.push).toHaveBeenCalledExactlyOnceWith('/next?after=look')
+    expect(screen.getByRole('status').textContent).toContain('Note sent to the patient.')
   })
 
   it('keeps a failed note email in view and does not move on', async () => {

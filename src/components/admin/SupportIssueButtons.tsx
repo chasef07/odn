@@ -50,18 +50,18 @@ function refundChoice(
   alsoSettles: ChangeRequestKind[],
   closes: string
 ): Choice {
+  const siblings =
+    alsoSettles.length > 0 ? ` Also settles on this order: ${listOf(alsoSettles)}.` : ''
   if (alreadyRefunded) {
     return {
       label: 'Tell patient',
-      explains: `This order is already refunded. Refunds nothing more, and sends the patient the refund email in their thread. ${closes}`,
+      explains: `This order is already refunded. Refunds nothing more, and sends the patient the refund email in their thread.${siblings} ${closes}`,
     }
   }
   const voids = kind === 'refund' ? ', voids the note,' : ''
   return {
     label: 'Refund',
-    explains: `Refunds the payment through Stripe${voids} and sends the patient one email in their thread.${
-      alsoSettles.length > 0 ? ` Also settles on this order: ${listOf(alsoSettles)}.` : ''
-    } ${closes}`,
+    explains: `Refunds the payment through Stripe${voids} and sends the patient one email in their thread.${siblings} ${closes}`,
   }
 }
 
@@ -120,18 +120,18 @@ function denyChoice(
   alsoSettles: ChangeRequestKind[],
   closes: string
 ): Choice {
+  const siblings =
+    alsoSettles.length > 0 ? ` Also settles on this order: ${listOf(alsoSettles)}.` : ''
   if (usesStandardDeny && isManual) {
     return {
       label: 'Deny',
-      explains: `Marks the Manual order denied, with a reason. No refund and no email. ${closes}`,
+      explains: `Marks the Manual order denied, with a reason. No refund and no email.${siblings} ${closes}`,
     }
   }
   if (usesStandardDeny) {
     return {
       label: 'Deny',
-      explains: `Denies the order with a reason, refunds the payment and sends the normal denial email.${
-        alsoSettles.length > 0 ? ` Also settles on this order: ${listOf(alsoSettles)}.` : ''
-      } ${closes}`,
+      explains: `Denies the order with a reason, refunds the payment and sends the normal denial email.${siblings} ${closes}`,
     }
   }
   switch (kind) {
@@ -439,13 +439,15 @@ export function SupportIssueButtons({
             onClick={chooseApprove}
           />
         )}
-        <ChoiceRow
-          choice={deny}
-          icon={<X className="h-4 w-4" />}
-          className="bg-red-600 text-white hover:bg-red-700"
-          disabled={pending}
-          onClick={chooseDeny}
-        />
+        {!alreadyRefunded && (
+          <ChoiceRow
+            choice={deny}
+            icon={<X className="h-4 w-4" />}
+            className="bg-red-600 text-white hover:bg-red-700"
+            disabled={pending}
+            onClick={chooseDeny}
+          />
+        )}
         {canAskForInfo && (
           <ChoiceRow
             choice={maybe}

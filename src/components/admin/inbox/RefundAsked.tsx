@@ -24,8 +24,8 @@ export function RefundAsked({
       role="alert"
       className="rounded-md border border-amber-300 bg-amber-50 p-2 text-sm font-medium"
     >
-      The patient asked for a refund of {whichOrder(refund, orderId)}. Approving sends the note and
-      leaves that refund open.
+      The patient asked for a refund of {whichOrder(refund, orderId)}. Approving leaves that refund
+      open.
       {refund.caseId !== caseId && (
         <>
           {' '}

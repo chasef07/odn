@@ -40,7 +40,13 @@ export function ChartForm({
       () => updateChart(requestId, seen, edits, sending),
       (warning) => {
         if (warning !== null) notify({ text: warning, nextHref: null })
-        else if (!sending) setNote('Chart saved. Nothing was sent to the patient.')
+        else {
+          setNote(
+            sending
+              ? 'Note sent to the patient. The request is still open for you to decide.'
+              : 'Chart saved. Nothing was sent to the patient.'
+          )
+        }
         if (sending && warning === null && nextHref) router.push(nextHref)
         else router.refresh()
       }
