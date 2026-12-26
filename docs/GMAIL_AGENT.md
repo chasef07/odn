@@ -56,9 +56,11 @@ Every minute Cloud Scheduler calls `GET /api/cron/poll-gmail`
      history id is saved from now and nothing earlier is read.
 3. **Import** (`importPendingEmails`), oldest first, at most 10 per poll:
    - The row is claimed (`CLAIMED`, `attempts + 1`) before anything runs.
-   - **Case.** The sender's own case on the same Gmail thread. Otherwise the
-     thread's case, unless Platinum Health wrote on the thread; a case that belongs
-     to someone else goes to Jason and is not answered. Otherwise the sender's newest
+   - **Case.** The newest case on the same Gmail thread, when it is the sender's. When
+     it is someone else's, a sender who already has a case on the thread, or whose
+     email Platinum Health forwarded there, gets their open case, or else their older
+     case on the thread. Anyone else on that thread is a stranger: the email goes to
+     Jason and is not answered. On a thread with no case, the sender's newest
      open email case. Otherwise a new case; when the Gmail thread already holds
      earlier messages, they are copied onto the new case first, so the agent
      sees the history (a patient answering something the team asked is handed to

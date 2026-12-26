@@ -4,7 +4,12 @@ import { createVerifiedUser } from '@/db/auth'
 import { setAgentPause } from '@/db/email-agent-pause'
 import { claimGmailSend, listCaseGmailSends } from '@/db/gmail-sends'
 import { findSupportCase, listCaseChangeRequests, listCaseMessages } from '@/db/support-cases'
-import { closeCase, flagUndelivered, openSupportCase } from '@/db/support-case-lifecycle'
+import {
+  closeCase,
+  flagUndelivered,
+  openSupportCase,
+  transitionCase,
+} from '@/db/support-case-lifecycle'
 import { claimPendingEmails, findSupportEmail } from '@/db/support-email'
 import { listActiveCases } from '@/db/support-inbox'
 import { addDays, type DateOnly, instantOf, todayET } from '@/lib/dates'
@@ -775,6 +780,41 @@ describe('importPendingEmails', () => {
       await importPendingEmails(deps)
 
       expect(await caseOf('m2')).toBe(open.id)
+    })
+
+    it("keeps a later forward with the case Jason holds, not the patient's closed one", async () => {
+      await receive(forward('m1'))
+      await importPendingEmails(deps)
+      expect(await findSupportCase(await caseOf('m1'))).toMatchObject({ status: 'CLOSED' })
+      await receive(forward('m2', { bodyText: forwardOf('other@example.com', 'Hello') }))
+      await importPendingEmails(deps)
+      const held = await openSupportCase({
+        channel: 'EMAIL',
+        patientEmail: PATIENT,
+        submissionId: null,
+        at,
+      })
+      await transitionCase('takeOver', held.id, { at })
+      gmail.sent = []
+      await receive(forward('m3'))
+
+      await importPendingEmails(deps)
+
+      expect(await caseOf('m3')).toBe(held.id)
+      expect(gmail.sent).toEqual([])
+    })
+
+    it('keeps answering a patient whose forward on a shared thread was parked', async () => {
+      await receive(forward('m1', { bodyText: forwardOf('other@example.com', 'Hello') }))
+      await importPendingEmails(deps)
+      gmail.sent = []
+      await receive(forward('m2'))
+
+      await failEveryTry()
+
+      expect(await row('m2')).toMatchObject({ status: 'PARKED' })
+      expect(await findSupportCase(await caseOf('m2'))).toMatchObject({ status: 'WAITING_DOCTOR' })
+      expect(gmail.sent.map(({ to }) => to)).toEqual([PATIENT])
     })
 
     async function failEveryTry() {

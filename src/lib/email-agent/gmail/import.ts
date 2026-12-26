@@ -231,18 +231,12 @@ async function importPatientEmail(
   if (isClinicAddress(row.fromAddress)) {
     return handedOff(await handOffUnanswered(row, clinicReason(row), deps))
   }
-  const ownCaseId = await findSenderThreadCaseId(row.gmailThreadId, row.fromAddress)
-  const threadCaseId = ownCaseId ?? (await findThreadCaseId(row.gmailThreadId))
   if (row.dmarc !== 'pass') {
-    const known = threadCaseId ?? (await findOpenEmailCaseId(row.fromAddress))
+    const known =
+      (await findThreadCaseId(row.gmailThreadId)) ?? (await findOpenEmailCaseId(row.fromAddress))
     return handedOff(await handOff(row, known, unauthenticated(row), deps))
   }
-  const othersClinicThread =
-    ownCaseId === null &&
-    threadCaseId !== null &&
-    hasClinicMail(await deps.gmail.getThread(row.gmailThreadId))
-  const known =
-    (othersClinicThread ? null : threadCaseId) ?? (await findOpenEmailCaseId(row.fromAddress))
+  const { caseId: known } = await findCaseFor(row, deps)
   const caseId = known ?? (await openWithThreadHistory(row, deps))
   const result = await handleCaseMessage(
     caseId,
@@ -381,6 +375,31 @@ function handedOff(found: HandedOff): Imported {
   }
 }
 
+type CaseFor = { caseId: string | null; stranger: boolean }
+
+async function findCaseFor(row: SupportEmailMessage, deps: ImportDeps): Promise<CaseFor> {
+  const latest = await findThreadCaseId(row.gmailThreadId)
+  const owner = latest ? (await findSupportCase(latest))?.patientEmail : null
+  if (latest && owner !== row.fromAddress) {
+    const own = await findSenderThreadCaseId(row.gmailThreadId, row.fromAddress)
+    if (!own && !hasClinicMail(await deps.gmail.getThread(row.gmailThreadId))) {
+      return { caseId: latest, stranger: true }
+    }
+    return { caseId: (await findOpenEmailCaseId(row.fromAddress)) ?? own, stranger: false }
+  }
+  return { caseId: latest ?? (await findOpenEmailCaseId(row.fromAddress)), stranger: false }
+}
+
+async function findCaseToPark(row: SupportEmailMessage, deps: ImportDeps): Promise<CaseFor> {
+  if (row.caseId) return { caseId: row.caseId, stranger: false }
+  try {
+    return await findCaseFor(row, deps)
+  } catch (error) {
+    logger.error(`Finding the case of parked email ${row.gmailMessageId} failed:`, error)
+    return { caseId: null, stranger: true }
+  }
+}
+
 function clinicReason(row: SupportEmailMessage): string {
   return row.dmarc === 'pass' ? FORWARD_UNREADABLE : unauthenticated(row)
 }
@@ -453,21 +472,30 @@ async function handOff(
 }
 
 async function park(row: SupportEmailMessage, reason: string, deps: ImportDeps): Promise<boolean> {
-  const fromClinic = isClinicAddress(row.fromAddress)
-  const ownCaseId = row.caseId ?? (await findSenderThreadCaseId(row.gmailThreadId, row.fromAddress))
-  const othersThread = ownCaseId === null && (await findThreadCaseId(row.gmailThreadId)) !== null
-  const found = fromClinic
-    ? await handOffUnanswered({ ...row, attempts: MAX_ATTEMPTS }, clinicReason(row), deps)
-    : await handOff(row, ownCaseId, reason, deps, othersThread ? 'takeOver' : 'awaitDoctor')
+  if (isClinicAddress(row.fromAddress)) {
+    const last = { ...row, attempts: MAX_ATTEMPTS }
+    await finishParked(row, await handOffUnanswered(last, clinicReason(row), deps), reason)
+    return false
+  }
+  const { caseId, stranger } = await findCaseToPark(row, deps)
+  const found = await handOff(row, caseId, reason, deps, stranger ? 'takeOver' : 'awaitDoctor')
+  await finishParked(row, found, reason)
+  const replyMayBeOut = row.caseMessageId !== null
+  if (replyMayBeOut || stranger) return false
+  return (await acknowledgeHandOff(row, found.caseId, null, deps)).sent
+}
+
+async function finishParked(
+  row: SupportEmailMessage,
+  found: HandedOff,
+  reason: string
+): Promise<void> {
   await finishClaimedEmail(row.id, {
     status: SUPPORT_EMAIL_STATUS.PARKED,
     caseId: found.caseId,
     caseMessageId: found.caseMessageId,
     lastError: reason,
   })
-  const replyMayBeOut = row.caseMessageId !== null
-  if (fromClinic || replyMayBeOut || othersThread) return false
-  return (await acknowledgeHandOff(row, found.caseId, null, deps)).sent
 }
 
 async function openWithThreadHistory(
