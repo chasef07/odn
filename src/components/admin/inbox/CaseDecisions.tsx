@@ -78,6 +78,7 @@ export function CaseDecisions({
           group={group}
           order={group.orderId ? (orders.get(group.orderId) ?? null) : null}
           elsewhere={requests.length - group.requests.length}
+          needsLook={requests.some((request) => request.kind === 'REVIEW')}
           messages={messages}
           panel={panel}
           refunds={refunds}
@@ -93,6 +94,7 @@ function OrderDecisions({
   group: { orderId, requests },
   order,
   elsewhere,
+  needsLook,
   messages,
   panel,
   refunds,
@@ -102,6 +104,7 @@ function OrderDecisions({
   group: OrderGroup
   order: Submission | null
   elsewhere: number
+  needsLook: boolean
   messages: SupportCaseMessage[]
   panel: PatientPanel
   refunds: ChangeRequest[]
@@ -134,6 +137,7 @@ function OrderDecisions({
       seen={seen}
       sameOrder={requests.filter((other) => other !== request).map((other) => other.kind)}
       elsewhere={elsewhere}
+      needsLook={needsLook}
       wroteSince={inbound.filter((message) => message.sentAt > request.createdAt).length}
       nextHref={nextHref(request)}
       actions={actionsFor?.(request)}

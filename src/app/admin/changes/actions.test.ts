@@ -897,6 +897,19 @@ describe('tellPatient', () => {
     expect(m.decide).not.toHaveBeenCalled()
   })
 
+  it('sends nothing while a "Needs a look" item is open, because a team reply would close it', async () => {
+    m.requests.mockResolvedValue([
+      { kind: 'REFUND', status: 'PENDING' },
+      { kind: 'REVIEW', status: 'PENDING' },
+    ])
+
+    expect(await tellPatient('req_1', SEEN, 'Hi')).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('Needs a look'),
+    })
+    expect(m.teamMail).not.toHaveBeenCalled()
+  })
+
   it('sends nothing on an old page or over an unsent decision email, and reports a failed send', async () => {
     expect(await tellPatient('req_1', { ...SEEN, lastInboundId: 'old' }, 'Hi')).toMatchObject({
       ok: false,

@@ -17,5 +17,5 @@ export function refundReasonFor(
 }
 
 export function mentionsRefund(text: string): boolean {
-  return /\brefund/i.test(text)
+  return /refund|money back|reimburs|reembols/i.test(text)
 }

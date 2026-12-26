@@ -28,7 +28,12 @@ import {
   transitionCase,
   type FollowUp,
 } from '@/db/support-case-lifecycle'
-import { findChangeRequest, findSupportCase, listCaseMessages } from '@/db/support-cases'
+import {
+  findChangeRequest,
+  findSupportCase,
+  listCaseChangeRequests,
+  listCaseMessages,
+} from '@/db/support-cases'
 import {
   SubmissionStatus,
   type ChangeRequest,
@@ -291,6 +296,9 @@ export const resolveIssue = adminAction(
   }
 )
 
+const NEEDS_LOOK_FIRST =
+  'Not sent: this case has a "Needs a look" item, and a message without a decision would close it. Decide that item first'
+
 export const tellPatient = adminAction(
   async (admin, requestId: string, seen: SeenOnScreen, text: string): Promise<IssueResult> => {
     const written = textSchema.safeParse(text)
@@ -300,14 +308,18 @@ export const tellPatient = adminAction(
     if (!isUndecided(request.status)) {
       return { ok: false, error: 'Not sent: this request was already decided. Reload the page' }
     }
-    const [order, messages, supportCase] = await Promise.all([
+    const [order, messages, supportCase, requests] = await Promise.all([
       request.submissionId ? findSubmissionById(request.submissionId) : null,
       listCaseMessages(request.caseId),
       findSupportCase(request.caseId),
+      listCaseChangeRequests(request.caseId),
     ])
     const changed = changedSinceSeen(seen, request, order, messages)
     if (changed) return { ok: false, error: changed }
     if (supportCase && holdsDecisionReply(supportCase)) return { ok: false, error: EMAIL_UNSENT }
+    if (requests.some((other) => other.kind === 'REVIEW' && isUndecided(other.status))) {
+      return { ok: false, error: NEEDS_LOOK_FIRST }
+    }
     const sent = await mailTeamReply(request.caseId, {
       at: now(),
       from: TEAM_SENDER,

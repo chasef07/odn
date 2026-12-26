@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChangeRequest, Submission, SupportCaseMessage } from '@/db/types'
@@ -127,6 +127,29 @@ describe('deciding a case beside its chart', () => {
 
     rerender(screenOf([on('dates'), on('refund', { kind: 'REFUND' })]))
     expect(screen.getAllByRole('button', { name: 'Refund' })).toHaveLength(1)
+  })
+
+  it('sends the dates on screen when the chart changes while the refund question is open', async () => {
+    const user = userEvent.setup()
+    render(screenOf([on('dates')]))
+    await user.click(screen.getByText('Add a message to the patient (optional)'))
+    await user.type(screen.getByLabelText('Message with the approval'), 'You get your money back.')
+    await user.click(screen.getByRole('button', { name: 'Approve' }))
+    expect(actions.resolveIssue).not.toHaveBeenCalled()
+
+    fireEvent.change(screen.getByLabelText('Last day off'), { target: { value: '2026-12-30' } })
+    await user.click(screen.getByRole('button', { name: 'Send without refunding' }))
+
+    expect(actions.resolveIssue.mock.calls[0][4]).toMatchObject({
+      noteEdits: { lastDayOff: '2026-12-30' },
+    })
+  })
+
+  it('does not offer a message without a decision while a "Needs a look" item is open', async () => {
+    const user = userEvent.setup()
+    render(screenOf([on('dates'), on('look', { kind: 'REVIEW' })]))
+    await user.click(screen.getByRole('button', { name: 'Maybe' }))
+    expect(screen.getByLabelText(/No answer needed/)).toHaveProperty('disabled', true)
   })
 
   it('sends an optional message with the approval', async () => {

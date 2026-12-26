@@ -48,6 +48,7 @@ export function ChangeRequestCallout({
   note,
   seen,
   sameOrder,
+  needsLook = false,
   elsewhere,
   wroteSince,
   nextHref,
@@ -59,6 +60,7 @@ export function ChangeRequestCallout({
   note: Submission | null
   seen: SeenOnScreen
   sameOrder: ChangeRequestKind[]
+  needsLook?: boolean
   elsewhere: number
   wroteSince: number
   nextHref: string | null
@@ -151,6 +153,7 @@ export function ChangeRequestCallout({
             orderStatus={note?.status ?? null}
             seen={seen}
             sameOrder={sameOrder}
+            needsLook={needsLook}
             elsewhere={elsewhere}
             wroteSince={kind === 'refund' ? wroteSince : 0}
             canRefund={canRefund}

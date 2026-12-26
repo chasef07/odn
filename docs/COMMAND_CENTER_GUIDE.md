@@ -66,7 +66,7 @@ case** link.
   warning repeats its text.
 - **Writing without deciding.** When you write to the patient, choose **Wait for their answer** (the
   request leaves the queue until they reply) or **No answer needed** (the message is sent and the
-  request stays in the queue).
+  request stays in the queue). The second choice is off while the case has a "Needs a look" item, because a message without a decision would close it.
 - **A message that mentions a refund** asks before it is sent when no refund is recorded. Sending it
   refunds nothing.
 

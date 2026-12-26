@@ -190,6 +190,7 @@ export function SupportIssueButtons({
   alreadyRefunded = false,
   refundReason = 'Refund (Customer)',
   refundRecorded = false,
+  needsLook = false,
   orderGuessed = false,
   canAskForInfo,
   askText,
@@ -207,6 +208,7 @@ export function SupportIssueButtons({
   alreadyRefunded?: boolean
   refundReason?: DenialReasonChoice
   refundRecorded?: boolean
+  needsLook?: boolean
   orderGuessed?: boolean
   canAskForInfo: boolean
   askText: string
@@ -221,7 +223,7 @@ export function SupportIssueButtons({
   const [text, setText] = useState('')
   const [extra, setExtra] = useState('')
   const [waits, setWaits] = useState(true)
-  const [promised, setPromised] = useState<(() => void) | null>(null)
+  const [promised, setPromised] = useState<'approve' | 'written' | null>(null)
   const notify = useNotice()
 
   const usesStandardDeny =
@@ -265,9 +267,17 @@ export function SupportIssueButtons({
     )
   }
 
-  function sendWritten(written: string, send: () => void) {
-    if (!refundRecorded && written !== askText && mentionsRefund(written)) setPromised(() => send)
-    else send()
+  function promisesRefund(written: string) {
+    return !refundRecorded && written !== askText && mentionsRefund(written)
+  }
+
+  function sendApproval() {
+    if (noteEdits) run('approve', extra, { noteEdits })
+  }
+
+  function sendWritten() {
+    if (open === 'askInfo' && !waits) tell()
+    else if (open === 'approve' || open === 'askInfo' || open === 'deny') run(open, text)
   }
 
   const refund = canRefund
@@ -332,14 +342,15 @@ export function SupportIssueButtons({
       <div className="flex flex-col gap-2 rounded-md border border-amber-300 bg-amber-50 p-3">
         <p role="alert" className="text-sm font-medium">
           Your message mentions a refund, but no refund is recorded here. Sending this refunds
-          nothing. To refund, go back and choose Refund.
+          nothing.{refund && ' To refund, go back and choose Refund.'}
         </p>
         <div className="flex gap-2">
           <Button
             variant="outline"
             onClick={() => {
               setPromised(null)
-              promised()
+              if (promised === 'approve') sendApproval()
+              else sendWritten()
             }}
           >
             Send without refunding
@@ -434,8 +445,15 @@ export function SupportIssueButtons({
               Wait for their answer
             </label>
             <label className="flex items-center gap-2">
-              <input type="radio" checked={!waits} onChange={() => setWaits(false)} />
-              No answer needed: this request stays here for you to decide
+              <input
+                type="radio"
+                checked={!waits}
+                disabled={needsLook}
+                onChange={() => setWaits(false)}
+              />
+              {needsLook
+                ? 'No answer needed: decide the "Needs a look" item on this case first'
+                : 'No answer needed: this request stays here for you to decide'}
             </label>
           </fieldset>
         )}
@@ -451,9 +469,9 @@ export function SupportIssueButtons({
             disabled={pending || !text.trim()}
             variant={open === 'deny' ? 'destructive' : 'default'}
             onClick={() => {
-              const send = open === 'askInfo' && !waits ? tell : () => run(open, text)
-              if (open === 'deny' && kind === 'refund') send()
-              else sendWritten(text, send)
+              if (!(open === 'deny' && kind === 'refund') && promisesRefund(text)) {
+                setPromised('written')
+              } else sendWritten()
             }}
           >
             {dialog.submit}
@@ -472,7 +490,8 @@ export function SupportIssueButtons({
       return
     }
     if (noteEdits) {
-      sendWritten(extra, () => run('approve', extra, { noteEdits }))
+      if (promisesRefund(extra)) setPromised('approve')
+      else sendApproval()
       return
     }
     if (kind === 'question' || (kind === 'note' && orderStatus === null)) {
@@ -524,11 +543,13 @@ export function SupportIssueButtons({
             onClick={chooseApprove}
           />
         )}
-        {noteEdits && (
+        {noteEdits && !isManual && (
           <li>
             <details>
               <summary className="cursor-pointer text-sm">
-                Add a message to the patient (optional)
+                {extra.trim()
+                  ? 'Your message goes out with Approve'
+                  : 'Add a message to the patient (optional)'}
               </summary>
               <Textarea
                 aria-label="Message with the approval"
