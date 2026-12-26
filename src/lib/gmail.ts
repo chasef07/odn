@@ -75,7 +75,7 @@ export type HistoryResponse = {
   nextPageToken?: string
 }
 
-const IMPORTED_LABELS = ['INBOX', 'SENT']
+const IMPORTED_LABELS = ['INBOX', 'SPAM', 'SENT']
 
 class GmailNotFound extends Error {}
 

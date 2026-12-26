@@ -114,7 +114,7 @@ describe('parseMessage', () => {
 })
 
 describe('addedMessageIds', () => {
-  it('keeps inbox and sent messages and drops drafts and other labels', () => {
+  it('keeps inbox, spam and sent messages and drops drafts and other labels', () => {
     expect(
       addedMessageIds({
         historyId: '9',
@@ -122,6 +122,7 @@ describe('addedMessageIds', () => {
           {
             messagesAdded: [
               { message: { id: 'in', labelIds: ['INBOX', 'UNREAD'] } },
+              { message: { id: 'spam', labelIds: ['SPAM', 'UNREAD'] } },
               { message: { id: 'sent', labelIds: ['SENT'] } },
               { message: { id: 'draft', labelIds: ['DRAFT'] } },
               { message: { id: 'sent-draft', labelIds: ['SENT', 'DRAFT'] } },
@@ -132,7 +133,7 @@ describe('addedMessageIds', () => {
           {},
         ],
       })
-    ).toEqual(['in', 'sent'])
+    ).toEqual(['in', 'spam', 'sent'])
   })
 })
 

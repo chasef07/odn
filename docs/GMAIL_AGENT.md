@@ -14,7 +14,10 @@ Every minute Cloud Scheduler calls `GET /api/cron/poll-gmail`
 (`src/app/api/cron/poll-gmail/route.ts`).
 
 1. **Read.** Gmail `history.list` from the stored history id
-   (`gmail_sync`). Messages added to `INBOX` or `SENT` are fetched; drafts are not.
+   (`gmail_sync`). Messages added to `INBOX`, `SPAM` or `SENT` are fetched; drafts are not.
+   Spam is treated exactly like the inbox, with the same filter. It is read when it
+   arrives, so moving it to the inbox later changes nothing, and spam that arrived
+   before this was released is never read, even if someone moves it.
 2. **Store.** Each message is stored once in `support_email_messages`, keyed by
    Gmail message id, so a retried poll never stores or answers twice
    (`storeGmailEmail` in `src/lib/email-agent/gmail/import.ts`).
@@ -23,6 +26,14 @@ Every minute Cloud Scheduler calls `GET /api/cron/poll-gmail`
    - A message the app itself sent carries the `X-ODN-Send-Key` header and is
      skipped, as is any Gmail id already in `gmail_sends`.
    - Noise is skipped as before (`src/lib/email-noise.ts`).
+   - **Platinum Health forwards.** An email from any `@platinumhealthclinic.com`
+     address with `dmarc=pass` that forwards a patient's email is stored as that
+     patient's own email, so the reply goes to the patient
+     (`src/lib/clinic-forward.ts`). It is read only when the forwarded header has a
+     date and exactly one address, that address is not ours, and nobody wrote a
+     note above it. Anything else from Platinum Health opens its own case for Jason
+     with the full text, and nothing is sent. The sender check covers Platinum
+     Health, not the patient's original email, which a forward does not carry.
    - The quoted thread under "On ... wrote:" is cut from the body.
    - Google's `Authentication-Results` header is read for DMARC: `dmarc` is
      `pass` only when `mx.google.com` reports `dmarc=pass` for the From domain.
