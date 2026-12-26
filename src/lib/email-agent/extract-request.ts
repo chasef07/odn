@@ -126,7 +126,7 @@ const daysSchema = z.object({
     'The first day the patient wants the note to excuse, as YYYY-MM-DD, including a first day their employer or school says the note must cover. null when they give no first day.'
   ),
   lastDay: text(
-    'The last day the patient wants the note to excuse, as YYYY-MM-DD, including a last day their employer or school says the note must cover. A return date is the day they are back at work or school, so the last day is the day before it. null when they give no last day.'
+    'The last day the patient wants the note to excuse, as YYYY-MM-DD, including a last day their employer or school says the note must cover. If they name a last day in any of their messages, use that day, even when they also give a later return date. Only when they give a return date and never a last day, the last day is the day before the return date. null when they give no last day.'
   ),
 })
 
