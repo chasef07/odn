@@ -42,7 +42,7 @@ flowchart TB
       direction LR
       pages["App Router pages<br/>intake steps, /es, /payment,<br/>/verify, /admin"]
       actions["Admin server actions<br/>src/app/admin/_actions<br/>each one built with adminAction"]
-      lookup["Public server action<br/>lookupMedicalRecord in<br/>src/app/verify/actions.ts"]
+      lookup["Public server action<br/>lookupMedicalRecord in<br/>src/app/(site)/verify/actions.ts"]
       routes["API routes in src/app/api<br/>create-payment-intent,<br/>verify-payment, auth, cron"]
       webhooks["Webhooks in src/app/api/webhooks<br/>stripe-prod3, resend, telnyx"]
     end
@@ -103,7 +103,7 @@ flowchart TB
 
 These are the boundaries an engineer has to respect.
 
-- **Pages and actions.** Each intake step is a page under `src/app`, and the Spanish pages live under `src/app/es/(flow)`. Admin pages call server actions in `src/app/admin/_actions` and `src/app/admin/support/_actions`. Every action is built with `adminAction` from `src/lib/admin-session.ts`, which redirects to `/admin/login` when there is no session.
+- **Pages and actions.** Each intake step is a page under `src/app/(site)`, and the Spanish pages live under `src/app/(site)/es/(flow)`. `src/app/(site)` and `src/app/admin` have separate root layouts, and only the public one loads Google Tag Manager. Admin pages call server actions in `src/app/admin/_actions` and `src/app/admin/support/_actions`. Every action is built with `adminAction` from `src/lib/admin-session.ts`, which redirects to `/admin/login` when there is no session.
 - **Config.** `src/lib/env.ts` parses every server variable with zod, and `src/lib/public-env.ts` parses the `NEXT_PUBLIC_*` ones. `src/instrumentation.ts` runs the check at startup, so the server exits and names each missing or invalid variable.
 - **SDK clients.** Stripe, Resend, and better-auth each have one owner module in `src/lib`, which builds the client the first time a function needs it. Telnyx is called over HTTP from `src/lib/telnyx.ts`.
 - **Database.** `src/db` is the only code that talks to Postgres. Callers import named functions from table modules such as `src/db/submissions.ts`, and types from `src/db/types.ts`. Nothing outside `src/db` imports `pg` or the SQL kernel. `src/db/pool.ts` holds one pool of five connections and sends each query as one statement.
@@ -173,13 +173,13 @@ stateDiagram-v2
 This is one paid request, from the first form to the PDF in the patient's inbox.
 
 1. **Intake.** The patient walks the pages in `INTAKE_STEPS` in `src/lib/intake.ts`, from `/get-started` to `/review`. The same table drives the progress bar and the back links. `/guardian-info` shows only for a note about someone else, and `/symptoms` is skipped for some absence reasons. Each page checks its fields with its step schema in `src/lib/validation-schemas.ts`, and `src/lib/form-storage.ts` keeps the draft in the browser's local storage.
-2. **Checkout.** `/review` leads to `/approved` and then to `/payment`. `src/app/payment/page.tsx` posts the draft to `src/app/api/create-payment-intent/route.ts`. That route runs `parseIntake`, which uses the same schemas as the pages. A draft that cannot be stored gets a 400. A failure of an `always` rule in `src/lib/intake-rules.ts`, such as an under-18 patient, blocks checkout. A failure of a `flag` rule, such as `state_unsupported`, blocks checkout only when `INTAKE_VALIDATION_ENFORCED=true`. Otherwise the route logs it and goes on. The route then saves the draft with `createTemporarySubmission` and creates the Stripe payment intent, with the draft's id in the intent's metadata.
+2. **Checkout.** `/review` leads to `/approved` and then to `/payment`. `src/app/(site)/payment/page.tsx` posts the draft to `src/app/api/create-payment-intent/route.ts`. That route runs `parseIntake`, which uses the same schemas as the pages. A draft that cannot be stored gets a 400. A failure of an `always` rule in `src/lib/intake-rules.ts`, such as an under-18 patient, blocks checkout. A failure of a `flag` rule, such as `state_unsupported`, blocks checkout only when `INTAKE_VALIDATION_ENFORCED=true`. Otherwise the route logs it and goes on. The route then saves the draft with `createTemporarySubmission` and creates the Stripe payment intent, with the draft's id in the intent's metadata.
 3. **Payment.** The browser confirms the card with Stripe Elements. `/payment/success` reads the result from `src/app/api/verify-payment/route.ts` for conversion tracking.
 4. **Webhook.** Stripe calls `src/app/api/webhooks/stripe-prod3/route.ts` with `payment_intent.succeeded`. The route checks the signature, finds the draft by payment intent or by the metadata id, parses it again, and calls `insertSubmission`. A clean draft becomes `PENDING_REVIEW`. A draft that fails a rule becomes `MAYBE` with the reasons in its internal note. A repeated delivery finds the existing submission and returns 200. The route returns a 500, so that Stripe retries, when the draft is missing, cannot be stored, or fails to insert, and on any unexpected error. The route then sends the payment confirmation email and, to an opted-in phone, an SMS.
 5. **Review.** A doctor opens `/admin/review`, which loads the queue through `getSubmissionsForReview` in `src/app/admin/_actions/queues.ts`.
 6. **Note PDF.** `approveSubmission` in `src/app/admin/_actions/approve.ts` creates a note verification with a medical record number and a slug. It renders the PDF with `generateDoctorNotePDF` from `src/lib/pdf/generate-pdf.tsx` and moves the submission to `APPROVED`. If another doctor changed the submission first, the update matches no row and the action revokes the new verification.
 7. **Email.** `sendApprovalEmail` in `src/lib/email.ts` sends the PDF and the verification link through Resend. The action then records the send time and texts an opted-in patient. If the email fails, the approval stays and the doctor sees a warning.
-8. **Afterwards.** Every hour, `src/app/api/cron/send-note-follow-ups/route.ts` sends the follow-up emails that are due, and `src/app/api/cron/cleanup-temp-submissions/route.ts` deletes expired drafts. Anyone with the note can open its page at `/verify/[slug]`, served by `src/app/verify/[slug]/page.tsx`.
+8. **Afterwards.** Every hour, `src/app/api/cron/send-note-follow-ups/route.ts` sends the follow-up emails that are due, and `src/app/api/cron/cleanup-temp-submissions/route.ts` deletes expired drafts. Anyone with the note can open its page at `/verify/[slug]`, served by `src/app/(site)/verify/[slug]/page.tsx`.
 
 ## Guardrails for agents
 

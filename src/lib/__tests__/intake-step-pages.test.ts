@@ -6,7 +6,7 @@ describe('intake step pages', () => {
   it.each(INTAKE_STEPS.map((step) => step.route))(
     '%s leaves every rule to its step schema',
     (route) => {
-      const file = `src/app${route}/page.tsx`
+      const file = `src/app/(site)${route}/page.tsx`
       const setErrorLines = readFileSync(file, 'utf8')
         .split('\n')
         .flatMap((line, index) => (line.includes('setError') ? [`${file}:${index + 1}`] : []))
