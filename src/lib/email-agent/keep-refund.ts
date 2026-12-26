@@ -206,7 +206,7 @@ export async function keepRefund(
 
 function asksRefund(email: InboundEmail, decided: Settled, details: RequestDetails): boolean {
   const { refundRequest, refundReason } = details
-  if (declinesRefund(email) || refundRequest === 'not_asking') return false
+  if (declinesRefund(email, details) || refundRequest === 'not_asking') return false
   if (wantsRefund(details)) return true
   if (refundRequest === null && surelyRefund(decided)) return true
   const chargedTwice = refundReason === 'duplicate_charge' && details.newestAsksRefund !== false
@@ -226,7 +226,7 @@ function wantsRefundOtherwise(email: InboundEmail, details: RequestDetails): boo
   return (
     details.refundRequest === 'not_asking' &&
     (details.newestAsksRefund === true || mentionedRefundBefore(email)) &&
-    !declinesRefund(email) &&
+    !declinesRefund(email, details) &&
     !helpTaken &&
     (email.requests ?? []).length === 0 &&
     !WHY_REFUND.some((id) => hasSent(email, id))
@@ -269,7 +269,7 @@ async function settle(
   const handled = refundHandled(email, decided)
   if (handled && !hasOtherOrder(email, submissionId)) return decided
   if (!asksRefund(email, decided, details)) {
-    if (item && declinesRefund(email)) {
+    if (item && declinesRefund(email, details)) {
       return { ...decided, queue: noted(item, REFUND_WITHDRAWN_NOTE) }
     }
     const refused = reply !== null && REFUSALS.includes(reply.templateId)
@@ -285,6 +285,7 @@ async function settle(
     return { ...decided, queue: noted(item, REFUND_ASKED_NOTE) }
   }
   const orderUnclear = reply !== null && WHICH_ORDER.includes(reply.templateId)
+  let orderDone = handled
   if (!handled && !orderUnclear && ordersWaiting(email).length === 0) {
     const refund = await refundAtOnce(email, details, deps).catch((error) =>
       failed('Queueing a refund request', error)
@@ -296,10 +297,10 @@ async function settle(
         : refund.queue
       return withRefund(decided, details, refund, queue)
     }
-    const done = refund?.reply && REFUND_DONE.includes(refund.reply.templateId)
-    if (done && !hasOtherOrder(email, refund.submissionId)) return decided
+    orderDone = refund?.reply != null && REFUND_DONE.includes(refund.reply.templateId)
+    if (orderDone && !hasOtherOrder(email, refund?.submissionId)) return decided
   }
-  const review = { ...asReview(REFUND_ASKED_REASON), ...(handled && { submissionId: null }) }
+  const review = { ...asReview(REFUND_ASKED_REASON), ...(orderDone && { submissionId: null }) }
   return {
     ...decided,
     reply: reply && REFUND_DONE.includes(reply.templateId) ? null : reply,

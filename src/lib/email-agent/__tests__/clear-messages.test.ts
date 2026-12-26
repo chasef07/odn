@@ -1070,6 +1070,16 @@ describe('a refund the patient asks for is never lost', () => {
     it.each<[string, Partial<Given>]>([
       ['the other order waits on another case', { openRequests: waitsOnOther }],
       [
+        'the newest order was refunded and the tag is about something else',
+        {
+          orders: [
+            order({ stripeRefundId: 're_1', createdAt: instantOf(at('2026-12-06T15:00:00.000Z')) }),
+            older,
+          ],
+          tag: 'general_question',
+        },
+      ],
+      [
         'the newest order was refunded',
         {
           orders: [
@@ -1097,6 +1107,7 @@ describe('a refund the patient asks for is never lost', () => {
   it.each([
     "I can't request a refund on your website. Please cancel my order.",
     "I don't want a refund as store credit, I want my money.",
+    "I didn't ask for a refund before. Please cancel my order now.",
     "I don't need a refund for the first one, just for the second one.",
   ])('does not take "%s" for a patient who wants none', async (body) => {
     const details = { ...ASKS, refundReason: 'no_longer_needed' as const }
@@ -1124,6 +1135,20 @@ describe('a refund the patient asks for is never lost', () => {
       ],
     })
     expect(outcome.queue?.kind).toBe('REFUND')
+  })
+
+  it('notes that no refund is wanted for this order', async () => {
+    const outcome = await run({
+      tag: 'dates_wrong',
+      body: "I'm not asking for a refund for this order, just make it December 2 to 4.",
+      details: {
+        refundRequest: 'not_asking',
+        newestAsksRefund: false,
+        firstDay: day('2026-12-02'),
+        lastDay: day('2026-12-04'),
+      },
+    })
+    expect(outcome.queue?.summary).toContain('do not want a refund')
   })
 
   it('adds no refund when the patient only asks not to void the note', async () => {
