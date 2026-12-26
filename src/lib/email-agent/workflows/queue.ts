@@ -2,11 +2,11 @@ import type { EmailAgentSubmission } from '@/db/email-agent'
 import { refundState } from '@/db/submission-lifecycle'
 import { SubmissionStatus } from '@/db/types'
 import { isDeepStrictEqual } from 'node:util'
-import { dateOnlyFromUtcDate, inclusiveDayCount, type DateOnly } from '@/lib/dates'
+import { dateOnlyFromUtcDate, formatDateOnly, inclusiveDayCount, type DateOnly } from '@/lib/dates'
 import type { IntentTag } from '@/lib/email-agent/classify'
 import { maybeOnlyUpdatesPatient } from '@/lib/maybe-reasons'
 import type { NoteStatusExtraction } from '../extract'
-import { squash, type RequestDetails } from '../extract-request'
+import { squash, type RefundReason, type RequestDetails } from '../extract-request'
 import { refundReasonLabel } from '../labels'
 import { renderTemplate, type TemplateId } from '../templates'
 import type {
@@ -17,7 +17,8 @@ import type {
   WorkflowDeps,
   WorkflowResult,
 } from '../types'
-import { repeatMaybeQuestion, toJason, verifySender } from './note-status'
+import { hasSent } from '../communicate'
+import { answerWhileReviewing, repeatMaybeQuestion, toJason, verifySender } from './note-status'
 
 export const QUEUE_TAGS = [
   'extension',
@@ -43,6 +44,7 @@ export const QUEUE_ASKS = [
   'ask_refund_reason',
   'employer_feedback',
   'school_feedback',
+  'offer_note_help',
   'refund_confirm_void',
   'ask_employer_change',
   'ask_form_pdf',
@@ -57,6 +59,7 @@ type QueuedId =
   | 'queued_refund'
   | 'queued_refund_duplicate'
   | 'queued_maybe_reply'
+  | 'queued_maybe_over_limit'
   | 'queued_form'
   | 'queued_review'
   | 'queued_while_reviewing'
@@ -81,46 +84,33 @@ export async function runQueueRequest(
 ): Promise<WorkflowResult> {
   const verification = await verifySender(email, identity, deps, tag)
   if (!verification.verified) return verification.result
-  const answered = await maybeAnswer(tag, email, details, deps)
-  const reasoned = await refundReasonStated(tag, email, verification.submission, answered, deps)
-  return {
-    ...runQueueRequestFor(tag, email, verification.submission, reasoned),
-    submissionId: verification.submission.id,
+  const { submission } = verification
+  const answered = withDeclinedRefund(email, await maybeAnswer(tag, email, details, deps))
+  if (asksWhereItIs(tag, submission, answered)) {
+    return { ...(await answerWhileReviewing(email, submission, deps)), submissionId: submission.id }
   }
+  return { ...runQueueRequestFor(tag, email, submission, answered), submissionId: submission.id }
 }
 
-export const STATES_REASON_THRESHOLD = 0.5
+function withDeclinedRefund(email: InboundEmail, details: RequestDetails): RequestDetails {
+  const declines = DECLINES_REFUND.test(email.bodyText)
+  const alsoAsks = ASKS_REFUND.test(email.bodyText.replace(DECLINES_REFUND, ''))
+  return declines && !alsoAsks ? { ...details, refundRequest: 'not_asking' } : details
+}
 
-const DENIAL_REFUND_REASONS: readonly RequestDetails['refundReason'][] = [
-  'denied_wants_changes',
-  'denied_wants_money_back',
-]
-
-async function refundReasonStated(
+function asksWhereItIs(
   tag: QueueTag,
-  email: InboundEmail,
   submission: EmailAgentSubmission,
-  details: RequestDetails,
-  deps: WorkflowDeps
-): Promise<RequestDetails> {
-  if (tag !== 'refund') return details
-  const stated = details.refundReason
-  if (submission.status === SubmissionStatus.DENIED) {
-    if (DENIAL_REFUND_REASONS.includes(stated)) return details
-    if (stated === null) return { ...details, refundReason: 'denied_wants_money_back' }
-  }
-  if (stated !== null && timesSent(email, 'ask_refund_reason') > 0) return details
-  if ((await deps.statesRefundReason(email)) >= STATES_REASON_THRESHOLD) {
-    return { ...details, refundReason: stated ?? 'other' }
-  }
-  if (reasonInThread(email, submission)) return { ...details, refundReason: stated ?? 'other' }
-  return { ...details, refundReason: null }
-}
-
-function reasonInThread(email: InboundEmail, submission: EmailAgentSubmission): boolean {
+  details: RequestDetails
+): boolean {
   return (
-    submission.status === SubmissionStatus.MAYBE ||
-    (email.history ?? []).some((message) => message.from === 'team')
+    tag === 'employer_declined' &&
+    underReview(submission) &&
+    !wantsRefund(details) &&
+    details.employerFeedback === null &&
+    details.requestedChange === null &&
+    details.firstDay === null &&
+    details.lastDay === null
   )
 }
 
@@ -136,9 +126,12 @@ async function maybeAnswer(
   if ((await deps.emptyReply(email)) >= EMPTY_REPLY_THRESHOLD) {
     return { ...details, maybeAnswerSummary: null }
   }
-  if (details.maybeAnswerSummary !== null) return details
+  return { ...details, maybeAnswerSummary: details.maybeAnswerSummary ?? quotedAnswer(email) }
+}
+
+function quotedAnswer(email: InboundEmail): string | null {
   const words = patientWordsSinceUs(email).slice(0, MAX_ANSWER_QUOTE)
-  return words === '' ? details : { ...details, maybeAnswerSummary: `Patient replied: ${words}` }
+  return words === '' ? null : `Patient replied: ${words}`
 }
 
 function patientWordsSinceUs(email: InboundEmail): string {
@@ -167,13 +160,13 @@ export function runWhileReviewing(
   details: RequestDetails
 ): WorkflowResult {
   const request = { tag: 'dates_wrong' as const, email, submission, details }
-  const { firstDay, lastDay } = details
   const reason = 'patient asked for a change while the doctor is still reviewing the request'
-  if (firstDay !== null && lastDay !== null && inOrder(firstDay, lastDay)) {
+  const days = newDays(request)
+  if (days) {
     return queue(request, 'queued_while_reviewing', {
       kind: 'DATES',
-      proposed: { firstDay, lastDay },
-      summary: `Change the dates to ${firstDay} through ${lastDay} (still under review)`,
+      proposed: { firstDay: days.first, lastDay: days.last },
+      summary: `Change the dates ${daysChange(noteDays(submission), days)} (still under review)`,
       reason,
     })
   }
@@ -192,7 +185,7 @@ export function runQueueRequestFor(
   details: RequestDetails
 ): WorkflowResult {
   const request = { tag, email, submission, details }
-  const result = runTag(request)
+  const result = alsoRefund(request, runTag(request))
   return statusFollowUp(request, result) ?? result
 }
 
@@ -220,9 +213,11 @@ function runTag(request: Request): WorkflowResult {
 function extension(request: Request): WorkflowResult {
   const notApproved = requireStatus(request, SubmissionStatus.APPROVED)
   if (notApproved) return notApproved
-  const { extensionReason, symptomsContinue, firstDay, lastDay } = request.details
+  const { symptomsContinue, firstDay, lastDay } = request.details
+  const extensionReason =
+    request.details.extensionReason ?? (symptomsContinue ? 'symptoms continue' : null)
   const current = noteDays(request.submission)
-  const dayToChange = impliedDay(firstDay, lastDay, current) ?? request.details.dayToChange
+  const dayToChange = extensionDay(firstDay, lastDay, current, request.details.dayToChange)
 
   if (extensionReason === null) return ask(request, 'ask_extension_reason')
   if (symptomsContinue === null) return ask(request, 'ask_symptoms_continue')
@@ -252,32 +247,82 @@ function extension(request: Request): WorkflowResult {
       ...(needsFirst && { firstDay }),
       ...(needsLast && { lastDay }),
     },
-    summary: `Extend the note: ${[needsFirst && `first day ${firstDay}`, needsLast && `last day ${lastDay}`].filter(Boolean).join(', ')}`,
+    summary: `Extend the note ${daysChange(current, {
+      first: (needsFirst ? firstDay : null) ?? current.first,
+      last: (needsLast ? lastDay : null) ?? current.last,
+    })}`,
     reason: 'patient asked to extend the note',
   })
 }
 
 function datesWrong(request: Request): WorkflowResult {
+  const { firstDay, lastDay, dateChange, dayToChange, requestedChange } = request.details
+  const namesNoDays = firstDay === null && lastDay === null
+  if (namesNoDays && dateChange === null && dayToChange === null && requestedChange !== null) {
+    return review(request, 'patient asks for a change that is not about the excused days')
+  }
   return dates(request, 'patient says the dates on the note are wrong', {})
+}
+
+function stillSick({ extensionReason, symptomsContinue }: RequestDetails): boolean {
+  return extensionReason !== null || symptomsContinue === true
+}
+
+function askForMoreDays(request: Request): WorkflowResult {
+  const details = {
+    ...request.details,
+    dayToChange: 'last' as const,
+    firstDay: null,
+    lastDay: null,
+  }
+  return extension({ ...request, details })
 }
 
 function dates(request: Request, reason: string, extra: Record<string, unknown>): WorkflowResult {
   const notApproved = requireStatus(request, SubmissionStatus.APPROVED)
   if (notApproved) return notApproved
+  const days = newDays(request)
+  if (days === null) return ask(request, 'ask_correct_dates')
   const { firstDay, lastDay } = request.details
+  const named = firstDay === null ? 'last' : lastDay === null ? 'first' : null
   const current = noteDays(request.submission)
-  if (firstDay === current.first && lastDay === current.last) {
-    return review(request, 'patient gave the dates the note already has')
-  }
-  if (firstDay === null || lastDay === null || !inOrder(firstDay, lastDay)) {
-    return ask(request, 'ask_correct_dates')
+  if (days.first === current.first && days.last === current.last) {
+    if (stillSick(request.details)) return askForMoreDays(request)
+    return named === null
+      ? reply('already_covered', {
+          firstDay: formatDateOnly(current.first),
+          lastDay: formatDateOnly(current.last),
+        })
+      : ask(request, 'ask_correct_dates')
   }
   return queue(request, 'queued_dates', {
     kind: 'DATES',
-    proposed: { firstDay, lastDay, ...extra },
-    summary: `Change the dates to ${firstDay} through ${lastDay}`,
+    proposed: { firstDay: days.first, lastDay: days.last, ...extra },
+    summary: `Change the dates ${daysChange(current, days)}${named ? `; patient named only the ${named} day` : ''}`,
     reason,
   })
+}
+
+function newDays({ submission, details }: Request): NoteDays | null {
+  const { firstDay, lastDay } = details
+  if (firstDay === null && lastDay === null) return null
+  const current = noteDays(submission)
+  const days = { first: firstDay ?? current.first, last: lastDay ?? current.last }
+  return inOrder(days.first, days.last) ? days : null
+}
+
+function daysChange(from: NoteDays, to: NoteDays): string {
+  const before = inclusiveDayCount(from.first, from.last)
+  const after = inclusiveDayCount(to.first, to.last)
+  const difference =
+    after === before
+      ? ''
+      : `, ${dayCount(Math.abs(after - before))} ${after > before ? 'longer' : 'shorter'}`
+  return `from ${from.first} through ${from.last} (${dayCount(before)}) to ${to.first} through ${to.last} (${dayCount(after)})${difference}`
+}
+
+function dayCount(days: number): string {
+  return `${days} ${days === 1 ? 'day' : 'days'}`
 }
 
 function diagnosisChange(request: Request): WorkflowResult {
@@ -300,11 +345,25 @@ function diagnosisChange(request: Request): WorkflowResult {
   })
 }
 
+export function wantsRefund({ refundRequest, newestAsksRefund }: RequestDetails): boolean {
+  if (newestAsksRefund === false) return false
+  return refundRequest === 'asks' || refundRequest === 'insists'
+}
+
 function refund(request: Request): WorkflowResult {
+  const { refundRequest, refundDetails } = request.details
+  if (refundRequest === 'not_asking') {
+    const step = declinedNextStep(request)
+    if (step !== null && helpOffered(request.email)) return employerDeclined(request)
+    if (step === 'change_dates' && request.submission.status === SubmissionStatus.APPROVED) {
+      return dates(request, 'patient keeps the note and asks for other dates', {})
+    }
+    return notAskingForRefund(request)
+  }
   if (refundState(request.submission.stripeRefundId) !== 'none') {
     return reply('refund_already_started')
   }
-  const { refundReason, refundDetails } = request.details
+  const refundReason = refundReasonOf(request)
   if (refundReason === null) return ask(request, 'ask_refund_reason')
   if (refundReason === 'duplicate_charge') {
     return queue(request, 'queued_refund_duplicate', {
@@ -314,53 +373,92 @@ function refund(request: Request): WorkflowResult {
       reason: 'duplicate charge: check the payments before refunding anything',
     })
   }
+  if (
+    refundReason === 'not_accepted' &&
+    request.submission.status === SubmissionStatus.APPROVED &&
+    refundRequest !== 'insists'
+  ) {
+    const offered = helpOffered(request.email)
+    if (!offered && timesSent(request.email, 'ask_refund_reason') === 0) return offerHelp(request)
+    const answersFeedback =
+      offered && !wantsRefund(request.details) && request.details.employerFeedback
+    if (declinedNextStep(request) !== null || answersFeedback) return employerDeclined(request)
+  }
+  return queueRefund(request, refundReason, refundDetails)
+}
+
+function queueRefund(
+  request: Request,
+  reason: RefundReason,
+  details: string | null
+): WorkflowResult {
   return queue(request, 'queued_refund', {
     kind: 'REFUND',
-    proposed: { reason: refundReason, details: refundDetails },
-    summary: `Refund request: ${refundReasonLabel(refundReason)}`,
+    proposed: { reason, details },
+    summary: `Refund request: ${refundReasonLabel(reason)}`,
     reason: 'patient asked for a refund',
   })
+}
+
+function refundReasonOf({ email, submission, details }: Request): RefundReason | null {
+  const stated = details.refundReason ?? (details.refundDetails === null ? null : 'other')
+  if (stated !== null) return stated
+  if (submission.status === SubmissionStatus.DENIED) return 'denied_wants_money_back'
+  const needsNoReason =
+    details.refundRequest === 'insists' ||
+    submission.status === SubmissionStatus.MAYBE ||
+    timesSent(email, 'ask_refund_reason') > 0 ||
+    teamWrote(email)
+  return needsNoReason ? 'other' : null
+}
+
+function teamWrote(email: InboundEmail): boolean {
+  return (email.history ?? []).some((message) => message.from === 'team')
+}
+
+function notAskingForRefund(request: Request): WorkflowResult {
+  const answer = request.details.maybeAnswerSummary ?? quotedAnswer(request.email)
+  if (request.submission.status === SubmissionStatus.MAYBE && answer !== null) {
+    return queueMaybeAnswer(request, answer)
+  }
+  return review(request, 'patient mentions a refund but is not asking for one')
 }
 
 function maybeReply(request: Request): WorkflowResult {
   const notMaybe = requireStatus(request, SubmissionStatus.MAYBE)
   if (notMaybe) return notMaybe
-  if (asksForRefund(request.email.bodyText)) {
-    return refund({
-      ...request,
-      details: { ...request.details, refundReason: request.details.refundReason ?? 'other' },
-    })
-  }
+  if (wantsRefund(request.details)) return refund(request)
   const summary = request.details.maybeAnswerSummary
   if (summary === null) return repeatMaybeQuestion(request.submission)
-  return queue(request, 'queued_maybe_reply', {
-    kind: 'MAYBE_REPLY',
-    proposed: { summary },
+  return queueMaybeAnswer(request, summary)
+}
+
+function queueMaybeAnswer(request: Request, summary: string): WorkflowResult {
+  const { firstDay, lastDay } = request.details
+  const item = {
+    kind: 'MAYBE_REPLY' as const,
+    proposed: { summary, ...(firstDay && { firstDay }), ...(lastDay && { lastDay }) },
     summary,
     reason: "patient answered the doctor's question",
-  })
+  }
+  const limit = request.submission.maybeApprovedDays
+  const bothDays = firstDay !== null && lastDay !== null && inOrder(firstDay, lastDay)
+  const asked = bothDays ? inclusiveDayCount(firstDay, lastDay) : 0
+  if (limit === null || asked <= limit) return queue(request, 'queued_maybe_reply', item)
+  return queue(
+    request,
+    'queued_maybe_over_limit',
+    { ...item, summary: `${summary} (${dayCount(asked)}, the limit is ${limit})` },
+    { limit: dayCount(limit), asked: dayCount(asked) }
+  )
 }
 
 const MAX_ANSWER_QUOTE = 2000
 
 export const ASKS_REFUND = /\b(refund|money back|reimburse)/i
 
-const WANTS_REFUND = /\b(refund|money back)\b/i
-
 const DECLINES_REFUND =
-  /\b(no|don'?t|do not|never)\s+(want|need)?\s*(a|the|my)?\s*(refund|money back)\b|\bno refund\b/i
-
-const CONFIRMS = /\b(yes|yeah|yep|ok(ay)?|sure|confirm(ed)?|go ahead|proceed|that'?s fine)\b/i
-
-const DECLINES = /\b(no(?! problem)|nope|keep|don'?t|do not|never ?mind|cancel|wait)\b/i
-
-function asksForRefund(text: string): boolean {
-  return WANTS_REFUND.test(text) && !DECLINES_REFUND.test(text)
-}
-
-function confirms(text: string): boolean {
-  return CONFIRMS.test(text) && !DECLINES.test(text)
-}
+  /(?:\bnot|n['’]?t|\bnever|\bno longer)\s+(?:ask|want|need|request|look)(?:ing)?(?:\s+for)?(?:\s+(?:a|an|the|my|any))?\s+(?:refund|money back)\b|\bno\s+(?:quiero|necesito|pido|estoy pidiendo)\s+(?:(?:un|el|mi|ning[uú]n)\s+)?reembolso\b/i
 
 const STATES_CONDITION =
   /\b(diagnos[ie]s|condition|reason for (my|the) absence|why i was (absent|out))\b/i
@@ -370,45 +468,90 @@ function patientSaid(email: InboundEmail, words: RegExp): boolean {
   return [...earlier, email.bodyText].some((text) => words.test(text))
 }
 
-function notAcceptedRefund(
-  request: Request,
-  feedback: 'employer_feedback' | 'school_feedback'
-): WorkflowResult {
-  if (request.details.employerFeedback === null && timesSent(request.email, feedback) === 0) {
-    return ask(request, feedback)
+const HELP_OFFERS = [
+  'employer_feedback',
+  'school_feedback',
+  'offer_note_help',
+  'refund_confirm_void',
+] as const satisfies readonly TemplateId[]
+
+function helpOffered(email: InboundEmail): boolean {
+  return HELP_OFFERS.some((id) => hasSent(email, id)) || teamWrote(email)
+}
+
+function feedbackQuestion({ submission }: Request): 'school_feedback' | 'employer_feedback' {
+  return submission.notePurpose === 'school' ? 'school_feedback' : 'employer_feedback'
+}
+
+function offerHelp(request: Request): WorkflowResult {
+  return reply(
+    request.details.employerFeedback === null ? feedbackQuestion(request) : 'offer_note_help'
+  )
+}
+
+function changeAsked({ requestedChange }: RequestDetails): string | null {
+  return requestedChange !== null && ASKS_REFUND.test(requestedChange) ? null : requestedChange
+}
+
+type ChangeStep = Exclude<RequestDetails['employerNextStep'], 'refund' | null>
+
+function declinedNextStep(request: Request): ChangeStep | null {
+  const { details, email } = request
+  const { firstDay, lastDay, employerNextStep } = details
+  const current = noteDays(request.submission)
+  const namesNewDays =
+    (firstDay !== null && firstDay !== current.first) ||
+    (lastDay !== null && lastDay !== current.last)
+  const repeatsNoteDays = firstDay === current.first && lastDay === current.last
+  const unsupported =
+    employerNextStep === 'refund' ||
+    (employerNextStep === 'change_dates' && repeatsNoteDays) ||
+    (employerNextStep === 'other_change' &&
+      details.requestedChange !== null &&
+      changeAsked(details) === null) ||
+    (employerNextStep === 'add_diagnosis' && !patientSaid(email, STATES_CONDITION))
+  if (employerNextStep !== null && employerNextStep !== 'refund' && !unsupported) {
+    return employerNextStep
   }
-  if (timesSent(request.email, 'refund_confirm_void') === 0) {
-    return ask(request, 'refund_confirm_void')
-  }
-  if (!confirms(request.email.bodyText)) return toJason('refund not confirmed')
-  return refund({
-    ...request,
-    details: {
-      ...request.details,
-      refundReason: 'not_accepted',
-      refundDetails: request.details.employerFeedback ?? request.details.refundDetails,
-    },
-  })
+  const bothDays = firstDay !== null && lastDay !== null
+  if (namesNewDays && bothDays && !wantsRefund(details)) return 'change_dates'
+  return changeAsked(details) === null ? null : 'other_change'
+}
+
+export function mentionsRefund(email: InboundEmail): boolean {
+  return ASKS_REFUND.test(email.bodyText.replace(DECLINES_REFUND, ''))
+}
+
+function alsoRefund({ email, details }: Request, result: WorkflowResult): WorkflowResult {
+  const { queue: item } = result
+  if (!item || item.kind === 'REFUND' || item.proposed.reason === 'duplicate_charge') return result
+  if (!wantsRefund(details) && !mentionsRefund(email)) return result
+  const refund = wantsRefund(details) ? 'also asked for a refund' : 'also mentions a refund'
+  return { ...result, queue: { ...item, summary: `${item.summary}; ${refund}` } }
 }
 
 function employerDeclined(request: Request): WorkflowResult {
+  const { details } = request
+  const employerNextStep = declinedNextStep(request)
+  const refundOnly = details.refundRequest === 'insists' || employerNextStep === null
+  if (
+    wantsRefund(details) &&
+    (refundOnly || request.submission.status !== SubmissionStatus.APPROVED)
+  ) {
+    return refund({
+      ...request,
+      details: {
+        ...details,
+        refundReason:
+          details.refundReason === 'no_longer_needed' ? 'no_longer_needed' : 'not_accepted',
+        refundDetails: details.employerFeedback ?? details.refundDetails,
+      },
+    })
+  }
   const notApproved = requireStatus(request, SubmissionStatus.APPROVED)
   if (notApproved) return notApproved
-  const { employerFeedback, firstDay, lastDay, requestedChange } = request.details
-  const current = noteDays(request.submission)
-  const noteDatesRepeated = firstDay === current.first && lastDay === current.last
-  const statedStep = request.details.employerNextStep
-  const unsupported =
-    (statedStep === 'change_dates' && noteDatesRepeated) ||
-    (statedStep === 'refund' && !patientSaid(request.email, ASKS_REFUND)) ||
-    (statedStep === 'add_diagnosis' && !patientSaid(request.email, STATES_CONDITION))
-  const employerNextStep =
-    (unsupported ? null : statedStep) ??
-    (firstDay && lastDay && !noteDatesRepeated
-      ? 'change_dates'
-      : requestedChange
-        ? 'other_change'
-        : null)
+  const { employerFeedback } = details
+  const requestedChange = changeAsked(details)
 
   const undecided = employerNextStep === null || employerNextStep === 'other_change'
   const wantsCondition =
@@ -416,8 +559,10 @@ function employerDeclined(request: Request): WorkflowResult {
     (STATES_CONDITION.test(request.email.bodyText) ||
       timesSent(request.email, 'diagnosis_privacy') > 0)
   if (wantsCondition) return diagnosisChange(request)
-  const feedback =
-    request.submission.notePurpose === 'school' ? 'school_feedback' : 'employer_feedback'
+  if (details.refundRequest === 'not_asking' && employerNextStep === null) {
+    return review(request, 'patient no longer asks for the refund')
+  }
+  const feedback = feedbackQuestion(request)
   if (employerNextStep === null && timesSent(request.email, feedback) === 0) {
     return ask(request, feedback)
   }
@@ -428,8 +573,6 @@ function employerDeclined(request: Request): WorkflowResult {
       return dates(request, 'the note was not accepted; patient asks for new dates', {
         employerFeedback,
       })
-    case 'refund':
-      return notAcceptedRefund(request, feedback)
     case 'other_change':
       if (requestedChange === null) return ask(request, 'ask_employer_change')
       return queue(request, 'queued_review', {
@@ -491,15 +634,18 @@ function reply(templateId: TemplateId, slots: Record<string, string> = {}): Work
 function queue(
   request: Request,
   templateId: QueuedId,
-  item: Omit<QueueRequest, 'submissionId'>
+  item: Omit<QueueRequest, 'submissionId'>,
+  slots: Record<string, string> = {}
 ): WorkflowResult {
   const existing = (request.email.requests ?? []).find(
     (earlier) =>
-      earlier.kind === item.kind && sameRequest(item.kind, earlier.proposed, item.proposed)
+      earlier.kind === item.kind &&
+      forOrder(earlier, request.submission) &&
+      sameRequest(item.kind, earlier.proposed, item.proposed)
   )
   if (existing) return statusOf(existing)
   return {
-    ...reply(templateId),
+    ...reply(templateId, slots),
     queue: { ...item, submissionId: request.submission.id },
   }
 }
@@ -518,19 +664,23 @@ export function timesSent(
   return (email.history ?? []).filter((m) => m.from === 'us' && m.text.includes(sent)).length
 }
 
-function impliedDay(
+function extensionDay(
   firstDay: DateOnly | null,
   lastDay: DateOnly | null,
-  current: NoteDays
+  current: NoteDays,
+  stated: RequestDetails['dayToChange']
 ): RequestDetails['dayToChange'] {
   const firstChanged = firstDay !== null && firstDay !== current.first
   const lastChanged = lastDay !== null && lastDay !== current.last
-  if (lastChanged && !firstChanged) return 'last'
-  if (firstChanged && !lastChanged) return 'first'
-  return null
+  if (firstChanged && lastChanged) {
+    return stated ?? (inclusiveDayCount(current.last, firstDay) > 1 ? 'last' : 'both')
+  }
+  if (lastChanged) return 'last'
+  if (firstChanged) return 'first'
+  return stated
 }
 
-type NoteDays = { first: DateOnly; last: DateOnly }
+export type NoteDays = { first: DateOnly; last: DateOnly }
 
 export function noteDays(submission: EmailAgentSubmission): NoteDays {
   return {
@@ -605,6 +755,10 @@ const DECISIVE: Partial<Record<QueueRequest['kind'], string[]>> = {
   FORM: ['attachmentId'],
 }
 
+function forOrder({ submissionId }: CaseRequest, order: EmailAgentSubmission): boolean {
+  return submissionId == null || submissionId === order.id
+}
+
 function sameRequest(kind: QueueRequest['kind'], earlier: unknown, proposed: unknown): boolean {
   const keys = DECISIVE[kind]
   const comparable = (value: unknown) => {
@@ -636,7 +790,9 @@ function statusFollowUp(request: Request, result: WorkflowResult): WorkflowResul
   if (result.queue || !isAsk(result.reply?.templateId)) return null
   if (isAsk(request.email.caseState?.lastReply ?? undefined)) return null
   const kind = REQUEST_KIND[request.tag]
-  const earlier = (request.email.requests ?? []).filter((r) => r.kind === kind).at(-1)
+  const earlier = (request.email.requests ?? []).findLast(
+    (made) => made.kind === kind && forOrder(made, request.submission)
+  )
   return earlier ? statusOf(earlier) : null
 }
 

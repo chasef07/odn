@@ -55,7 +55,8 @@ const models = {
   emptyReply: vi.fn(async () => 0.1),
   acknowledgesOnly: vi.fn(async () => 0.1),
   addsNothing: vi.fn(async () => 0.1),
-  statesRefundReason: vi.fn(async () => 0.9),
+  noteUnwanted: vi.fn(async () => 0.1),
+  extractEmailChange: vi.fn(async () => ({ correctEmail: null, wrongEmail: null })),
   judgeKnowledge: vi.fn(async () => 0.1),
   answerFromKnowledge: vi.fn(async () => ({
     answerable: false,
