@@ -2181,6 +2181,38 @@ export const CONVERSATIONS: Conversation[] = [
     ],
   },
   {
+    id: 'refund-withdrawn',
+    tag: 'refund',
+    title: 'A patient who takes the refund back and keeps the note gets no refund queued',
+    patient: 'approved',
+    turns: [
+      {
+        subject: 'Refund',
+        body: 'Can I get a refund please?',
+        extracted: { refundRequest: 'asks' },
+        expect: {
+          tag: 'refund',
+          actions: [],
+          reply: 'ask_refund_reason',
+          queue: null,
+          status: 'WAITING_PATIENT',
+        },
+      },
+      {
+        subject: 'Re: Refund',
+        body: 'It took a while, but please do not void the note. I still want to keep it.',
+        extracted: { refundRequest: 'not_asking', refundReason: 'other' },
+        expect: {
+          tag: 'refund',
+          actions: [],
+          reply: 'queued_review',
+          queue: 'REVIEW',
+          status: 'WAITING_DOCTOR',
+        },
+      },
+    ],
+  },
+  {
     id: 'wrong-email-while-dates-pending',
     tag: 'wrong_email',
     title: 'A corrected address reaches Jason while a dates request still waits',

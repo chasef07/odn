@@ -128,7 +128,7 @@ const daysSchema = z.object({
     'The first day the patient wants the note to excuse, as YYYY-MM-DD, including a first day their employer or school says the note must cover. The day symptoms began is not a first day off unless they ask to be excused from it. null when they give no first day.'
   ),
   lastDay: text(
-    'The last day the patient wants the note to excuse, as YYYY-MM-DD, including a last day their employer or school says the note must cover. When they want one single day, it is both the first and the last day. null when they give no last day.'
+    'The last day the patient wants the note to excuse, as YYYY-MM-DD, including a last day their employer or school says the note must cover. A return date is the day they are back at work or school, so the last day is the day before it. When they want one single day, it is both the first and the last day. null when they give no last day.'
   ),
   dateChange: z
     .enum(['none', ...DATE_CHANGES])
@@ -141,7 +141,7 @@ const refundSchema = z.object({
   refundRequest: z
     .enum(['none', ...REFUND_REQUESTS])
     .describe(
-      'Going by the newest message that speaks of a refund, a cancellation or money back: asks (they ask for one, even politely, as a question, or together with a complaint), insists (they ask for one and make clear they want only that and no help with the note, such as "just give me my money back" or "I do not want another note", or they ask again after we offered to help with the note), not_asking (they say they are not asking for one or no longer want one, or want one only if we cannot give them the note), none (no patient message speaks of one). A refund in our messages is not the patient asking.'
+      'First read the last patient message. If it takes the refund back, or asks to keep the note or not to cancel or void it, the answer is not_asking, whatever earlier messages say. Otherwise go by the newest message that speaks of a refund, a cancellation or money back: asks (they ask for one, even politely, as a question, or together with a complaint), insists (they ask for one and make clear they want only that and no help with the note, such as "just give me my money back" or "I do not want another note", or they ask again after we offered to help with the note), not_asking (they say they are not asking for one or no longer want one, or want one only if we cannot give them the note), none (no patient message speaks of one). A refund in our messages is not the patient asking.'
     ),
   newestAsksRefund: z
     .boolean()
