@@ -1190,7 +1190,7 @@ describe('processEmail: APPROVED', () => {
     expect(outcome.toJason).toBeNull()
   })
 
-  it('hands off instead of resending when the patient waits on an open change request or team reply', async () => {
+  it('says the doctor is still reviewing instead of resending while a change request is open', async () => {
     const cases = [
       [
         [
@@ -1203,22 +1203,9 @@ describe('processEmail: APPROVED', () => {
           },
         ],
         [],
-        'not resending the note: open FORM request: Complete a form: FMLA',
-      ],
-      [
-        [],
-        [
-          {
-            caseId: 'case_1',
-            from: 'Jason (OnlineDoctorNote)',
-            subject: 'Re: form',
-            sentAt: new Date(0),
-          },
-        ],
-        'not resending the note: a team member (Jason (OnlineDoctorNote)) replied last',
       ],
     ] as const
-    for (const [openRequests, lastReplies, reason] of cases) {
+    for (const [openRequests, lastReplies] of cases) {
       const deps = fakeDeps({ rows: { email: [submission()] } })
       deps.loadSnapshot.mockResolvedValue({
         email: SENDER,
@@ -1235,8 +1222,8 @@ describe('processEmail: APPROVED', () => {
       })
       const outcome = await processEmail(EMAIL, deps, live)
       expect(deps.resendNote).not.toHaveBeenCalled()
-      expect(outcome.toJason).toEqual({ reason })
-      expect(outcome.queue?.kind).toBe('REVIEW')
+      expect(outcome.reply?.templateId).toBe('still_reviewing')
+      expect(outcome.queue).toBeNull()
     }
   })
 
@@ -1263,7 +1250,7 @@ describe('processEmail: APPROVED', () => {
 
   it('takes a refund for a note that never arrived down the note-status path', async () => {
     const deps = fakeDeps({ intent: verdict('refund', 0.9), rows: { email: [submission()] } })
-    deps.extractRequest.mockResolvedValue({ ...NO_DETAILS, refundReason: 'no_longer_needed' })
+    deps.extractRequest.mockResolvedValue({ ...NO_DETAILS, refundReason: 'other' })
     const gate = { ...GATE, enabled: [...GATE.enabled, 'refund' as const] }
     const bodyText = "I'd like a refund. I paid but I never received my doctor's note."
     const outcome = await processEmail({ ...EMAIL, bodyText }, deps, { ...live, gate })
@@ -1478,15 +1465,11 @@ describe('processEmail: never the same reply twice in a row', () => {
   const pending = () => fakeDeps({ rows: { email: [submission({ status: 'PENDING_REVIEW' })] } })
   const sent = renderTemplate('awaiting_review').text
 
-  it('hands off with the order instead of repeating our last reply', async () => {
+  it('says the doctor is still reviewing instead of repeating our last reply', async () => {
     const history = [{ from: 'us' as const, text: `${sent}\n\nOnlineDoctorNote`, sentAt: IN_HOURS }]
     const outcome = await processEmail({ ...EMAIL, history }, pending(), dryRun)
-    expect(outcome.reply).toBeNull()
-    expect(outcome.toJason).toEqual({
-      reason: 'would send awaiting_review, which the patient already has',
-    })
-    expect(outcome.queue).toMatchObject({ kind: 'REVIEW', reason: outcome.toJason?.reason })
-    expect(outcome.patientCase.status).toBe('WAITING_DOCTOR')
+    expect(outcome.reply?.templateId).toBe('still_reviewing')
+    expect(outcome.queue).toBeNull()
   })
 
   it('resends the note again when the patient asks again', async () => {
@@ -1500,17 +1483,14 @@ describe('processEmail: never the same reply twice in a row', () => {
     expect(again.toJason).toBeNull()
   })
 
-  it('hands off a reply the patient already got earlier in the thread, not only last', async () => {
+  it('sees a reply the patient already got earlier in the thread, not only last', async () => {
     for (const from of ['us', 'team'] as const) {
       const history = [
         { from: 'us' as const, text: sent, sentAt: IN_HOURS },
         { from, text: 'Something else entirely.', sentAt: IN_HOURS },
       ]
       const outcome = await processEmail({ ...EMAIL, history }, pending(), dryRun)
-      expect(outcome.reply, from).toBeNull()
-      expect(outcome.toJason, from).toEqual({
-        reason: 'would send awaiting_review, which the patient already has',
-      })
+      expect(outcome.reply?.templateId, from).toBe('still_reviewing')
     }
   })
 

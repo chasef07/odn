@@ -1,12 +1,17 @@
 import type { EmailAgentSubmission } from '@/db/email-agent'
-import { SubmissionStatus } from '@/db/types'
 import { formatDateOnly, inclusiveDayCount, instantOf, todayET } from '@/lib/dates'
 import type { DATE_TAGS } from '@/lib/email-agent/classify'
 import type { RequestDetails } from '../extract-request'
 import type { InboundEmail, Workflow, WorkflowDeps, WorkflowResult } from '../types'
 import { replyOnly, verifySender } from './note-status'
-import { KNOWLEDGE_BASE } from '../knowledge-base'
-import { handToTeam, noteDays, runQueueRequestFor, runWhileReviewing, underReview } from './queue'
+import {
+  handToTeam,
+  noteDays,
+  runQueueRequestFor,
+  runWhileReviewing,
+  underReview,
+  type NoteDays,
+} from './queue'
 import { PAST_DAYS_LIMIT, daysBeforeSubmission, runReplyOnly } from './reply-only'
 
 export type DateTag = (typeof DATE_TAGS)[number]
@@ -69,14 +74,6 @@ export async function runDates(
       submissionId,
     }
   }
-  if (newAbsence(details, submission)) {
-    return {
-      ...replyOnly('kb_answer', { answer: newRequestAnswer() }),
-      workflow: { tag: 'general_question', by: 'dates' },
-      extracted,
-      submissionId,
-    }
-  }
   const dated = dateTag(tag, details, submission)
   const workflow: Workflow = { tag: dated, by: dated === tag ? by : 'dates' }
   return {
@@ -87,33 +84,36 @@ export async function runDates(
   }
 }
 
-function newRequestAnswer(): string {
-  const entry = KNOWLEDGE_BASE.find((found) => found.id === 'new_request')
-  if (!entry) throw new Error('the knowledge base has no new_request entry')
-  return entry.answer
-}
-
-function newAbsence(
+function onlyLonger(
   { firstDay, lastDay }: Pick<RequestDetails, 'firstDay' | 'lastDay'>,
-  submission: EmailAgentSubmission
+  note: NoteDays
 ): boolean {
-  if (firstDay === null || submission.status !== SubmissionStatus.APPROVED) return false
-  if (lastDay !== null && inclusiveDayCount(firstDay, lastDay) < 1) return false
-  return inclusiveDayCount(noteDays(submission).last, firstDay) > 2
+  return (
+    lastDay !== null &&
+    (firstDay === null || firstDay === note.first) &&
+    inclusiveDayCount(note.last, lastDay) > 1
+  )
 }
 
 function dateTag(
   tag: DateTag,
-  details: Pick<RequestDetails, 'firstDay' | 'lastDay'>,
+  details: Pick<
+    RequestDetails,
+    'firstDay' | 'lastDay' | 'dateChange' | 'extensionReason' | 'symptomsContinue'
+  >,
   submission: EmailAgentSubmission
 ): 'extension' | 'dates_wrong' {
-  const { firstDay, lastDay } = details
+  const { firstDay, lastDay, dateChange } = details
   const startOnly = firstDay !== null && lastDay === null
-  if (tag === 'extension' && !startOnly) return tag
+  if (dateChange === 'correction' || startOnly) return 'dates_wrong'
   const note = noteDays(submission)
-  const keepsStart = firstDay === null || firstDay === note.first
-  if (lastDay !== null && keepsStart && inclusiveDayCount(note.last, lastDay) > 1) {
-    return 'extension'
+  if (dateChange === 'more_time' || onlyLonger(details, note)) return 'extension'
+  const bothDays = firstDay !== null && lastDay !== null
+  const startsAfterNote = firstDay !== null && inclusiveDayCount(note.last, firstDay) > 1
+  const stillSick = details.extensionReason !== null || details.symptomsContinue === true
+  if (tag === 'extension') {
+    return bothDays && !stillSick && !startsAfterNote ? 'dates_wrong' : 'extension'
   }
-  return 'dates_wrong'
+  if (tag === 'dates_wrong' || bothDays || lastDay === null) return 'dates_wrong'
+  return inclusiveDayCount(note.last, lastDay) > 1 ? 'extension' : 'dates_wrong'
 }

@@ -1,11 +1,12 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { withSignOff } from '../../templates'
 import { createVerifiedUser } from '@/db/auth'
 import { setAgentPause } from '@/db/email-agent-pause'
 import { claimGmailSend, listCaseGmailSends } from '@/db/gmail-sends'
 import { findSupportCase, listCaseChangeRequests, listCaseMessages } from '@/db/support-cases'
 import { closeCase, flagUndelivered, openSupportCase } from '@/db/support-case-lifecycle'
 import { claimPendingEmails, findSupportEmail } from '@/db/support-email'
-import { instantOf } from '@/lib/dates'
+import { addDays, type DateOnly, instantOf, todayET } from '@/lib/dates'
 import { INTENT_TAGS, type IntentTag } from '@/lib/email-agent/classify'
 import { NO_DETAILS } from '@/lib/email-agent/extract-request'
 import { GmailSendRejected, type GmailClient, type GmailEmail, type GmailReply } from '@/lib/gmail'
@@ -122,7 +123,8 @@ const models = {
   emptyReply: vi.fn(async () => 0.1),
   acknowledgesOnly: vi.fn(async () => 0.1),
   addsNothing: vi.fn(async () => 0.9),
-  statesRefundReason: vi.fn(async () => 0.9),
+  noteUnwanted: vi.fn(async () => 0.1),
+  extractEmailChange: vi.fn(async () => ({ correctEmail: null, wrongEmail: null })),
   judgeKnowledge: vi.fn(async () => 0.1),
   answerFromKnowledge: vi.fn(async () => {
     throw new Error('not used')
@@ -317,7 +319,7 @@ describe('importPendingEmails', () => {
       'has my note been reviewed yet'
     )
     expect(gmail.sent.slice(1).map((reply) => reply.body)).toEqual([
-      expect.stringContaining(PASSED_ON),
+      expect.stringContaining('The doctor is still reviewing your request.'),
     ])
   })
 
@@ -431,6 +433,37 @@ describe('importPendingEmails', () => {
       ['REFUND', 'PENDING'],
     ])
     expect((await findSupportCase(caseId))?.submissionId).not.toBeNull()
+  })
+
+  it('replaces the dates that wait for Jason when the patient corrects them', async () => {
+    const from = PLAYGROUND_PATIENTS.approved.email
+    const now = Date.now()
+    const daysAgo = (days: number) => addDays(todayET(instantOf(new Date(now))), -days)
+    const asks = async (id: string, minutes: number, lastDay: DateOnly) => {
+      models.classifyIntent.mockResolvedValueOnce(verdict('dates_wrong'))
+      if (id === 'd2') models.addsNothing.mockResolvedValueOnce(0.1)
+      models.extractRequest.mockResolvedValueOnce({
+        ...NO_DETAILS,
+        dateChange: 'correction',
+        firstDay: daysAgo(3),
+        lastDay: lastDay,
+      } as never)
+      await receive(
+        email(id, {
+          receivedAt: new Date(now + minutes * 60_000),
+          fromAddress: from,
+          bodyText: `The dates are wrong, it should be ${daysAgo(3)} to ${lastDay}.`,
+        })
+      )
+      await importPendingEmails(deps)
+    }
+    await asks('d1', 1, daysAgo(2))
+    await asks('d2', 2, daysAgo(1))
+
+    const waiting = await listCaseChangeRequests(await caseOf('d1'))
+    expect(waiting.map(({ kind, proposed }) => [kind, proposed])).toEqual([
+      ['DATES', expect.objectContaining({ firstDay: daysAgo(3), lastDay: daysAgo(1) })],
+    ])
   })
 
   it('answers a status question after a team reply, and sends an answer to Jason to him', async () => {
@@ -773,7 +806,9 @@ describe('mailTeamReply', () => {
     writtenBy: 'doctor@example.com',
   }
 
-  it('sends a team reply from Gmail, closes the case and sends nothing more', async () => {
+  const signed = withSignOff(reply.body)
+
+  it('sends a team reply from Gmail with the sign-off, closes the case and sends nothing more', async () => {
     models.classifyIntent.mockResolvedValueOnce(UNSURE)
     await receive(email('m1'))
     await importPendingEmails(deps)
@@ -785,12 +820,12 @@ describe('mailTeamReply', () => {
       ok: false,
       error: 'Not sent: the case is closed',
     })
-    expect(gmail.sent.filter((sent) => sent.body === 'Sending it now.')).toHaveLength(1)
+    expect(gmail.sent.filter((sent) => sent.body === signed)).toHaveLength(1)
     expect(gmail.sent.at(-1)).toMatchObject({
       from: `Jason (OnlineDoctorNote) <${MAILBOX}>`,
-      body: 'Sending it now.',
+      body: signed,
     })
-    expect((await listCaseMessages(caseId)).at(-1)).toMatchObject({ body: 'Sending it now.' })
+    expect((await listCaseMessages(caseId)).at(-1)).toMatchObject({ body: signed })
   })
 
   it('records the reply without Gmail on a case that did not come from Gmail', async () => {
@@ -807,6 +842,6 @@ describe('mailTeamReply', () => {
 
     expect(result).toEqual({ ok: true })
     expect(gmail.sent).toEqual([])
-    expect((await listCaseMessages(opened.id)).map((m) => m.body)).toEqual(['Sending it now.'])
+    expect((await listCaseMessages(opened.id)).map((m) => m.body)).toEqual([signed])
   })
 })

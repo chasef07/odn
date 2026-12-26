@@ -13,6 +13,7 @@ import type { PatientMailer } from '@/lib/email'
 import type { ReissueNoteDeps, ReissueNoteInput, ReissueNoteResult } from './actions/reissue-note'
 import type { CorrectionExtraction } from './extract-correction'
 import type { NoteStatusExtraction } from './extract'
+import type { EmailChange } from './extract-email-change'
 import type { RequestDetails } from './extract-request'
 import type { ReplyDetails } from './extract-reply'
 import type { ClarifyingQuestion, KnowledgeAnswer } from './knowledge'
@@ -112,11 +113,12 @@ export type WorkflowDeps = {
   extract: (email: InboundEmail) => Promise<NoteStatusExtraction>
   extractRequest: (email: InboundEmail) => Promise<RequestDetails>
   extractReplyDetails: (email: InboundEmail) => Promise<ReplyDetails>
+  extractEmailChange: (email: InboundEmail) => Promise<EmailChange>
   loadSnapshot: (email: string) => Promise<PatientSnapshot>
   emptyReply: (email: InboundEmail) => Promise<number>
   acknowledgesOnly: (email: InboundEmail) => Promise<number>
   addsNothing: (email: InboundEmail) => Promise<number>
-  statesRefundReason: (email: InboundEmail) => Promise<number>
+  noteUnwanted: (email: InboundEmail) => Promise<number>
   judgeKnowledge: (
     email: InboundEmail,
     sources: { entries: readonly KnowledgeEntry[]; chart: string | null }
