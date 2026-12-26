@@ -637,6 +637,38 @@ describe('date corrections', () => {
   })
 })
 
+describe('a refund asked for while an answer waits with Jason, read as a status question', () => {
+  const answer: CaseRequest = {
+    kind: 'MAYBE_REPLY',
+    submissionId: ORDER_ID,
+    proposed: { summary: 'December 1 to 3' },
+    status: 'PENDING',
+  }
+  const refund: CaseRequest = { ...answer, kind: 'REFUND', proposed: { reason: 'other' } }
+  const given = {
+    tag: 'note_status' as const,
+    probability: 0.44,
+    body: 'Can I please get my refund back',
+    details: {
+      refundRequest: 'asks' as const,
+      newestAsksRefund: true,
+      refundReason: 'other' as const,
+    },
+    caseState: { status: 'WAITING_DOCTOR' as const, tag: 'maybe_reply' as const },
+    addsNothing: 0.95,
+  }
+
+  it('queues the refund', async () => {
+    const outcome = await run({ ...given, requests: [answer] })
+    expect(outcome.queue?.kind).toBe('REFUND')
+  })
+
+  it('adds nothing when the refund already waits', async () => {
+    const outcome = await run({ ...given, requests: [answer, refund] })
+    expect(outcome.queue).toBeNull()
+  })
+})
+
 describe('a request like one already made', () => {
   const PENDING_DATES: CaseRequest = {
     kind: 'DATES',

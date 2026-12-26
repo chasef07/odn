@@ -345,7 +345,7 @@ function diagnosisChange(request: Request): WorkflowResult {
   })
 }
 
-function wantsRefund({ refundRequest, newestAsksRefund }: RequestDetails): boolean {
+export function wantsRefund({ refundRequest, newestAsksRefund }: RequestDetails): boolean {
   if (newestAsksRefund === false) return false
   return refundRequest === 'asks' || refundRequest === 'insists'
 }
@@ -518,11 +518,14 @@ function declinedNextStep(request: Request): ChangeStep | null {
   return changeAsked(details) === null ? null : 'other_change'
 }
 
+export function mentionsRefund(email: InboundEmail): boolean {
+  return ASKS_REFUND.test(email.bodyText.replace(DECLINES_REFUND, ''))
+}
+
 function alsoRefund({ email, details }: Request, result: WorkflowResult): WorkflowResult {
   const { queue: item } = result
   if (!item || item.kind === 'REFUND' || item.proposed.reason === 'duplicate_charge') return result
-  const mentions = ASKS_REFUND.test(email.bodyText.replace(DECLINES_REFUND, ''))
-  if (!wantsRefund(details) && !mentions) return result
+  if (!wantsRefund(details) && !mentionsRefund(email)) return result
   const refund = wantsRefund(details) ? 'also asked for a refund' : 'also mentions a refund'
   return { ...result, queue: { ...item, summary: `${item.summary}; ${refund}` } }
 }
