@@ -4,6 +4,7 @@ import {
   ACKNOWLEDGEMENT_QUESTION,
   ADDS_NOTHING_QUESTION,
   EMPTY_REPLY_QUESTIONS,
+  DANGER_SIGNS,
   EMERGENCY_QUESTION,
   STATES_REFUND_REASON_QUESTION,
   INTENT_QUESTION,
@@ -44,12 +45,13 @@ export async function checkSafety(
   input: ClassifyInput,
   opts?: { model?: DecisionModel }
 ): Promise<SafetyVerdict> {
-  const answer = await decideNoul(
+  const answer = await decideChoice(
     opts?.model ?? DEFAULT_DECISION_MODEL,
     decisionState(input),
     EMERGENCY_QUESTION
   )
-  return { emergency: answer.noul, model: answer.model }
+  const emergency = DANGER_SIGNS.reduce((sum, sign) => sum + answer.probabilities[sign], 0)
+  return { emergency, model: answer.model }
 }
 
 export async function judgeEmptyReply(

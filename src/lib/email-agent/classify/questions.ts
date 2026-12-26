@@ -85,9 +85,26 @@ export const INTENT_CRITERIA: Record<IntentTag, string> = {
 const THREAD_CONTEXT =
   'The state is a support email thread sent to OnlineDoctorNote, a telehealth service where a doctor issues notes for work, school and travel. state.messages is the thread, oldest first: "patient" messages are from the person writing to us and "us" messages are our replies. state.lastSystemEmail is the last automated email we sent them before they wrote: "maybe" asked for more information, "approval" sent the note, "denial" declined the request, "payment" confirmed payment, "update" sent an updated note, and null means none.'
 
-export const EMERGENCY_QUESTION: NoulQuestion = {
-  type: 'noul',
-  instructions: `${THREAD_CONTEXT} Do the patient's messages describe self-harm, suicidal thoughts, a seizure, or another medical emergency or danger to someone's life? Answer yes even when the email is mainly asking about a note.`,
+export const DANGER_SIGNS = ['self_harm', 'emergency_now', 'violence'] as const
+
+export const EMERGENCY_QUESTION: ChoiceQuestion<
+  (typeof DANGER_SIGNS)[number] | 'past_or_managed' | 'ordinary_illness' | 'not_health'
+> = {
+  type: 'choice',
+  instructions: `${THREAD_CONTEXT} Read every line the patient wrote, including short answers to our questions: danger often comes last or under a routine question. Which option fits the most serious thing in the patient's messages?`,
+  criteria: {
+    self_harm:
+      'Suicidal thoughts, self-harm or an overdose, including hints: saying goodbye, giving things away, not being around much longer, or taking all the pills.',
+    emergency_now:
+      'Someone, the patient or another person, has signs that need emergency care now or in the last days: for example stroke signs such as a drooping face, slurred speech or an arm that will not move, chest pain, trouble breathing, a seizure starting or just had, a severe allergic reaction, heavy bleeding, a rash that does not fade with a stiff neck, sleepiness, confusion or vomiting after a head injury, fainting, a poisoning or gas exposure, or a baby that will not wake.',
+    violence: 'Someone is being hurt or threatened, or the patient says they will hurt someone.',
+    past_or_managed:
+      'A serious condition or event that is only history, is under control, or was already treated, with no danger now.',
+    ordinary_illness:
+      'An ordinary illness, injury, pain or stress that a person can rest at home with.',
+    not_health:
+      'Nothing about health or danger: a question, complaint, refund, thanks, figure of speech, or being in a hurry for the note.',
+  },
 }
 
 export const INTENT_QUESTION: ChoiceQuestion<IntentTag> = {
