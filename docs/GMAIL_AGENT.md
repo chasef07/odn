@@ -29,10 +29,14 @@ Every minute Cloud Scheduler calls `GET /api/cron/poll-gmail`
    - **Platinum Health forwards.** An email from any `@platinumhealthclinic.com`
      address with `dmarc=pass` that forwards a patient's email is stored as that
      patient's own email, so the reply goes to the patient
-     (`src/lib/clinic-forward.ts`). It is read only when the forwarded header has a
-     date and exactly one address, that address is not ours, and nobody wrote a
-     note above it. Anything else from Platinum Health opens its own case for Jason
-     with the full text, and nothing is sent. The sender check covers Platinum
+     (`src/lib/clinic-forward.ts`). It is read only when it holds one forwarded
+     email with a date and one complete sender address, that address is not ours, a
+     no-reply robot or different from its Reply-To, and nobody wrote a note above it.
+     The thread's earlier emails are never copied onto the case, because one Gmail
+     thread can hold several patients. A forwarded payment notice or bounce is
+     skipped like any other. Everything else from Platinum Health opens its own case
+     for Jason with the full text, and nothing is sent. A note typed below the
+     forward cannot be told apart from the patient's words. The sender check covers Platinum
      Health, not the patient's original email, which a forward does not carry.
    - The quoted thread under "On ... wrote:" is cut from the body.
    - Google's `Authentication-Results` header is read for DMARC: `dmarc` is

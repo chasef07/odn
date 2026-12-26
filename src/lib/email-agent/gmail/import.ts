@@ -82,7 +82,8 @@ export async function storeGmailEmail(
   const written = team ? asReceived(email) : patientEmail(email, dmarc)
   if (!team) {
     const reason = noiseReason({ headers: email.headers, fromAddress: written.fromAddress })
-    if (reason) return { stored: false, reason }
+    const listed = reason === 'bulk' && isClinicAddress(email.fromAddress)
+    if (reason && !listed) return { stored: false, reason }
   }
   const stored = await storeSupportEmail({
     gmailMessageId: email.id,
@@ -398,11 +399,10 @@ async function openWithThreadHistory(
   deps: ImportDeps
 ): Promise<string | null> {
   const thread = await deps.gmail.getThread(row.gmailThreadId)
+  if (thread.some((email) => isClinicAddress(email.fromAddress))) return null
   const earlier = thread.filter(
     (email) =>
-      email.id !== row.gmailMessageId &&
-      !isClinicAddress(email.fromAddress) &&
-      email.receivedAt.getTime() <= row.receivedAt.getTime()
+      email.id !== row.gmailMessageId && email.receivedAt.getTime() <= row.receivedAt.getTime()
   )
   if (earlier.length === 0) return null
   const opened = await openSupportCase({

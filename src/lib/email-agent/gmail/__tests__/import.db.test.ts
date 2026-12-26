@@ -620,6 +620,16 @@ describe('importPendingEmails', () => {
     }
   })
 
+  it('keeps a clinic forward that a mailing list stamped, and filters who it forwards', async () => {
+    const list = { headers: { 'list-unsubscribe': '<mailto:u@platinumhealthclinic.com>' } }
+    const store = (found: GmailEmail) => storeGmailEmail(found, MAILBOX, true)
+
+    expect(await store(forward('m1', list))).toEqual({ stored: true })
+    expect(
+      await store(forward('m2', { bodyText: forwardOf('notice@stripe.com', 'Paid') }))
+    ).toEqual({ stored: false, reason: 'payment-notice' })
+  })
+
   it('does not trust a forward that only claims to come from the clinic', async () => {
     await receive(
       forward('m1', {
@@ -641,13 +651,15 @@ describe('importPendingEmails', () => {
     gmail.add(
       forward('old', { bodyText: forwardOf('other@example.com', 'I have a private illness') })
     )
+    gmail.add(email('ours', { fromAddress: MAILBOX, bodyText: 'About your private illness' }))
+    gmail.add(email('direct', { fromAddress: 'other@example.com', bodyText: 'It is private' }))
     await receive(forward('m1'))
 
     await importPendingEmails(deps)
 
     const messages = await listCaseMessages(await caseOf('m1'))
     expect(messages.map((message) => message.direction)).toEqual(['INBOUND', 'OUTBOUND'])
-    expect(JSON.stringify(messages)).not.toContain(CLINIC)
+    expect(JSON.stringify(messages)).not.toContain('private')
   })
 
   it('leaves a recent claim to the poll that holds it', async () => {

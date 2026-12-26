@@ -30,6 +30,22 @@ describe('forwardedEmail', () => {
       'Outlook',
       '________________________________\nFrom: Pat Doe <pat.doe@example.com>\nSent: Monday, December 14, 2026 9:12 AM\nTo: hello@platinumhealthclinic.com\nSubject: My note\n\nPlease change my dates to Dec 10.',
     ],
+    [
+      'Outlook for iPhone',
+      '\nGet Outlook for iOS<https://aka.ms/o0ukef>\n________________________________\nFrom: Pat Doe <pat.doe@example.com>\nSent: Monday, December 14, 2026 9:12 AM\nTo: Hello <hello@platinumhealthclinic.com>\nSubject: My note\n\nPlease change my dates to Dec 10.',
+    ],
+    [
+      'Outlook, HTML only, with blank lines between the headers',
+      '\n\nFrom: Pat Doe &lt;pat.doe@example.com&gt;\n\nSent: Monday, December 14, 2026 9:12 AM\n\nTo: Hello &lt;hello@platinumhealthclinic.com&gt;\n\nSubject: My note\n\n\nPlease change my dates to Dec 10.',
+    ],
+    [
+      'Outlook, plain text',
+      '-----Original Message-----\nFrom: Pat Doe <pat.doe@example.com>\nSent: Monday, December 14, 2026 9:12 AM\nTo: hello@platinumhealthclinic.com\nSubject: My note\n\nPlease change my dates to Dec 10.',
+    ],
+    [
+      'iPhone',
+      'Sent from my iPhone\n\nBegin forwarded message:\n\n> From: Pat Doe <pat.doe@example.com>\n> Date: December 14, 2026\n> To: hello@platinumhealthclinic.com\n> Subject: My note\n> \n> Please change my dates to Dec 10.',
+    ],
   ])('reads the patient and only their words from a forward: %s', (_, body) => {
     expect(forward(body.replace(/\n/g, '\r\n'))).toEqual({
       fromAddress: 'pat.doe@example.com',
@@ -54,6 +70,18 @@ describe('forwardedEmail', () => {
   })
 
   it.each([
+    ["Pat O'Brien <pat.o'brien@example.com>", "pat.o'brien@example.com"],
+    ['a&b@example.com', 'a&b@example.com'],
+    ['Pat &lt;pat.o&#39;brien@example.com&gt;', "pat.o'brien@example.com"],
+    ['"Doe, Pat" <pat@example.com>', 'pat@example.com'],
+    ['pat@example.com [mailto:pat@example.com]', 'pat@example.com'],
+  ])('reads the whole address in %s', (sender, address) => {
+    expect(forward(GMAIL.replace('Pat Doe <Pat.Doe@example.com>', sender))?.fromAddress).toBe(
+      address
+    )
+  })
+
+  it.each([
     ['no forward in it', 'Can you help this patient? Her email is pat.doe@example.com'],
     ['a name without an address', GMAIL.replace(' <Pat.Doe@example.com>', '')],
     ['two addresses', GMAIL.replace('Pat Doe <', 'other@example.com <')],
@@ -63,6 +91,11 @@ describe('forwardedEmail', () => {
       GMAIL.replace('Pat.Doe@example.com', 'hello@platinumhealthclinic.com'),
     ],
     ['a note from the clinic above it', `Please refund this patient.\n\n${GMAIL}`],
+    ['a note between the signature and the forward', `-- \nPlatinum\n\nRefund her.\n\n${GMAIL}`],
+    ['a conversation with a newer message', `${GMAIL}\n\n${GMAIL}\n\nLATEST: refund me`],
+    ['a website form robot', GMAIL.replace('Pat.Doe@', 'no-reply@')],
+    ['another reply address', GMAIL.replace('Date:', 'Reply-To: pat@other.example\nDate:')],
+    ['half an address', GMAIL.replace('Pat.Doe@example.com', 'Pat Doe@example.com')],
     ['no date line, so it may be plain text', GMAIL.replace(/^Date:.*\n/m, '')],
   ])('refuses to guess when there is %s', (_, body) => {
     expect(forward(body)).toBeNull()
