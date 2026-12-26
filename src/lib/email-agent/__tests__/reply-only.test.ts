@@ -161,6 +161,19 @@ describe('reply-only intents: follow-ups', () => {
     expect(changeOutcome.toJason).toEqual({ reason: 'also asks for a change' })
     expect(changeOutcome.queue?.kind).toBe('REVIEW')
   })
+
+  it('does not count "no restrictions" itself as a second change', async () => {
+    const outcome = await processEmail(
+      { ...EMAIL, bodyText: 'Please add that I can return with no work restrictions.' },
+      fakeDeps('accommodations', {
+        details: { followUp: 'change' },
+        rows: { reference: [submission()] },
+      }),
+      dryRun
+    )
+    expect(outcome.reply?.templateId).toBe('queued_review')
+    expect(outcome.queue?.kind).toBe('REVIEW')
+  })
 })
 
 describe('issue_or_eval_date', () => {
