@@ -315,7 +315,7 @@ describe('deciding a case beside its chart', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('edits the open chart on a request that changes no note, and sends it', async () => {
+  it('sends the edited chart on a request that changes no note, stays on the case and says so', async () => {
     const user = userEvent.setup()
     render(screenOf([on('look', { kind: 'REVIEW' })]))
 
@@ -329,8 +329,11 @@ describe('deciding a case beside its chart', () => {
       SEEN,
       expect.objectContaining({ email: 'pat.new@example.com' })
     )
-    await waitFor(() => expect(router.push).toHaveBeenCalledExactlyOnceWith('/next?after=look'))
-    expect(screen.getByRole('status').textContent).toContain('Note sent to the patient.')
+    expect((await screen.findByRole('status')).textContent).toBe(
+      'Note sent to the patient. The request is still open for you to decide.'
+    )
+    expect(router.refresh).toHaveBeenCalledOnce()
+    expect(router.push).not.toHaveBeenCalled()
   })
 
   it('keeps a failed note email in view and does not move on', async () => {

@@ -205,7 +205,6 @@ function OrderDecisions({
                 seen={seen}
                 sendExplains={send}
                 refundStaysOpen={refundsLeftOpen.length > 0}
-                nextHref={nextHref(first)}
               />
             )}
             {!withForm && !send && (

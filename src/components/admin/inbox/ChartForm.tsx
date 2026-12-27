@@ -22,13 +22,11 @@ export function ChartForm({
   seen,
   sendExplains = null,
   refundStaysOpen = false,
-  nextHref = null,
 }: {
   requestId: string
   seen: SeenOnScreen
   sendExplains?: string | null
   refundStaysOpen?: boolean
-  nextHref?: string | null
 }) {
   const chart = useChart()
   const { router, pending, run } = useDecision()
@@ -42,14 +40,9 @@ export function ChartForm({
     run(
       () => updateChart(requestId, seen, edits),
       (warning) => {
-        if (warning !== null) {
-          notify({ text: warning, nextHref: null })
-          router.refresh()
-          return
-        }
-        setNote('Note sent to the patient. The request is still open for you to decide.')
-        if (nextHref) router.push(nextHref)
-        else router.refresh()
+        if (warning !== null) notify({ text: warning, nextHref: null })
+        else setNote('Note sent to the patient. The request is still open for you to decide.')
+        router.refresh()
       }
     )
   }
