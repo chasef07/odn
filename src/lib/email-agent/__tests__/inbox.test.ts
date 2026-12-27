@@ -3,8 +3,8 @@ import type { InboxCase } from '@/db/support-inbox'
 import {
   bucketActive,
   caseLine,
-  handOffLabel,
   handOffReason,
+  needsALook,
   parseTab,
   plannedActions,
   requestChanges,
@@ -137,7 +137,7 @@ describe('bucketActive', () => {
   })
 })
 
-describe('handOffLabel', () => {
+describe('needsALook', () => {
   it('maps hand-off reasons to human-readable labels', () => {
     const cases = [
       ['emergency', 'Emergency'],
@@ -179,11 +179,26 @@ describe('handOffLabel', () => {
         'note email failed: resend the note from the order page',
         "The new note's email failed: resend it",
       ],
-      ['something new', 'Needs a look'],
+      [
+        'patient gave a corrected email address: check the order is theirs before changing it',
+        'Wrong email address',
+      ],
+      [
+        'patient gave a corrected email address, but no order with another address was found',
+        'Wrong email address, and no order found',
+      ],
+      [
+        'already asked ask_extension_day and the answer is still missing',
+        'Still unclear after asking',
+      ],
+      ['patient mentions a refund but is not asking for one', 'Mentions a refund'],
+      ['patient is under 18', 'Patient is under 18'],
+      ['submission DENIED', 'Check the order status'],
     ] as const
     for (const [reason, label] of cases) {
-      expect(handOffLabel(reason)).toBe(label)
+      expect(needsALook(reason)).toBe(`Needs a look: ${label}`)
     }
+    expect(needsALook('something new')).toBe('Needs a look')
   })
 
   it('leads a flagged row with the reason of its open hand-off, not the last reply', () => {
@@ -259,7 +274,7 @@ describe('reading the last agent turn', () => {
       'Waiting on your decision'
     )
     expect(caseLine(found('a', { lastOutcome: outcome }))).toBe(
-      'Needs a look: Order status needs a look'
+      'Needs a look: Check the order status'
     )
     expect(
       caseLine(found('a', { lastOutcome: outcome, status: 'WAITING_PATIENT', draftedAt: t(1) }))

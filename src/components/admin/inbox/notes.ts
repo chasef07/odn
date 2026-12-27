@@ -1,5 +1,5 @@
 import { findSubmissionById } from '@/db/submissions'
-import { findSupportCase, listCaseMessages, listChangeRequests } from '@/db/support-cases'
+import { findSupportCase, listChangeRequests } from '@/db/support-cases'
 import { PATIENT_WROTE_AGAIN_REASON } from '@/db/support-case-lifecycle'
 import type { PatientPanel } from '@/db/patient-panel'
 import type { ChangeRequest, Submission, SupportCase } from '@/db/types'
@@ -48,40 +48,7 @@ export async function listCaseIssues(): Promise<CaseIssues[]> {
   return [...cases].map(([caseId, requests]) => ({ caseId, requests }))
 }
 
-export const PREVIEW_LENGTH = 140
-
-export type IssueWriter = {
-  patientEmail: string | null
-  preview: string | null
-  followUps: number
-}
-
-function previewOf(body: string | undefined): string | null {
-  const text = (body ?? '').replace(/\s+/g, ' ').trim()
-  if (text === '') return null
-  return text.length > PREVIEW_LENGTH ? `${text.slice(0, PREVIEW_LENGTH)}…` : text
-}
-
-export async function writersFor(cases: CaseIssues[]): Promise<Map<string, IssueWriter>> {
-  return new Map(
-    await Promise.all(
-      cases.map(async ({ caseId, requests }) => {
-        const [supportCase, messages] = await Promise.all([
-          findSupportCase(caseId),
-          listCaseMessages(caseId),
-        ])
-        const inbound = messages.filter((message) => message.direction === 'INBOUND')
-        const writer = {
-          patientEmail: supportCase?.patientEmail ?? null,
-          preview: previewOf(inbound.at(-1)?.body),
-          followUps: Math.max(
-            ...requests.map(
-              (request) => inbound.filter((message) => message.sentAt > request.createdAt).length
-            )
-          ),
-        }
-        return [caseId, writer] as const
-      })
-    )
-  )
+export async function patientEmailsFor(cases: CaseIssues[]): Promise<Map<string, string>> {
+  const found = await Promise.all(cases.map(({ caseId }) => findSupportCase(caseId)))
+  return new Map(found.flatMap((one) => (one ? [[one.id, one.patientEmail]] : [])))
 }

@@ -18,7 +18,8 @@ export function agentSteps(outcome: Outcome): string[] {
   const reply = templateLabel(outcome.reply?.templateId ?? null)
   if (reply) steps.push(`Reply chosen: ${reply}.`)
   if (outcome.toJason && outcome.toJason.reason !== 'emergency') {
-    steps.push(`Handed to the team: ${handOffLabel(outcome.toJason.reason)}.`)
+    const label = handOffLabel(outcome.toJason.reason)
+    steps.push(label ? `Handed to the team: ${label}.` : 'Handed to the team.')
   }
   if (outcome.knowledgeGap) steps.push('The knowledge base had no answer.')
   return steps
