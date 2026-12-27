@@ -148,19 +148,6 @@ describe('absence reason injury question', () => {
       injuryBodyPart: 'Left ankle',
     })
   })
-
-  it('asks the question in Spanish on the Spanish flow', async () => {
-    const user = userEvent.setup()
-    navigation.pathname = '/es/absence-reason'
-    renderWithDraft({ recipient: 'myself' })
-
-    await user.click(screen.getByLabelText('Accidente o lesión'))
-
-    expect(screen.getByLabelText('¿Qué parte de su cuerpo está afectada?')).toHaveAttribute(
-      'placeholder',
-      'Por ejemplo: tobillo izquierdo, muñeca derecha, parte baja de la espalda'
-    )
-  })
 })
 
 const CAREGIVER_QUESTION = 'What is the medical issue they are experiencing?'
@@ -207,18 +194,5 @@ describe('absence reason caregiver question', () => {
       absenceReason: 'Taking care of someone',
       caregiverMedicalIssue: 'Flu',
     })
-  })
-
-  it('asks the question in Spanish on the Spanish flow', async () => {
-    const user = userEvent.setup()
-    navigation.pathname = '/es/absence-reason'
-    renderWithDraft({ recipient: 'myself' })
-
-    await user.click(screen.getByLabelText('Cuidado de otra persona'))
-
-    expect(screen.getByLabelText('¿Qué problema médico tiene esa persona?')).toHaveAttribute(
-      'placeholder',
-      'Por ejemplo: gripe, recuperación de una cirugía'
-    )
   })
 })

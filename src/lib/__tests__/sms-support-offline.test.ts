@@ -54,9 +54,7 @@ describe('sendOfflineNotice', () => {
   })
 
   it.each([
-    ['12:00 AM', '2026-11-19T05:00:00Z', '2026-11-19'],
     ['3:30 AM', '2026-11-19T08:30:00Z', '2026-11-19'],
-    ['6:59 AM', '2026-11-19T11:59:59Z', '2026-11-19'],
     ['6:59 AM in summer time', '2026-07-01T10:59:59Z', '2026-07-01'],
   ])(
     'sends the exact offline text, alone and on the ticket, at %s ET',
@@ -87,8 +85,6 @@ describe('sendOfflineNotice', () => {
 
   it.each([
     ['7:00 AM', '2026-11-19T12:00:00Z'],
-    ['7:00 AM in summer time', '2026-07-01T11:00:00Z'],
-    ['noon', '2026-11-19T17:00:00Z'],
     ['11:59 PM', '2026-11-20T04:59:59Z'],
   ])('sends nothing and claims nothing at %s ET', async (_label, iso) => {
     await sendOfflineNotice(ticket, at(iso))

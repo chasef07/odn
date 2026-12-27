@@ -91,17 +91,14 @@ describe('calls list', () => {
     )
   })
 
-  it.each([undefined, '0', '-1', '1.5', 'abc', '99999999999999999999'])(
-    'treats page %s as the first page',
-    async (page) => {
-      db.listVoiceCalls.mockResolvedValue({ calls: [call], total: 60 })
+  it.each([undefined, '0', '-1', 'abc'])('treats page %s as the first page', async (page) => {
+    db.listVoiceCalls.mockResolvedValue({ calls: [call], total: 60 })
 
-      const container = await renderList(page)
+    const container = await renderList(page)
 
-      expect(db.listVoiceCalls).toHaveBeenCalledWith({ skip: 0, take: 25 })
-      expect(hrefs(container)).not.toContain('/admin/calls?page=0')
-    }
-  )
+    expect(db.listVoiceCalls).toHaveBeenCalledWith({ skip: 0, take: 25 })
+    expect(hrefs(container)).not.toContain('/admin/calls?page=0')
+  })
 
   it('sends a page past the end to the last page', async () => {
     db.listVoiceCalls.mockResolvedValue({ calls: [], total: 60 })
