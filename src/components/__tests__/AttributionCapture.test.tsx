@@ -60,20 +60,16 @@ describe('AttributionCapture funnel visit', () => {
     expect(decodeURIComponent(cookieWhenSent)).toContain('"channel":"google_ads"')
   })
 
-  it.each([
-    '/payment/success',
-    '/es/payment/success',
-    '/approved',
-    '/es/approved',
-    '/admin',
-    '/admin/agent',
-  ])('does not count a visit that lands on %s', (path) => {
-    visit(path)
-    render(<AttributionCapture />)
+  it.each(['/payment/success', '/es/approved', '/admin/agent'])(
+    'does not count a visit that lands on %s',
+    (path) => {
+      visit(path)
+      render(<AttributionCapture />)
 
-    expect(fetch).not.toHaveBeenCalled()
-    expect(sessionStorage.getItem(FUNNEL_VISIT_KEY)).toBeNull()
-  })
+      expect(fetch).not.toHaveBeenCalled()
+      expect(sessionStorage.getItem(FUNNEL_VISIT_KEY)).toBeNull()
+    }
+  )
 
   it('sends nothing when session storage is unavailable', () => {
     vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {

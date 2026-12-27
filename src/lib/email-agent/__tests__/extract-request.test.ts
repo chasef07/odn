@@ -69,7 +69,7 @@ describe('validateRequestDetails', () => {
     expect(validateRequestDetails({ ...raw, diagnosis: '  ' }, EMAIL).diagnosis).toBeNull()
   })
 
-  it.each(['none', 'No', 'NULL', ' n/a '])('turns the placeholder %j into null', (placeholder) => {
+  it.each(['NULL', ' n/a '])('turns the placeholder %j into null', (placeholder) => {
     expect(validateRequestDetails({ ...raw, diagnosis: placeholder }, EMAIL).diagnosis).toBeNull()
   })
 

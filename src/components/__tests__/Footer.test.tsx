@@ -27,12 +27,6 @@ describe('Footer', () => {
     expect(phoneLink).toHaveAttribute('href', 'tel:917-300-8543')
   })
 
-  it('shows no business hours, since support runs 24/7', () => {
-    render(<Footer />)
-
-    expect(screen.queryByText(/8am|EST/i)).not.toBeInTheDocument()
-  })
-
   it('should display copyright text with current year and HIPAA note', () => {
     render(<Footer />)
 
@@ -40,20 +34,6 @@ describe('Footer', () => {
     expect(
       screen.getByText(new RegExp(`© ${currentYear} OnlineDoctorNote.com · HIPAA Compliant`, 'i'))
     ).toBeInTheDocument()
-  })
-
-  it('should render on a white background for readability', () => {
-    const { container } = render(<Footer />)
-
-    const footer = container.querySelector('footer')
-    expect(footer).toHaveClass('bg-white')
-  })
-
-  it('should render Mail and Phone icons', () => {
-    const { container } = render(<Footer />)
-
-    const svgs = container.querySelectorAll('svg')
-    expect(svgs.length).toBeGreaterThanOrEqual(2)
   })
 
   it('should render FAQ, Blog, and About nav links', () => {

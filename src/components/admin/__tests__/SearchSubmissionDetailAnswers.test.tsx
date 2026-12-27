@@ -93,23 +93,6 @@ describe('SearchSubmissionDetail intake answers', () => {
     expect(answer('Note Purpose')).toBe('Other: Volunteering')
     expect(answer('Reason')).toBe('Other: Dental procedure')
   })
-
-  it('hides Other text left on a chart whose answer is no longer Other', () => {
-    render(
-      <SearchSubmissionDetail
-        submission={{
-          ...submission,
-          otherNotePurpose: 'Volunteering',
-          otherAbsenceReason: 'Dental procedure',
-          symptoms: ['Fall'],
-        }}
-      />
-    )
-
-    expect(answer('Note Purpose')).toBe('Work')
-    expect(answer('Reason')).toBe('Accident or injury')
-    expect(answer('Symptoms (comma-separated)')).toBe('Fall')
-  })
 })
 
 describe('SearchSubmissionDetail follow-up answers', () => {

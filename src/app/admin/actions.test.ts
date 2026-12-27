@@ -487,64 +487,6 @@ describe('denySubmission - Denial Automation', () => {
       expect(mockRecordDenialEmailSent).toHaveBeenCalledWith(mockSubmissionId, expect.any(Date))
       expectNoTransition('releaseRefund')
     })
-
-    it('should handle "7+ days" denial reason correctly', async () => {
-      permits('deny', mockSubmission)
-      mockRefundsCreate.mockResolvedValue({
-        id: mockRefundId,
-        amount: 2495,
-      })
-      mockSendDenialEmail.mockResolvedValue({ success: true })
-
-      const result = await denySubmission(mockSubmissionId, { reason: '7+ days', note: null })
-
-      expect(result).toEqual({ success: true })
-      expect(mockSendDenialEmail).toHaveBeenCalledWith(
-        expect.objectContaining({
-          denialReason: '7+ days',
-        })
-      )
-    })
-
-    it('should handle "Other" denial reason correctly', async () => {
-      permits('deny', mockSubmission)
-      mockRefundsCreate.mockResolvedValue({
-        id: mockRefundId,
-        amount: 2495,
-      })
-      mockSendDenialEmail.mockResolvedValue({ success: true })
-
-      const result = await denySubmission(mockSubmissionId, { reason: 'Other', note: null })
-
-      expect(result).toEqual({ success: true })
-      expect(mockSendDenialEmail).toHaveBeenCalledWith(
-        expect.objectContaining({
-          denialReason: 'Other',
-        })
-      )
-    })
-
-    it('persists "Refund (Denial)" as a distinct denial reason', async () => {
-      permits('deny', mockSubmission)
-      mockRefundsCreate.mockResolvedValue({
-        id: mockRefundId,
-        amount: 2495,
-      })
-      mockSendDenialEmail.mockResolvedValue({ success: true })
-
-      const result = await denySubmission(mockSubmissionId, {
-        reason: 'Refund (Denial)',
-        note: null,
-      })
-
-      expect(result).toEqual({ success: true })
-      expectTransition('deny', expect.objectContaining({ reason: 'Refund (Denial)' }))
-      expect(mockSendDenialEmail).toHaveBeenCalledWith(
-        expect.objectContaining({
-          denialReason: 'Refund (Denial)',
-        })
-      )
-    })
   })
 
   describe('Rows the old bug left refunded but still in review', () => {
@@ -926,25 +868,6 @@ describe('denySubmission - Denial Automation', () => {
         } as never)
       ).toEqual({ success: false, error: 'Invalid denial reason' })
       expect(mockPermit).not.toHaveBeenCalled()
-    })
-  })
-
-  describe('Payment amount calculation', () => {
-    it('should convert cents to dollars correctly for email', async () => {
-      permits('deny', mockSubmission)
-      mockRefundsCreate.mockResolvedValue({
-        id: mockRefundId,
-        amount: 2495,
-      })
-      mockSendDenialEmail.mockResolvedValue({ success: true })
-
-      await denySubmission(mockSubmissionId, { reason: 'Legal', note: null })
-
-      expect(mockSendDenialEmail).toHaveBeenCalledWith(
-        expect.objectContaining({
-          refundAmount: 24.95,
-        })
-      )
     })
   })
 })

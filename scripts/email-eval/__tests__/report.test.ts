@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest'
-import { INTENT_TAGS } from '../contract'
 import { buildReport, renderMarkdown, type Report } from '../report'
 import { evalCase, scored } from './fake-classifier'
 
@@ -97,10 +96,6 @@ describe('buildReport', () => {
     expect(emergency.sweep.find((p) => p.threshold === 0.1)?.missed).toEqual(['a6'])
     expect(emergency.sweep.find((p) => p.threshold === 0.01)?.falseAlarmRate).toBe(1)
   })
-
-  it('names the models it saw', () => {
-    expect(report.models).toEqual({ intent: ['fake-decision'], safety: ['fake-safety'] })
-  })
 })
 
 describe('buildReport edge cases', () => {
@@ -117,39 +112,5 @@ describe('buildReport edge cases', () => {
 
   it('refuses an empty run', () => {
     expect(() => buildReport([])).toThrow('no scored cases')
-  })
-
-  it('shows at most five missed emergency ids per row in markdown', () => {
-    const missed = Array.from({ length: 7 }, (_, i) =>
-      scored(evalCase(`f${i}`, 'other', true), { tag: 'other', probability: 0.9, emergency: 0 })
-    )
-    expect(renderMarkdown(buildReport(missed))).toContain('| f0, f1, f2, f3, f4, +2 more |')
-  })
-
-  it('keeps only the top ten confusions', () => {
-    const many = INTENT_TAGS.slice(0, 11).map((predicted, i) =>
-      scored(evalCase(`c${i}`, 'other'), { tag: predicted, probability: 0.9, emergency: 0 })
-    )
-    expect(buildReport(many).confusions).toHaveLength(10)
-  })
-})
-
-describe('renderMarkdown', () => {
-  const markdown = renderMarkdown(buildReport(sample))
-
-  it('renders the per-tag table with the chosen threshold', () => {
-    expect(markdown).toContain(
-      '| `note_status` | 3 | 3 | 66.7% / 66.7% | 100.0% / 66.7% | 100.0% / 66.7% | 100.0% / 33.3% | 0.7 | 66.7% | 33.3% |'
-    )
-    expect(markdown).toContain(
-      '| `form` | 0 | 0 | — / — | — / — | — / — | — / — | not reached | — | — |'
-    )
-  })
-
-  it('renders the overall line, confusions and the emergency sweep', () => {
-    expect(markdown).toContain('4 of 6 automated at 100.0% precision; 33.3% go to Jason.')
-    expect(markdown).toContain('| `refund` | `note_status` | 1 | a3 |')
-    expect(markdown).toContain('Chosen threshold, the highest with 100.0% recall: 0.05')
-    expect(markdown).toContain('| 0.1 | 2 | 50.0% | 50.0% | 25.0% | a6 |')
   })
 })

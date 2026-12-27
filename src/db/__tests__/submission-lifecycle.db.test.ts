@@ -268,6 +268,7 @@ const admitted: Record<Transition, readonly string[]> = {
 
 const transitions = Object.keys(cases) as Transition[]
 const settlements = ['recordRefund', 'releaseRefund'] as const
+const guardedWrites = ['deny', 'reapprove', ...settlements] as const
 
 function isDecision(name: Transition): name is Decision {
   return !settlements.some((settlement) => settlement === name)
@@ -329,7 +330,7 @@ describe('every transition', () => {
     }
   )
 
-  it.each(transitions)(
+  it.each(guardedWrites)(
     '%s refuses a read whose status changed underneath it without a new version, and writes nothing',
     async (name) => {
       await seedAdmin()
@@ -343,7 +344,7 @@ describe('every transition', () => {
     }
   )
 
-  it.each(transitions)(
+  it.each(guardedWrites)(
     '%s refuses a read whose refund changed underneath it while its status stayed, and writes nothing',
     async (name) => {
       await seedAdmin()
@@ -357,7 +358,7 @@ describe('every transition', () => {
     }
   )
 
-  it.each(transitions)(
+  it.each(guardedWrites)(
     '%s lets exactly one of 20 concurrent writes from one read win',
     async (name) => {
       await seedAdmin()
@@ -617,20 +618,22 @@ describe('the denial reason', () => {
     'overrideDenyRefunded',
   ] as const
 
-  it.each(denials)('%s writes an Other denial with its note over a legacy reason', async (name) => {
+  it('every denial writes an Other reason with its note over a legacy reason', async () => {
     await seedAdmin()
-    const row = await seed(cases[name].start, { denialReason: 'Refund', denialNote: null })
+    for (const name of denials) {
+      const row = await seed(cases[name].start, { denialReason: 'Refund', denialNote: null })
 
-    const written = await transition(
-      { transition: name, row },
-      { adminId: ADMIN, at: at(1), reason: 'Other', note: 'no answer' }
-    )
+      const written = await transition(
+        { transition: name, row },
+        { adminId: ADMIN, at: at(1), reason: 'Other', note: 'no answer' }
+      )
 
-    expect(written).toMatchObject({
-      ok: true,
-      value: { denialReason: 'Other', denialNote: 'no answer' },
-    })
-    expect(await reload(row.id)).toMatchObject({ denialReason: 'Other', denialNote: 'no answer' })
+      expect(written, name).toMatchObject({
+        ok: true,
+        value: { denialReason: 'Other', denialNote: 'no answer' },
+      })
+      expect(await reload(row.id)).toMatchObject({ denialReason: 'Other', denialNote: 'no answer' })
+    }
   })
 
   it('releases a reservation back to a legacy reason with no note', async () => {

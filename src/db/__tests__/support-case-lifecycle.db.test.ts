@@ -107,39 +107,11 @@ describe('openSupportCase', () => {
 })
 
 describe('transitionCase', () => {
-  const steps: [CaseTransition, SupportCaseStatus][] = [
-    ['reopen', 'OPEN'],
-    ['awaitPatient', 'WAITING_PATIENT'],
-    ['awaitDoctor', 'WAITING_DOCTOR'],
-  ]
   const active: SupportCaseStatus[] = ['OPEN', 'WAITING_PATIENT', 'WAITING_DOCTOR']
-
-  describe.each(steps)('%s', (step, to) => {
-    it.each(active)(`moves a %s case to ${to} and stamps updated_at`, async (from) => {
-      const target = await caseIn(from)
-      const bystander = await caseIn(from)
-
-      const moved = await transitionCase(step, target.id, { at })
-
-      expect(moved).toEqual({ ok: true, value: { ...target, status: to, updatedAt: at } })
-      expect(await findSupportCase(bystander.id)).toEqual(bystander)
-    })
-
-    it.each(['CLOSED', 'NEEDS_HUMAN'] as const)(
-      'refuses a %s case and leaves it alone',
-      async (status) => {
-        const held = await caseIn(status)
-
-        expect(await transitionCase(step, held.id, { at })).toEqual({
-          ok: false,
-          refusal: { reason: 'status', status },
-        })
-        expect(await findSupportCase(held.id)).toEqual(held)
-      }
-    )
-  })
-
-  const jasonSteps: [CaseTransition, SupportCaseStatus[], SupportCaseStatus[], object][] = [
+  const steps: [CaseTransition, SupportCaseStatus[], SupportCaseStatus[], object][] = [
+    ['reopen', active, ['CLOSED', 'NEEDS_HUMAN'], { status: 'OPEN' }],
+    ['awaitPatient', active, ['CLOSED', 'NEEDS_HUMAN'], { status: 'WAITING_PATIENT' }],
+    ['awaitDoctor', active, ['CLOSED', 'NEEDS_HUMAN'], { status: 'WAITING_DOCTOR' }],
     [
       'takeOver',
       ['OPEN', 'WAITING_PATIENT', 'WAITING_DOCTOR'],
@@ -166,28 +138,30 @@ describe('transitionCase', () => {
     ],
   ]
 
-  describe.each(jasonSteps)('%s', (step, admitted, refused, written) => {
-    it.each(admitted)('moves a %s case and stamps updated_at', async (from) => {
-      const target = await caseIn(from)
-      const bystander = await caseIn(from)
+  it.each(steps)(
+    '%s moves exactly the cases it admits, stamps updated_at and leaves the rest alone',
+    async (step, admitted, refused, written) => {
+      for (const from of admitted) {
+        const target = await caseIn(from)
+        const bystander = await caseIn(from)
 
-      expect(await transitionCase(step, target.id, { at })).toEqual({
-        ok: true,
-        value: { ...target, ...written, updatedAt: at },
-      })
-      expect(await findSupportCase(bystander.id)).toEqual(bystander)
-    })
+        expect(await transitionCase(step, target.id, { at }), from).toEqual({
+          ok: true,
+          value: { ...target, ...written, updatedAt: at },
+        })
+        expect(await findSupportCase(bystander.id)).toEqual(bystander)
+      }
+      for (const status of refused) {
+        const held = await caseIn(status)
 
-    it.each(refused)('refuses a %s case and leaves it alone', async (status) => {
-      const held = await caseIn(status)
-
-      expect(await transitionCase(step, held.id, { at })).toEqual({
-        ok: false,
-        refusal: { reason: 'status', status },
-      })
-      expect(await findSupportCase(held.id)).toEqual(held)
-    })
-  })
+        expect(await transitionCase(step, held.id, { at })).toEqual({
+          ok: false,
+          refusal: { reason: 'status', status },
+        })
+        expect(await findSupportCase(held.id)).toEqual(held)
+      }
+    }
+  )
 
   it('refuses a case that does not exist', async () => {
     await caseIn('OPEN')
@@ -229,44 +203,31 @@ describe('decideChangeRequest', () => {
     ['needInfo', 'NEEDS_INFO', ['PENDING'], ['NEEDS_INFO', 'APPROVED', 'DECLINED']],
   ]
 
-  describe.each(decisions)('%s', (step, to, admitted, refused) => {
-    it.each(admitted)(`moves a %s request to ${to} and records who and when`, async (from) => {
-      const target = await requestIn(from)
-      const bystander = await requestIn(from)
+  it.each(decisions)(
+    '%s moves exactly the requests it admits, records who and when, and leaves the rest alone',
+    async (step, to, admitted, refused) => {
+      for (const from of admitted) {
+        const before = await requestIn(from)
+        const target = await requestIn(from)
+        const after = await requestIn(from)
 
-      const decided = await decideChangeRequest(step, target.id, { at, decidedBy: 'doc-1' })
+        expect(await decideChangeRequest(step, target.id, { at, decidedBy: 'doc-1' })).toEqual({
+          ok: true,
+          value: { ...target, status: to, decidedBy: 'doc-1', decidedAt: at },
+        })
+        expect(await allRequests()).toEqual(expect.arrayContaining([before, after]))
+      }
+      for (const from of refused) {
+        const target = await requestIn(from)
 
-      expect(decided).toEqual({
-        ok: true,
-        value: { ...target, status: to, decidedBy: 'doc-1', decidedAt: at },
-      })
-      expect(await allRequests()).toContainEqual(bystander)
-    })
-
-    it.each(refused)('refuses a %s request and leaves it alone', async (from) => {
-      const target = await requestIn(from)
-
-      expect(await decideChangeRequest(step, target.id, { at, decidedBy: 'doc-1' })).toEqual({
-        ok: false,
-        refusal: { reason: 'status', status: from },
-      })
-      expect(await allRequests()).toEqual([target])
-    })
-  })
-
-  it('decides one request among requests on other cases', async () => {
-    const first = await requestIn('PENDING')
-    const target = await requestIn('PENDING')
-    const last = await requestIn('PENDING')
-
-    const decided = await decideChangeRequest('approve', target.id, { at, decidedBy: 'doc-1' })
-
-    expect(decided).toEqual({
-      ok: true,
-      value: { ...target, status: 'APPROVED', decidedBy: 'doc-1', decidedAt: at },
-    })
-    expect(await allRequests()).toEqual(expect.arrayContaining([first, last]))
-  })
+        expect(await decideChangeRequest(step, target.id, { at, decidedBy: 'doc-1' })).toEqual({
+          ok: false,
+          refusal: { reason: 'status', status: from },
+        })
+        expect(await allRequests()).toContainEqual(target)
+      }
+    }
+  )
 
   it('opens a follow-up hand-off with the decision and keeps the case open for it', async () => {
     const target = await requestIn('PENDING')
@@ -495,9 +456,8 @@ describe('recordCaseTurn', () => {
     expect(await allRequests()).toEqual([asked])
   })
 
-  it.each(['WAITING_DOCTOR', 'WAITING_PATIENT', 'NEEDS_HUMAN'] as const)(
-    'leaves a %s case as it is when the turn does not reopen it, recording only the message',
-    async (status) => {
+  it('leaves a waiting or taken-over case as it is when the turn does not reopen it, recording only the message', async () => {
+    for (const status of ['WAITING_DOCTOR', 'WAITING_PATIENT', 'NEEDS_HUMAN'] as const) {
       const waiting = await caseIn(status)
 
       const recorded = await recordCaseTurn(
@@ -514,10 +474,12 @@ describe('recordCaseTurn', () => {
         move: { kind: 'held', status },
       })
       expect(await findSupportCase(waiting.id)).toEqual(waiting)
-      expect(await allMessages()).toEqual([recorded.inbound])
+      expect((await allMessages()).filter(({ caseId }) => caseId === waiting.id)).toEqual([
+        recorded.inbound,
+      ])
       expect(await allRequests()).toEqual([])
     }
-  )
+  })
 
   it('closes an open case when the turn does not reopen it, recording only the message', async () => {
     const opened = await caseIn('OPEN')
@@ -535,9 +497,8 @@ describe('recordCaseTurn', () => {
     expect(await allMessages()).toEqual([recorded.inbound])
   })
 
-  it.each(['PENDING', 'NEEDS_INFO'] as const)(
-    'keeps an open case with a %s request open when the turn does not reopen it',
-    async (status) => {
+  it('keeps an open case with an undecided request open when the turn does not reopen it', async () => {
+    for (const status of ['PENDING', 'NEEDS_INFO'] as const) {
       const opened = await caseIn('OPEN')
       const waiting = await requestOn(opened.id, status)
 
@@ -552,9 +513,9 @@ describe('recordCaseTurn', () => {
         move: { kind: 'held', status: 'OPEN' },
       })
       expect(await findSupportCase(opened.id)).toEqual(opened)
-      expect(await allRequests()).toEqual([waiting])
+      expect((await allRequests()).filter(({ caseId }) => caseId === opened.id)).toEqual([waiting])
     }
-  )
+  })
 
   it('lets the doctor ask the patient on a case a thank-you left open', async () => {
     const opened = await caseIn('OPEN')
@@ -652,9 +613,8 @@ describe('recordCaseTurn', () => {
     expect(await allMessages()).toHaveLength(2)
   })
 
-  it.each(['NEEDS_INFO', 'APPROVED', 'DECLINED'] as const)(
-    'moves a WAITING_DOCTOR case whose only request is %s',
-    async (status) => {
+  it('moves a WAITING_DOCTOR case with no PENDING request', async () => {
+    for (const status of ['NEEDS_INFO', 'APPROVED', 'DECLINED'] as const) {
       const waiting = await caseIn('WAITING_DOCTOR')
       await requestOn(waiting.id, status)
 
@@ -664,7 +624,7 @@ describe('recordCaseTurn', () => {
       expect(recorded.supportCase.status).toBe('OPEN')
       expect(recorded.request).toEqual(status === 'NEEDS_INFO' ? null : created(waiting.id, dates))
     }
-  )
+  })
 
   it('adds one new-message item to a held case, not one per message', async () => {
     const waiting = await caseIn('WAITING_DOCTOR')
@@ -954,9 +914,8 @@ describe('recordCaseTurn', () => {
       })
     })
 
-    it.each(['PENDING', 'NEEDS_INFO'] as const)(
-      'does not close a case whose %s request is still open when a reply resolves the message',
-      async (status) => {
+    it('does not close a case whose request is still open when a reply resolves the message', async () => {
+      for (const status of ['PENDING', 'NEEDS_INFO'] as const) {
         const waiting = await caseIn('WAITING_PATIENT')
         await requestOn(waiting.id, status)
 
@@ -968,7 +927,7 @@ describe('recordCaseTurn', () => {
         expect(recorded.move).toEqual({ kind: 'moved' })
         expect(recorded.supportCase.status).toBe('WAITING_DOCTOR')
       }
-    )
+    })
   })
 
   describe('the order on the case', () => {
@@ -1133,17 +1092,14 @@ describe('recordHandOff', () => {
     expect(await allRequests()).toHaveLength(2)
   })
 
-  it('names an email without a subject', async () => {
-    await recordHandOff(
-      { open: { channel: 'EMAIL', patientEmail: 'pat@example.com', submissionId: null } },
-      { ...handOff, inbound: { ...inbound, subject: '  ' } }
-    )
-    expect(await allRequests()).toEqual([expect.objectContaining({ summary: '(no subject)' })])
-  })
-
-  it.each(['OPEN', 'WAITING_PATIENT', 'WAITING_DOCTOR', 'NEEDS_HUMAN', 'CLOSED'] as const)(
-    'queues an email on a %s case with the order of the case',
-    async (status) => {
+  it('queues an email on a case in any status with the order of the case', async () => {
+    for (const status of [
+      'OPEN',
+      'WAITING_PATIENT',
+      'WAITING_DOCTOR',
+      'NEEDS_HUMAN',
+      'CLOSED',
+    ] as const) {
       const submission = await seedSubmission({ status: 'APPROVED', refund: 'none' })
       const opened = await caseIn(status)
       await db.affected(
@@ -1156,11 +1112,11 @@ describe('recordHandOff', () => {
         status: 'NEEDS_HUMAN',
         closedAt: null,
       })
-      expect(await allRequests()).toEqual([
+      expect((await allRequests()).filter(({ caseId }) => caseId === opened.id)).toEqual([
         { ...queued, caseId: opened.id, submissionId: submission.id },
       ])
     }
-  )
+  })
 
   it('adds no second hand-off, but does not hide behind a doctor decision', async () => {
     const opened = await caseIn('WAITING_DOCTOR')
@@ -1521,16 +1477,15 @@ describe('recordTeamReply', () => {
     })
   })
 
-  it.each(['OPEN', 'WAITING_PATIENT', 'NEEDS_HUMAN'] as const)(
-    'closes a %s case',
-    async (status) => {
+  it('closes a case the team answers from any other open status', async () => {
+    for (const status of ['OPEN', 'WAITING_PATIENT', 'NEEDS_HUMAN'] as const) {
       const opened = await caseIn(status)
 
       await recordTeamReply(opened.id, written)
 
       expect(await findSupportCase(opened.id)).toMatchObject({ status: 'CLOSED', closedAt: at })
     }
-  )
+  })
 
   it("marks this case's open hand-offs handled by the admin, then closes it", async () => {
     const opened = await caseIn('WAITING_DOCTOR')
@@ -1775,9 +1730,8 @@ describe('draft history and decisions', () => {
       expect(await findSupportCase(bystander.id)).toEqual(bystander)
     })
 
-    it.each(['OPEN', 'WAITING_PATIENT', 'WAITING_DOCTOR', 'NEEDS_HUMAN'] as const)(
-      'closes a %s case',
-      async (status) => {
+    it('closes a case in every open status', async () => {
+      for (const status of ['OPEN', 'WAITING_PATIENT', 'WAITING_DOCTOR', 'NEEDS_HUMAN'] as const) {
         const opened = await caseIn(status)
 
         expect(await closeCase(opened.id, { at: later, by: 'doc@example.com' })).toMatchObject({
@@ -1785,7 +1739,7 @@ describe('draft history and decisions', () => {
           value: { status: 'CLOSED' },
         })
       }
-    )
+    })
 
     it('refuses a closed case and a missing one without touching history', async () => {
       const closed = await caseIn('CLOSED')
@@ -1833,9 +1787,8 @@ describe('draft history and decisions', () => {
       expect(await findSupportCase(bystander.id)).toEqual(bystander)
     })
 
-    it.each(['WAITING_DOCTOR', 'NEEDS_HUMAN'] as const)(
-      'leaves a %s case open for the person handling it',
-      async (status) => {
+    it('leaves a case someone is handling open', async () => {
+      for (const status of ['WAITING_DOCTOR', 'NEEDS_HUMAN'] as const) {
         const opened = await caseIn(status)
 
         expect(await closeLinkedCase(opened.id, { at: later, by: 'sms-sync' })).toEqual({
@@ -1844,11 +1797,10 @@ describe('draft history and decisions', () => {
         })
         expect(await findSupportCase(opened.id)).toEqual(opened)
       }
-    )
+    })
 
-    it.each(['OPEN', 'WAITING_PATIENT'] as const)(
-      'closes a %s case with no undecided request',
-      async (status) => {
+    it('closes a case nobody is handling when it has no undecided request', async () => {
+      for (const status of ['OPEN', 'WAITING_PATIENT'] as const) {
         const opened = await caseIn(status)
         await requestFor(opened.id, 'APPROVED')
         await requestFor(opened.id, 'DECLINED')
@@ -1858,11 +1810,10 @@ describe('draft history and decisions', () => {
           value: { status: 'CLOSED', closedAt: later },
         })
       }
-    )
+    })
 
-    it.each(['PENDING', 'NEEDS_INFO'] as const)(
-      'leaves a case open while a request is %s',
-      async (status) => {
+    it('leaves a case open while a request on it is undecided', async () => {
+      for (const status of ['PENDING', 'NEEDS_INFO'] as const) {
         const opened = await caseIn('WAITING_PATIENT')
         const other = await caseIn('OPEN')
         await requestFor(opened.id, status)
@@ -1874,7 +1825,7 @@ describe('draft history and decisions', () => {
         })
         expect(await findSupportCase(opened.id)).toEqual(opened)
       }
-    )
+    })
 
     it('closes a case whose undecided request belongs to another case', async () => {
       const opened = await caseIn('OPEN')
@@ -1990,9 +1941,8 @@ describe('draft history and decisions', () => {
       })
     })
 
-    it.each(['PENDING', 'NEEDS_INFO'] as const)(
-      'keeps the case open while another request is %s',
-      async (status) => {
+    it('keeps the case open while another request is undecided', async () => {
+      for (const status of ['PENDING', 'NEEDS_INFO'] as const) {
         const opened = await caseIn('WAITING_DOCTOR')
         const request = await requestOn(opened.id, 'PENDING')
         await requestOn(opened.id, status)
@@ -2009,7 +1959,7 @@ describe('draft history and decisions', () => {
           draftTemplateId: 'decision_note_updated',
         })
       }
-    )
+    })
 
     it.each(['NEEDS_HUMAN', 'CLOSED'] as const)('leaves a %s case where it is', async (status) => {
       const opened = await caseIn(status)

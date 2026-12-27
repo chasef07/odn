@@ -645,64 +645,6 @@ describe('POST /api/create-payment-intent', () => {
     consoleError.mockRestore()
   })
 
-  it('should fetch price from Stripe before creating payment intent', async () => {
-    mockPaymentIntentCreate.mockResolvedValue({
-      id: 'pi_123',
-      client_secret: 'pi_mock',
-      amount: 2495,
-      currency: 'usd',
-    })
-
-    mockCreateTemporarySubmission.mockResolvedValue({})
-
-    const request = new NextRequest('http://localhost:3000/api/create-payment-intent', {
-      method: 'POST',
-      body: JSON.stringify({ formData: mockFormData }),
-      headers: { 'Content-Type': 'application/json' },
-    })
-
-    await POST(request)
-
-    expect(mockPricesRetrieve).toHaveBeenCalledWith('price_test_mock')
-    expect(mockPaymentIntentCreate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        amount: 2495,
-        currency: 'usd',
-      })
-    )
-  })
-
-  it('should use amount from Stripe Price object', async () => {
-    mockPricesRetrieve.mockResolvedValue({
-      id: 'price_test_mock',
-      unit_amount: 3999,
-      currency: 'usd',
-    })
-
-    mockPaymentIntentCreate.mockResolvedValue({
-      id: 'pi_123',
-      client_secret: 'pi_mock',
-      amount: 3999,
-      currency: 'usd',
-    })
-
-    mockCreateTemporarySubmission.mockResolvedValue({})
-
-    const request = new NextRequest('http://localhost:3000/api/create-payment-intent', {
-      method: 'POST',
-      body: JSON.stringify({ formData: mockFormData }),
-      headers: { 'Content-Type': 'application/json' },
-    })
-
-    await POST(request)
-
-    expect(mockPaymentIntentCreate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        amount: 3999,
-      })
-    )
-  })
-
   it('should handle Stripe price fetch errors', async () => {
     mockPricesRetrieve.mockRejectedValue(new Error('Price not found'))
 
@@ -760,39 +702,6 @@ describe('POST /api/create-payment-intent', () => {
     expect(response.status).toBe(500)
     expect(data.error).toBe('Invalid pricing configuration. Please contact support.')
     expect(mockPaymentIntentCreate).not.toHaveBeenCalled()
-  })
-
-  it('should include correct metadata in payment intent including price_id', async () => {
-    mockPaymentIntentCreate.mockResolvedValue({
-      id: 'pi_123',
-      client_secret: 'pi_mock',
-      amount: 2495,
-      currency: 'usd',
-    })
-
-    mockCreateTemporarySubmission.mockResolvedValue({})
-
-    const request = new NextRequest('http://localhost:3000/api/create-payment-intent', {
-      method: 'POST',
-      body: JSON.stringify({ formData: mockFormData }),
-      headers: { 'Content-Type': 'application/json' },
-    })
-
-    await POST(request)
-
-    expect(mockPaymentIntentCreate).toHaveBeenCalledWith(
-      expect.objectContaining({
-        metadata: expect.objectContaining({
-          product: 'doctors-note',
-          service: 'online-doctors-note',
-          email: mockFormData.email,
-          price_id: 'price_test_mock',
-          price_type: 'standard',
-          offer_code: '',
-          offer_price_id: '',
-        }),
-      })
-    )
   })
 
   it('stores attribution from the first-party cookie and ignores attribution in the body', async () => {

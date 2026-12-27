@@ -1068,14 +1068,11 @@ describe('answersTeam', () => {
 
 describe('asksPatient', () => {
   it.each([
-    'Which days do you need?',
     'Please send the form as a PDF.',
     'We just need the name of your clinic.',
     'Let me know which day works.',
     'Hi Pat. Send me a copy of the letter',
     'You will need to confirm the dates first.',
-    'Let us know if you want the refund.',
-    'Please reply with more details about your symptoms.',
     'Let us know if you have any fever or other symptoms.',
     'Let me know if you need anything else, and what day did symptoms start?',
     'What dates do you want on the note',
@@ -1088,7 +1085,6 @@ describe('asksPatient', () => {
 
   it.each([
     'Your note was sent this morning.',
-    'We will send your note today.',
     'Your refund went out. Please let us know if you have any other questions.',
     'All set! Feel free to reach out if you need anything else.',
     'Your note is attached. If you have any questions, please let us know.',

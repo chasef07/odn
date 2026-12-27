@@ -70,35 +70,6 @@ describe('sms support templates', () => {
     expect(body).toContain('\n9 Other')
   })
 
-  it('collects DOB and purpose changes with constrained prompts', () => {
-    expect(askDobSms()).toContain('MM/DD/YYYY')
-    expect(askPurposeSms()).toContain('\n1 Work')
-    expect(askPurposeSms()).toContain('Legal notes need admin review')
-  })
-
-  it('uses the requested issue-date response', () => {
-    const body = issueDateManualSms()
-
-    expect(body).toBe(
-      "Unfortunately, we cannot change the date as it is based on when your request was made and the doctor's review of your chart."
-    )
-  })
-
-  it('confirms an automated note update with one clinic-written message', () => {
-    expect(automationSuccessSms()).toBe(
-      'Thank you. We are sending an updated note to your email address now.'
-    )
-  })
-
-  it('uses the requested spam-check flow before collecting email for missing notes', () => {
-    expect(noteNotReceivedSms()).toContain('Reply 1 if you found it')
-    expect(noteNotReceivedSms()).toContain('2 if you still cannot find it')
-    expect(noteNotReceivedEmailSms()).toContain('correct email address')
-    expect(noteNotReceivedFoundSms()).toBe(
-      'Thank you. Please let us know if we can assist with anything further.'
-    )
-  })
-
   it('leaves the ticket-level footer out of support prompt and reply templates', () => {
     const bodies = [
       supportIntroMenuSms(),

@@ -76,8 +76,8 @@ describe('every table descriptor matches the migrated schema', () => {
     expect(literals.sort()).toEqual([...DENIAL_REASONS].sort())
   })
 
-  for (const table of Object.values(tables)) {
-    it(`${table.name}: every column exists, nothing is missing, and nullability and kind match`, async () => {
+  it('every table has exactly its declared columns, with matching nullability and kind', async () => {
+    for (const table of Object.values(tables)) {
       const { rows } = await getPool().query<ColumnRow>(
         'SELECT column_name, is_nullable, data_type, udt_name FROM information_schema.columns WHERE table_schema = $1 AND table_name = $2',
         ['public', table.name]
@@ -95,12 +95,12 @@ describe('every table descriptor matches the migrated schema', () => {
         ])
       )
 
-      expect(Object.fromEntries(declared)).toEqual(Object.fromEntries(live))
+      expect(Object.fromEntries(declared), table.name).toEqual(Object.fromEntries(live))
 
       const columns = [...declared.keys()].map((name) => `"${name}"`).join(', ')
       await expect(
         getPool().query(`SELECT ${columns} FROM "${table.name}" LIMIT 0`)
       ).resolves.toBeTruthy()
-    })
-  }
+    }
+  })
 })

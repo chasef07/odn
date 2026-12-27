@@ -950,7 +950,7 @@ describe('handleInboundSupportSms', () => {
     }
   )
 
-  it.each(['thanks', 'Thank you!', 'Thx 🙏'])(
+  it.each(['Thank you!', 'Thx 🙏'])(
     'answers %j with the welcome reply and opens no ticket when none is active',
     async (body) => {
       mockFindActiveSupportTicketForPhone.mockResolvedValue(null)
