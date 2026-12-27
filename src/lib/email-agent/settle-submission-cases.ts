@@ -73,7 +73,12 @@ async function waitsForForm(caseId: string, requests: ChangeRequest[]): Promise<
   return messages.some((message) => message.templateId === 'ask_form_pdf')
 }
 
-export async function closeCaseIfSettled(caseId: string, by: string, at: Date): Promise<boolean> {
+export async function closeCaseIfSettled(
+  caseId: string,
+  by: string,
+  at: Date,
+  { evenWithoutForm = false }: { evenWithoutForm?: boolean } = {}
+): Promise<boolean> {
   const [supportCase, requests] = await Promise.all([
     findSupportCase(caseId),
     listCaseChangeRequests(caseId),
@@ -81,7 +86,7 @@ export async function closeCaseIfSettled(caseId: string, by: string, at: Date): 
   if (!supportCase || supportCase.status === 'CLOSED') return false
   if (holdsDecisionReply(supportCase)) return false
   if (requests.some((open) => isUndecided(open.status))) return false
-  if (await waitsForForm(caseId, requests)) return false
+  if (!evenWithoutForm && (await waitsForForm(caseId, requests))) return false
   const closed = await closeCase(caseId, { at, by })
   if (!closed.ok) return false
   await markCaseThreadRead(caseId)

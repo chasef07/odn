@@ -258,7 +258,9 @@ export const resolveIssue = adminAction(
         await transitionCase('awaitPatient', request.caseId, { at: now() })
         await markCaseThreadRead(request.caseId)
       } else if (!effect.followUp) {
-        await closeCaseIfSettled(request.caseId, admin.email, now())
+        await closeCaseIfSettled(request.caseId, admin.email, now(), {
+          evenWithoutForm: parsed.data === 'handled',
+        })
         if (usesStandardDeny && order) {
           await settleOrderSupportCases(order.id, 'denied', admin.email, now())
         } else if (settlesNote && order) {
