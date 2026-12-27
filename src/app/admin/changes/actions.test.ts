@@ -421,36 +421,18 @@ describe('resolveIssue', () => {
     })
   })
 
-  it('refuses to approve, deny or ask on a form, and records it as handled', async () => {
+  it('sends Jason’s answer to a question for the doctor', async () => {
     m.findRequest.mockResolvedValue(request({ kind: 'FORM' }))
-    for (const action of ['approve', 'deny', 'askInfo'] as const) {
-      expect(await resolveIssue('req_1', action, 'Text')).toEqual({
-        ok: false,
-        error: 'That action does not fit this request',
-      })
-    }
-    expect(m.decide).not.toHaveBeenCalled()
 
-    expect(await resolveIssue('req_1', 'handled')).toEqual({ ok: true, warning: null })
-    expect(m.decide.mock.calls[0][0]).toBe('handle')
-    expect(m.decide.mock.calls[0][3]).toBeNull()
-  })
-
-  it('sends Jason’s answer to a note request with no order linked', async () => {
-    m.findRequest.mockResolvedValue(request({ kind: 'DIAGNOSIS', submissionId: null }))
-    const unlinked = { ...SEEN, orderId: null, orderUpdatedAt: null }
-
-    expect(await resolveIssueOnScreen('req_1', 'approve', unlinked, 'We cannot add that.')).toEqual(
-      {
-        ok: true,
-        warning: null,
-      }
-    )
+    expect(await resolveIssue('req_1', 'approve', 'We cannot complete that form.')).toEqual({
+      ok: true,
+      warning: null,
+    })
     expect(m.decide.mock.calls[0][3]).toMatchObject({
       templateId: 'decision_doctor_answer',
-      body: expect.stringContaining('We cannot add that.'),
+      body: expect.stringContaining('We cannot complete that form.'),
     })
-    expect(await resolveIssueOnScreen('req_1', 'approve', unlinked, '')).toEqual({
+    expect(await resolveIssue('req_1', 'approve', '')).toEqual({
       ok: false,
       error: 'Write the message for the patient',
     })

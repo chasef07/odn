@@ -286,7 +286,7 @@ describe('SupportIssueButtons', () => {
     expect(resolveIssue).not.toHaveBeenCalled()
   })
 
-  it('marks any request handled without an email, and offers a hand-off or a form nothing else but a refund', async () => {
+  it('marks any request handled without an email, and offers a hand-off nothing else', async () => {
     const user = userEvent.setup()
     const { rerender } = render(
       <Callout request={request('req_1', { kind: 'REVIEW' })} note={null} />
@@ -294,14 +294,6 @@ describe('SupportIssueButtons', () => {
     expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual([
       'Mark as handled',
     ])
-
-    for (const kind of ['REVIEW', 'FORM'] as const) {
-      rerender(<Callout request={request(kind, { kind })} note={ORDER} />)
-      expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual([
-        'Mark as handled',
-        'Refund',
-      ])
-    }
 
     for (const kind of ['REFUND', 'DATES', 'MAYBE_REPLY', 'FORM', 'REVIEW'] as const) {
       resolveIssue.mockClear()

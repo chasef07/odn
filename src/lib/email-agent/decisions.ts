@@ -7,7 +7,7 @@ export type IssueAction = (typeof ISSUE_ACTIONS)[number]
 
 export type IssueKind = 'refund' | 'dates' | 'note' | 'question' | 'handOff'
 
-export type DoctorIssueKind = Exclude<IssueKind, 'question' | 'handOff'>
+export type DoctorIssueKind = Exclude<IssueKind, 'handOff'>
 
 export function issueKind(kind: ChangeRequestKind): IssueKind {
   switch (kind) {
@@ -37,13 +37,14 @@ export function isDoctorDecision(kind: ChangeRequestKind): boolean {
 
 export function allowsAction(kind: ChangeRequestKind, action: IssueAction): boolean {
   if (action === 'refund') return issueKind(kind) !== 'refund'
-  return action === 'handled' || (isDoctorDecision(kind) && issueKind(kind) !== 'question')
+  return action === 'handled' || isDoctorDecision(kind)
 }
 
 export function takesText(kind: ChangeRequestKind, action: IssueAction, hasOrder = true): boolean {
   if (action === 'askInfo') return true
   if (action !== 'approve') return false
-  return issueKind(kind) === 'note' && !hasOrder
+  const issue = issueKind(kind)
+  return issue === 'question' || (issue === 'note' && !hasOrder)
 }
 
 const ASK_ANYTHING_ELSE = 'Is there anything else the doctor should know about your request?'
@@ -78,9 +79,10 @@ export function defaultDeclineText(kind: ChangeRequestKind): string {
     case 'dates':
       return 'Sorry, you have already reached the limit for note changes, so we are not able to change the dates on your note at this time. Your current note stays valid.'
     case 'note':
+      return 'Sorry, you have already reached the limit for note changes, so we are not able to make this change to your note at this time. Your current note stays valid.'
     case 'question':
     case 'handOff':
-      return 'Sorry, you have already reached the limit for note changes, so we are not able to make this change to your note at this time. Your current note stays valid.'
+      return TEMPLATES.decision_question_declined.body
   }
 }
 
