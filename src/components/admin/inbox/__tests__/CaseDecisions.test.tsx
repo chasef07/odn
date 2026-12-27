@@ -315,28 +315,20 @@ describe('deciding a case beside its chart', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  it('edits the chart on a request that changes no note, and saves without sending', async () => {
+  it('edits the open chart on a request that changes no note, and sends it', async () => {
     const user = userEvent.setup()
     render(screenOf([on('look', { kind: 'REVIEW' })]))
 
-    await user.click(screen.getByText('Edit chart'))
+    expect(screen.queryByLabelText('Find another order')).toBeNull()
     await user.clear(screen.getByLabelText('Email'))
     await user.type(screen.getByLabelText('Email'), 'pat.new@example.com')
-    await user.click(screen.getByRole('button', { name: 'Save chart only' }))
+    await user.click(screen.getByRole('button', { name: 'Save and Send' }))
 
     expect(actions.updateChart).toHaveBeenCalledExactlyOnceWith(
       'look',
       SEEN,
-      expect.objectContaining({ email: 'pat.new@example.com' }),
-      false
+      expect.objectContaining({ email: 'pat.new@example.com' })
     )
-    expect((await screen.findByRole('status')).textContent).toBe(
-      'Chart saved. Nothing was sent to the patient.'
-    )
-    expect(router.push).not.toHaveBeenCalled()
-
-    await user.click(screen.getByRole('button', { name: 'Save and send updated note' }))
-    expect(actions.updateChart).toHaveBeenLastCalledWith('look', SEEN, expect.anything(), true)
     await waitFor(() => expect(router.push).toHaveBeenCalledExactlyOnceWith('/next?after=look'))
     expect(screen.getByRole('status').textContent).toContain('Note sent to the patient.')
   })
@@ -346,15 +338,14 @@ describe('deciding a case beside its chart', () => {
     actions.updateChart.mockResolvedValue({ ok: true, warning: 'The email failed.' })
     render(screenOf([on('look', { kind: 'REVIEW' })]))
 
-    await user.click(screen.getByText('Edit chart'))
-    await user.click(screen.getByRole('button', { name: 'Save and send updated note' }))
+    await user.click(screen.getByRole('button', { name: 'Save and Send' }))
 
     expect((await screen.findByRole('alert')).textContent).toContain('The email failed.')
     expect(router.push).not.toHaveBeenCalled()
   })
 
   it.each([{ status: 'DENIED' }, { status: 'MANUAL' }, { stripeRefundId: 're_1' }] as const)(
-    'offers no note to send when the order is %o',
+    'offers no chart to edit when the order is %o, since no note can be sent',
     (change) => {
       render(
         screenOf([on('look', { kind: 'REVIEW' })], {
@@ -362,8 +353,8 @@ describe('deciding a case beside its chart', () => {
         })
       )
 
-      expect(screen.queryByRole('button', { name: /send/, hidden: true })).toBeNull()
-      expect(screen.getByRole('button', { name: 'Save chart only', hidden: true })).not.toBeNull()
+      expect(screen.queryByRole('region', { name: 'Note edits' })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Save and Send' })).toBeNull()
     }
   )
 

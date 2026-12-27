@@ -42,10 +42,11 @@ case, and **Review one at a time** opens the cases in turn. A case is one screen
 - **Every open request**, grouped by order. Next to each button is what it will do, including what
   else it settles on that order. A refund request warns when the patient wrote again after asking.
 - **The chart**, which can be edited there. **Approve** on a date or note change saves the edits and
-  sends the note. On any other request, open **Edit chart**: **Save chart only** sends nothing, and
-  **Save and send updated note** leaves the request open for you to decide.
+  sends the note. On any other request, **Save and Send** saves the edits, sends the note and leaves
+  the request open for you to decide. If the order is not approved yet, this approves it. When no note can
+  be sent (a denied, refunded or Manual order), edit the chart from **Open full patient chart**.
 - **The order.** If none is linked, choose one of the patient's orders or search by name, email or
-  order number. **Wrong order?** changes a linked one.
+  order number. A linked order cannot be changed here.
 
 An answer to a Maybe shows the patient's latest dates, the dates on the chart and the days allowed.
 
@@ -75,7 +76,7 @@ case** link.
   refunds nothing.
 
 **When the agent got it wrong**, use the small **Flag this reply** link under an agent reply, or
-**Flag this case** under the patient's address, here or on the case page. Pick **I'd word this
+the **Flag this case** button beside the title, here or on the case page. Pick **I'd word this
 differently** and write what you would say, or **The agent should have handled this** with a note if
 you want. Nothing is sent and the case does not change. The flag shows who wrote it and when, and
 only that person can edit or remove it. The **Flagged** tab in Customer support issues lists them,

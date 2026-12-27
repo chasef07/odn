@@ -637,8 +637,7 @@ export const updateChart = adminAction(
     admin,
     requestId: string,
     seen: SeenOnScreen,
-    edits: InlineNoteEdits,
-    send: boolean
+    edits: InlineNoteEdits
   ): Promise<IssueResult> => {
     const request = await findChangeRequest(requestId)
     if (!request) return { ok: false, error: REQUEST_GONE }
@@ -655,18 +654,9 @@ export const updateChart = adminAction(
     const planned = planFromEdits(order, edits)
     if (!planned.ok) return planned
 
-    if (!send) {
-      if (Object.keys(planned.plan.patch).length === 0) {
-        return { ok: false, error: 'Nothing to save: the chart already says this' }
-      }
-      await updateSubmissionDetails(order.id, planned.plan.patch, now())
-      revalidateIssue(request.caseId, order.id)
-      return { ok: true, warning: null }
-    }
-
     const refusal =
       order.status === SubmissionStatus.MANUAL
-        ? 'A Manual order has no note email. Save the chart, then send the note yourself'
+        ? 'A Manual order has no note email. Send the note yourself'
         : notApprovable(order)
     if (refusal) return { ok: false, error: refusal }
     const issued = await issueNote(order, planned.plan, admin)
