@@ -37,16 +37,14 @@ export function isDoctorDecision(kind: ChangeRequestKind): boolean {
 
 export function allowsAction(kind: ChangeRequestKind, action: IssueAction): boolean {
   if (action === 'refund') return issueKind(kind) !== 'refund'
-  return isDoctorDecision(kind)
-    ? action !== 'handled'
-    : action === 'handled' || action === 'approve'
+  return isDoctorDecision(kind) === (action !== 'handled')
 }
 
 export function takesText(kind: ChangeRequestKind, action: IssueAction, hasOrder = true): boolean {
   if (action === 'askInfo') return true
   if (action !== 'approve') return false
   const issue = issueKind(kind)
-  return issue === 'question' || issue === 'handOff' || (issue === 'note' && !hasOrder)
+  return issue === 'question' || (issue === 'note' && !hasOrder)
 }
 
 const ASK_ANYTHING_ELSE = 'Is there anything else the doctor should know about your request?'
@@ -102,6 +100,12 @@ export function issueTransition(action: IssueAction): IssueTransition {
       return 'approve'
   }
 }
+
+export const EMAIL_UNSENT =
+  'Nothing was done: an earlier decision email on this case was not sent. Retry it on this page first, or mark it as sent.'
+
+export const REFUND_UNKNOWN =
+  'A refund for this order was started but its outcome is unknown. Settle it on the order page, then decide here.'
 
 export const NOTE_EMAIL_FAILED_REASON = 'note email failed: resend the note from the order page'
 

@@ -50,7 +50,6 @@ vi.mock('@/app/admin/_actions/agent-flags', () => ({
   editFlag: vi.fn(),
   removeFlag: vi.fn(),
 }))
-vi.mock('@/db/refund-requests', () => ({ listOpenRefundRequests: vi.fn(async () => []) }))
 vi.mock('@/db/patient-panel', () => ({ loadPatientPanel: db.loadPatientPanel }))
 vi.mock('@/db/email-agent-pause', () => ({ agentPause: db.agentPause }))
 vi.mock('@/db/close-links', () => ({ listLinkedCloses: db.listLinkedCloses }))

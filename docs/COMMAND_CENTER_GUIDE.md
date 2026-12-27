@@ -39,8 +39,10 @@ case, and **Review one at a time** opens the cases in turn. A case is one screen
 - **The conversation**, oldest first, opened at the patient's latest message. Emails about the order, such as
   "Maybe email sent: offered up to 3 days", are dated lines in the same thread. The database keeps
   only the time of the last note email, so an earlier one is not listed.
+- **The reply box**, under the conversation. Write to the patient for any reason. Sending keeps the
+  case and everything open on it in the queue.
 - **Every open request**, grouped by order. Next to each button is what it will do, including what
-  else it settles on that order. A refund request warns when the patient wrote again after asking.
+  else it settles on that order.
 - **The chart**, which can be edited there. **Approve** on a date or note change saves the edits and
   sends the note. On any other request, **Save and Send** saves the edits, sends the note and leaves
   the request open for you to decide. If the order is not approved yet, this approves it. When no note can
@@ -64,16 +66,12 @@ case** link.
 - **Refund reason.** The menu is the same one used when denying an order. It starts on what the
   patient said (a note that was not accepted, a duplicate charge, otherwise a customer refund) and
   you can change it. **Refund** is also offered on other requests when the order can be refunded, unless a refund request for that order is already on the screen.
-- **Finish refund** replaces **Refund**, and **Deny** is hidden, when a refund was started but Stripe did not
-  confirm it. It checks Stripe first, then records the refund or sends it again. It cannot refund twice.
-- **Add a message (optional)** on a date or note change. Approve sends it in the patient's email
-  thread, after the new note. If the new note's own email fails, the message is not sent and the
-  warning repeats its text.
-- **Writing without deciding.** When you write to the patient, choose **Wait for their answer** (the
-  request leaves the queue until they reply) or **No answer needed** (the message is sent and the
-  request stays in the queue). The second choice is off while the case has a "Needs a look" item, because a message without a decision would close it.
-- **A message that mentions a refund** asks before it is sent when no refund is recorded. Sending it
-  refunds nothing.
+- **A refund with an unknown outcome.** When a refund was started but Stripe did not confirm it, a
+  refund, date or note request says so, and **Approve**, **Refund** and **Deny** are hidden until the
+  refund is settled. Mark as handled does not settle it.
+- **Mark as handled**, at the top beside **Skip to next case**, sends nothing to the patient, marks
+  every open request on the case as handled, closes the case and opens the next one. The agent never
+  tells the patient a handled request was approved or declined.
 
 **When the agent got it wrong**, use the small **Flag this reply** link under an agent reply, or
 the **Flag this case** button beside the title, here or on the case page. Pick **I'd word this
@@ -86,7 +84,7 @@ newest first. It is not the **Flagged** tab in the Inbox, which holds cases the 
 order, then others from the same email address, with every message, decision and what the agent did.
 
 After ✓ or ✗, exactly one reply goes to the patient in their original email thread, and the case
-closes once nothing else is open on it. A refund sends no other email. An optional message on an approved change is a second email. A date change also emails the new note itself, as every
+closes once nothing else is open on it. A refund sends no other email. A date change also emails the new note itself, as every
 reissued note does.
 
 After ?, the case waits on the patient. Their answer comes back to this queue, and the agent tells
@@ -101,7 +99,7 @@ there, click **Mark as sent (I checked Gmail)**. If the patient writes while Jas
 unsent, the agent sends nothing and the case stays in Flagged. If a date
 change issued the new note but the note's own email failed, the case stays open with a new
 issue, **Resend the new note: its email failed**, in Flagged. Resend the note from the order page,
-then mark that issue handled; the case closes.
+then click **Mark as handled**; the case closes.
 
 The **Activity** tab lists requests waiting on the patient's answer and the ones decided recently.
 
@@ -163,7 +161,10 @@ Under each email the agent handled is a collapsed **What the agent did** line, i
 If a red note says the suggestion claims something happened (for example "we resent your note")
 that the agent did not do, do that step on the order first, or change the reply.
 
-Once anyone on the team has replied to a patient, the agent stops sending on that case.
+A reply sent from a case page or from Gmail marks its "Needs a look" items handled and closes the
+case when nothing else is open. A reply from Customer support issues keeps it open. If a reply asks
+the patient something, their answer goes to Jason's queue and the agent sends nothing but a line
+saying the team has it.
 
 ## Knowledge gaps
 

@@ -26,6 +26,7 @@ const DECISION_WORDS: Record<ChangeRequestStatus, string> = {
   NEEDS_INFO: 'waiting on the patient',
   APPROVED: 'approved',
   DECLINED: 'declined',
+  HANDLED: 'closed by the team',
 }
 
 function record(text: string): string {

@@ -5,7 +5,6 @@ import { Check, HelpCircle, Undo2, X } from 'lucide-react'
 import type { MaybeSubmissionInput } from '@/app/admin/_actions/maybe'
 import {
   resolveIssue,
-  tellPatient,
   type ResolveIssueOptions,
   type SeenOnScreen,
 } from '@/app/admin/changes/actions'
@@ -29,10 +28,8 @@ import {
   type IssueKind,
 } from '@/lib/email-agent/decisions'
 import { REQUEST_KIND_LABELS } from '@/lib/email-agent/labels'
-import { mentionsRefund, REFUND_STAYS_OPEN } from '@/components/admin/inbox/refund-reason'
-import { wroteSinceText } from '@/components/admin/inbox/wrote-since'
 
-type Choice = { label: string; explains: string; warning?: string }
+type Choice = { label: string; explains: string }
 
 function listOf(kinds: ChangeRequestKind[]): string {
   return kinds.map((kind) => REQUEST_KIND_LABELS[kind]).join(', ')
@@ -54,19 +51,11 @@ const STANDARD_DENY_STATUSES: ReadonlySet<SubmissionStatus> = new Set([
 function refundChoice(
   voidsNote: boolean,
   alreadyRefunded: boolean,
-  refundPending: boolean,
   alsoSettles: ChangeRequestKind[],
   closes: string
 ): Choice {
   const siblings =
     alsoSettles.length > 0 ? ` Also settles on this order: ${listOf(alsoSettles)}.` : ''
-  if (refundPending) {
-    return {
-      label: 'Finish refund',
-      warning: 'A refund was started, but Stripe did not confirm it.',
-      explains: `Checks Stripe first. If the refund went through, it is recorded; if not, it is sent again. It cannot refund twice. Then voids the note and sends the patient one email in their thread.${siblings} ${closes}`,
-    }
-  }
   if (alreadyRefunded) {
     return {
       label: 'Tell patient',
@@ -81,11 +70,11 @@ function refundChoice(
 }
 
 function approveChoice(
-  kind: Exclude<IssueKind, 'refund'>,
+  kind: Exclude<DoctorIssueKind, 'refund'>,
   orderStatus: SubmissionStatus | null,
   alsoSettles: ChangeRequestKind[],
   closes: string
-): Choice | null {
+): Choice {
   const siblings =
     alsoSettles.length > 0
       ? ` Also marks as done on this order, if the note now answers it: ${listOf(alsoSettles)}.`
@@ -119,11 +108,6 @@ function approveChoice(
       return {
         label: 'Approve',
         explains: `Opens a box to write your answer and emails it in the patient's thread. ${closes}`,
-      }
-    case 'handOff':
-      return {
-        label: 'Answer the patient',
-        explains: `Emails your answer in the patient's thread. ${closes}`,
       }
   }
 }
@@ -193,16 +177,13 @@ export function SupportIssueButtons({
   seen,
   sameOrder = [],
   elsewhere = 0,
-  wroteSince = 0,
   canRefund,
   alreadyRefunded = false,
-  refundPending = false,
-  refundStaysOpen = false,
+  refundUnknown = false,
   refundReason = 'Refund (Customer)',
-  refundRecorded = false,
-  needsLook = false,
   orderGuessed = false,
   canAskForInfo,
+  canMarkHandled = false,
   askText,
   declineText = '',
   nextHref = null,
@@ -213,16 +194,13 @@ export function SupportIssueButtons({
   seen: SeenOnScreen
   sameOrder?: ChangeRequestKind[]
   elsewhere?: number
-  wroteSince?: number
   canRefund: boolean
   alreadyRefunded?: boolean
-  refundPending?: boolean
-  refundStaysOpen?: boolean
+  refundUnknown?: boolean
   refundReason?: DenialReasonChoice
-  refundRecorded?: boolean
-  needsLook?: boolean
   orderGuessed?: boolean
   canAskForInfo: boolean
+  canMarkHandled?: boolean
   askText: string
   declineText?: string
   nextHref?: string | null
@@ -233,9 +211,6 @@ export function SupportIssueButtons({
   const [denialDialogOpen, setDenialDialogOpen] = useState(false)
   const [maybeDialogOpen, setMaybeDialogOpen] = useState(false)
   const [text, setText] = useState('')
-  const [extra, setExtra] = useState('')
-  const [waits, setWaits] = useState(true)
-  const [promised, setPromised] = useState<'approve' | 'written' | null>(null)
   const notify = useNotice()
 
   const usesStandardDeny =
@@ -268,59 +243,22 @@ export function SupportIssueButtons({
     )
   }
 
-  function tell() {
-    decide(
-      () => tellPatient(requestId, seen, text),
-      () => {
-        setOpen(null)
-        setText('')
-        router.refresh()
-      }
-    )
-  }
-
-  function promisesRefund(written: string) {
-    return !refundRecorded && written !== askText && mentionsRefund(written)
-  }
-
-  const approvalMessage = isManual ? '' : extra
-
-  function sendApproval() {
-    if (noteEdits) run('approve', approvalMessage, { noteEdits })
-  }
-
-  function sendWritten() {
-    if (open === 'askInfo' && !waits) tell()
-    else if (open === 'approve' || open === 'askInfo' || open === 'deny') run(open, text)
-  }
-
   const refund = canRefund
     ? refundChoice(
         kind === 'refund' || orderStatus === SubmissionStatus.APPROVED,
         alreadyRefunded,
-        refundPending,
         settledByRefund,
         afterwards(others - settledByRefund.length)
       )
     : null
 
-  const refundWarnings = (
-    <>
-      {wroteSince > 0 && (
-        <p role="alert" className="text-sm font-medium">
-          {wroteSinceText(wroteSince)}
-        </p>
-      )}
-      {orderGuessed && (
-        <p role="alert" className="text-sm font-medium">
-          The agent guessed which order this email is about. Check that this is the right order
-          before you refund it.
-        </p>
-      )}
-    </>
+  const guessedWarning = orderGuessed && (
+    <p role="alert" className="text-sm font-medium">
+      The agent guessed which order this email is about. Check that this is the right order before
+      you refund it.
+    </p>
   )
-  const needsNoReason = alreadyRefunded || refundPending
-  const refundDialog = refund && !needsNoReason && (
+  const refundDialog = refund && !alreadyRefunded && (
     <SelectDenialDialog
       open={open === 'confirmRefund'}
       onOpenChange={(opened) => setOpen(opened ? 'confirmRefund' : null)}
@@ -332,46 +270,21 @@ export function SupportIssueButtons({
       confirmLabel="Yes, refund"
       defaultReason={refundReason}
     >
-      {refundWarnings}
+      {guessedWarning}
     </SelectDenialDialog>
   )
 
-  if (open === 'confirmRefund' && refund && needsNoReason) {
+  if (open === 'confirmRefund' && refund && alreadyRefunded) {
     return (
       <div className="flex flex-col gap-2 rounded-md border border-red-200 bg-red-50 p-3">
         <p className="text-sm">{refund.explains}</p>
-        {refundWarnings}
         <div className="flex gap-2">
-          <Button disabled={pending} onClick={() => run(kind === 'refund' ? 'approve' : 'refund')}>
-            {refundPending ? 'Yes, finish refund' : 'Yes, send it'}
+          <Button disabled={pending} onClick={() => run('approve')}>
+            Yes, send it
           </Button>
           <Button variant="outline" disabled={pending} onClick={() => setOpen(null)}>
             Cancel
           </Button>
-        </div>
-      </div>
-    )
-  }
-
-  if (promised) {
-    return (
-      <div className="flex flex-col gap-2 rounded-md border border-amber-300 bg-amber-50 p-3">
-        <p role="alert" className="text-sm font-medium">
-          Your message mentions a refund, but no refund is recorded here. Sending this refunds
-          nothing.{refund && ' To refund, go back and choose Refund.'}
-        </p>
-        <div className="flex gap-2">
-          <Button
-            variant="outline"
-            onClick={() => {
-              setPromised(null)
-              if (promised === 'approve') sendApproval()
-              else sendWritten()
-            }}
-          >
-            Send without refunding
-          </Button>
-          <Button onClick={() => setPromised(null)}>Go back</Button>
         </div>
       </div>
     )
@@ -390,20 +303,21 @@ export function SupportIssueButtons({
     />
   )
 
-  if (kind === 'handOff' && open !== 'approve') {
+  if (kind === 'handOff') {
     return (
       <div className="flex flex-col gap-2">
-        <div className="flex gap-2">
-          <Button size="sm" disabled={pending} onClick={() => setOpen('approve')}>
-            Answer the patient
-          </Button>
-          <Button size="sm" variant="outline" disabled={pending} onClick={() => run('handled')}>
-            Mark as handled
-          </Button>
-        </div>
-        <p className="text-muted-foreground text-xs">
-          Mark as handled sends nothing to the patient.
-        </p>
+        {canMarkHandled && (
+          <>
+            <div className="flex gap-2">
+              <Button size="sm" variant="outline" disabled={pending} onClick={() => run('handled')}>
+                Mark as handled
+              </Button>
+            </div>
+            <p className="text-muted-foreground text-xs">
+              Mark as handled sends nothing to the patient.
+            </p>
+          </>
+        )}
         {maybeRefund && <ul>{maybeRefund}</ul>}
         {refundDialog}
       </div>
@@ -420,7 +334,7 @@ export function SupportIssueButtons({
           afterwards(others - settledByNote.length, settledByNote.length > 0)
         )
   const deny = denyChoice(
-    kind === 'handOff' ? 'question' : kind,
+    kind,
     usesStandardDeny,
     isManual,
     settledByDeny,
@@ -453,26 +367,6 @@ export function SupportIssueButtons({
     return (
       <div className="flex flex-col gap-2">
         <p className="text-sm">{dialog.info}</p>
-        {open === 'askInfo' && (
-          <fieldset className="flex flex-col gap-1 text-sm">
-            <legend className="sr-only">What happens after this message</legend>
-            <label className="flex items-center gap-2">
-              <input type="radio" checked={waits} onChange={() => setWaits(true)} />
-              Wait for their answer
-            </label>
-            <label className="flex items-center gap-2">
-              <input
-                type="radio"
-                checked={!waits}
-                disabled={needsLook}
-                onChange={() => setWaits(false)}
-              />
-              {needsLook
-                ? 'No answer needed: decide the "Needs a look" item on this case first'
-                : 'No answer needed: this request stays here for you to decide'}
-            </label>
-          </fieldset>
-        )}
         <Textarea
           aria-label={dialog.aria}
           value={text}
@@ -484,11 +378,7 @@ export function SupportIssueButtons({
           <Button
             disabled={pending || !text.trim()}
             variant={open === 'deny' ? 'destructive' : 'default'}
-            onClick={() => {
-              if (!(open === 'deny' && kind === 'refund') && promisesRefund(text)) {
-                setPromised('written')
-              } else sendWritten()
-            }}
+            onClick={() => run(open, text)}
           >
             {dialog.submit}
           </Button>
@@ -506,8 +396,7 @@ export function SupportIssueButtons({
       return
     }
     if (noteEdits) {
-      if (promisesRefund(approvalMessage)) setPromised('approve')
-      else sendApproval()
+      run('approve', '', { noteEdits })
       return
     }
     if (kind === 'question' || (kind === 'note' && orderStatus === null)) {
@@ -535,7 +424,6 @@ export function SupportIssueButtons({
       return
     }
     setText(askText)
-    setWaits(true)
     setOpen('askInfo')
   }
 
@@ -547,51 +435,19 @@ export function SupportIssueButtons({
     run('askInfo', '', { maybe: maybeInput })
   }
 
-  const noteBlocked = refundPending && (kind === 'dates' || kind === 'note')
-
   return (
     <div className="flex flex-col gap-3">
-      {noteBlocked && !canRefund && (
-        <p className="text-sm font-medium text-amber-800">
-          A refund of this order was started, but Stripe did not confirm it. Choose Finish refund on
-          the refund request.
-        </p>
-      )}
       <ul className="flex flex-col gap-3">
-        {approve && !noteBlocked && (
+        {approve && !refundUnknown && (
           <ChoiceRow
-            choice={
-              noteEdits && refundStaysOpen ? { ...approve, warning: REFUND_STAYS_OPEN } : approve
-            }
+            choice={approve}
             icon={<Check className="h-4 w-4" />}
             className="bg-green-600 text-white hover:bg-green-700"
             disabled={pending}
             onClick={chooseApprove}
           />
         )}
-        {noteEdits && !isManual && !noteBlocked && (
-          <li>
-            <details>
-              <summary className="cursor-pointer text-sm">
-                {extra.trim()
-                  ? 'Your message goes out with Approve'
-                  : 'Add a message to the patient (optional)'}
-              </summary>
-              <Textarea
-                aria-label="Message with the approval"
-                value={extra}
-                onChange={(event) => setExtra(event.target.value)}
-                disabled={pending}
-                rows={3}
-                className="mt-2 bg-white"
-              />
-              <p className="text-muted-foreground mt-1 text-xs">
-                Approve sends this in their email thread, right after the note email.
-              </p>
-            </details>
-          </li>
-        )}
-        {!needsNoReason && (
+        {!alreadyRefunded && !refundUnknown && (
           <ChoiceRow
             choice={deny}
             icon={<X className="h-4 w-4" />}
@@ -663,10 +519,7 @@ function ChoiceRow({
         {icon}
         {choice.label}
       </Button>
-      <span className="text-muted-foreground text-sm">
-        {choice.warning && <span className="font-medium text-amber-800">{choice.warning} </span>}
-        {choice.explains}
-      </span>
+      <span className="text-muted-foreground text-sm">{choice.explains}</span>
     </li>
   )
 }

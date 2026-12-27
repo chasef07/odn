@@ -140,6 +140,7 @@ describe('loadPatientSnapshot', () => {
     await seedRequest(mine.id, 'NEEDS_INFO', hour(3), 'FORM')
     await seedRequest(mine.id, 'APPROVED', hour(5))
     await seedRequest(mine.id, 'DECLINED', hour(6))
+    await seedRequest(mine.id, 'HANDLED', hour(8))
     await seedRequest(other.id, 'PENDING', hour(7))
 
     const [found] = (await loadPatientSnapshot(SENDER)).openCases

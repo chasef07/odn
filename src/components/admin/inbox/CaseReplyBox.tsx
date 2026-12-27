@@ -11,10 +11,12 @@ export function CaseReplyBox({
   caseId,
   subject,
   initialBody = '',
+  keepsOpen = false,
 }: {
   caseId: string
   subject: string
   initialBody?: string
+  keepsOpen?: boolean
 }) {
   const router = useRouter()
   const [title, setTitle] = useState(subject)
@@ -25,7 +27,7 @@ export function CaseReplyBox({
   function send() {
     setError(null)
     startTransition(async () => {
-      const result = await sendTeamReply(caseId, title, body)
+      const result = await sendTeamReply(caseId, title, body, keepsOpen)
       if (result.ok) setBody('')
       else setError(result.error)
       router.refresh()
@@ -34,7 +36,7 @@ export function CaseReplyBox({
 
   return (
     <section aria-label="Reply to the patient" className="rounded-lg border bg-white p-4">
-      <h2 className="mb-2 text-lg font-semibold">Reply as Jason</h2>
+      <h2 className="mb-2 text-lg font-semibold">{keepsOpen ? 'Reply' : 'Reply as Jason'}</h2>
       <Input
         aria-label="Subject"
         value={title}

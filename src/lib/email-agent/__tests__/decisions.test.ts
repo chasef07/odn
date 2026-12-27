@@ -33,7 +33,7 @@ describe('support issue decisions', () => {
     expect(isDoctorDecision('REVIEW')).toBe(false)
   })
 
-  it('gives every doctor decision approve, deny and ask, and a hand-off an answer or handled', () => {
+  it('gives every doctor decision approve, deny and ask, and a hand-off only handled', () => {
     for (const kind of ['REFUND', 'DATES', 'DIAGNOSIS'] as const) {
       expect(allowsAction(kind, 'approve')).toBe(true)
       expect(allowsAction(kind, 'deny')).toBe(true)
@@ -41,7 +41,7 @@ describe('support issue decisions', () => {
       expect(allowsAction(kind, 'handled')).toBe(false)
     }
     expect(allowsAction('REVIEW', 'handled')).toBe(true)
-    expect(allowsAction('REVIEW', 'approve')).toBe(true)
+    expect(allowsAction('REVIEW', 'approve')).toBe(false)
     expect(allowsAction('REVIEW', 'deny')).toBe(false)
     expect(allowsAction('REVIEW', 'askInfo')).toBe(false)
   })
@@ -49,7 +49,6 @@ describe('support issue decisions', () => {
   it('needs written text only to ask for info or to answer a question without a linked order', () => {
     expect(takesText('REFUND', 'askInfo')).toBe(true)
     expect(takesText('FORM', 'approve')).toBe(true)
-    expect(takesText('REVIEW', 'approve')).toBe(true)
     expect(takesText('REVIEW', 'handled')).toBe(false)
     expect(takesText('DIAGNOSIS', 'approve', false)).toBe(true)
     expect(takesText('DIAGNOSIS', 'approve', true)).toBe(false)

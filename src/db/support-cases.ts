@@ -50,7 +50,11 @@ export async function listCaseChangeRequests(caseId: string): Promise<ChangeRequ
   )
 }
 
-const DECIDED = [CHANGE_REQUEST_STATUS.APPROVED, CHANGE_REQUEST_STATUS.DECLINED]
+const DECIDED = [
+  CHANGE_REQUEST_STATUS.APPROVED,
+  CHANGE_REQUEST_STATUS.DECLINED,
+  CHANGE_REQUEST_STATUS.HANDLED,
+]
 
 export async function listDecidedChangeRequests(limit: number): Promise<ChangeRequest[]> {
   return db.rows(

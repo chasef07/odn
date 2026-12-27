@@ -25,12 +25,14 @@ vi.mock('next/navigation', () => ({
 }))
 vi.mock('@/app/admin/changes/actions', () => ({
   resolveIssue: vi.fn(),
+  markCaseHandled: vi.fn(),
   updateChart: vi.fn(),
   chooseOrder: vi.fn(),
   findOrders: vi.fn(),
   retryDecisionReply: vi.fn(),
   markDecisionReplySent: vi.fn(),
 }))
+vi.mock('@/app/admin/cases/actions', () => ({ sendTeamReply: vi.fn() }))
 vi.mock('@/db/support-cases', () => ({
   listChangeRequests: db.listChangeRequests,
   listCaseMessages: db.listCaseMessages,
@@ -45,7 +47,6 @@ vi.mock('@/app/admin/_actions/agent-flags', () => ({
   editFlag: vi.fn(),
   removeFlag: vi.fn(),
 }))
-vi.mock('@/db/refund-requests', () => ({ listOpenRefundRequests: vi.fn(async () => []) }))
 vi.mock('@/db/patient-panel', () => ({ loadPatientPanel: db.loadPatientPanel }))
 
 const { default: ReviewSupportIssuePage } = await import('./page')
@@ -136,6 +137,22 @@ describe('reviewing customer support cases one at a time', () => {
     expect(page.querySelector('a[href="/admin/changes/review?id=other"]')?.textContent).toBe(
       'Skip to next case'
     )
+  })
+
+  it('has the reply box and one Mark as handled at the top, whatever the requests are', async () => {
+    for (const id of ['dates', 'other', 'third']) {
+      const page = await render({ id })
+      const buttons = [...page.querySelectorAll('button')].map((button) => button.textContent)
+      expect(buttons.filter((label) => label === 'Mark as handled')).toHaveLength(1)
+      expect(page.querySelector('section[aria-label="Decisions"]')?.textContent).not.toContain(
+        'Mark as handled'
+      )
+      expect(page.querySelector('section[aria-label="Reply to the patient"] h2')?.textContent).toBe(
+        'Reply'
+      )
+      expect(buttons).toContain('Send reply')
+      expect(page.querySelector('textarea[aria-label="Reply"]')?.textContent).toBe('')
+    }
   })
 
   it("opens the thread at the patient's latest email, not at our reply after it", async () => {

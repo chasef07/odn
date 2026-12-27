@@ -13,6 +13,7 @@ import {
   closeCase,
   decideChangeRequest,
   describeRefusal,
+  holdsDecisionReply,
   transitionCase,
   type Refusal,
 } from '@/db/support-case-lifecycle'
@@ -20,6 +21,7 @@ import { adminAction } from '@/lib/admin-session'
 import { mailTeamReply } from '@/lib/email-agent/gmail/send'
 import { now } from '@/lib/dates'
 import { TEAM_SENDER } from '@/lib/email-agent/cases'
+import { EMAIL_UNSENT } from '@/lib/email-agent/decisions'
 
 export type CaseActionResult = { ok: true } | { ok: false; error: string }
 
@@ -108,17 +110,28 @@ export const setAgentPaused = adminAction(
 )
 
 export const sendTeamReply = adminAction(
-  async (admin, caseId: string, subject: string, body: string): Promise<CaseActionResult> => {
+  async (
+    admin,
+    caseId: string,
+    subject: string,
+    body: string,
+    keepsOpen = false
+  ): Promise<CaseActionResult> => {
     const parsedSubject = subjectSchema.safeParse(subject)
     if (!parsedSubject.success) return { ok: false, error: parsedSubject.error.issues[0].message }
     const text = bodySchema.safeParse(body)
     if (!text.success) return { ok: false, error: text.error.issues[0].message }
+    if (keepsOpen) {
+      const found = await findSupportCase(caseId)
+      if (found && holdsDecisionReply(found)) return { ok: false, error: EMAIL_UNSENT }
+    }
     const sent = await mailTeamReply(caseId, {
       at: now(),
       from: TEAM_SENDER,
       subject: parsedSubject.data,
       body: text.data,
       writtenBy: admin.email,
+      keepsOpen: keepsOpen === true,
     })
     return sent.ok ? changed(caseId) : sent
   }
