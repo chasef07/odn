@@ -349,11 +349,7 @@ type Route =
   | { kind: 'unsure'; reason: string }
   | { kind: 'off'; reason: string }
 
-const REFUND_OFFERS: readonly TemplateId[] = [
-  'employer_feedback',
-  'school_feedback',
-  'offer_note_help',
-]
+const REFUND_OFFERS: readonly TemplateId[] = ['employer_feedback', 'school_feedback']
 
 function addsNoRequest(email: InboundEmail, { kind, submissionId }: QueueRequest): boolean {
   if (kind === 'REVIEW') return true

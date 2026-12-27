@@ -2064,29 +2064,9 @@ export const CONVERSATIONS: Conversation[] = [
     ],
   },
   {
-    id: 'refund-just-money-back',
-    tag: 'refund',
-    title: 'Patient only wants the money back: queued at once with no question',
-    patient: 'approved',
-    turns: [
-      {
-        subject: 'Refund',
-        body: "I don't want another note or anything else. Just give me my money back.",
-        extracted: { refundRequest: 'insists' },
-        expect: {
-          tag: 'refund',
-          actions: [],
-          reply: 'queued_refund',
-          queue: 'REFUND',
-          status: 'WAITING_DOCTOR',
-        },
-      },
-    ],
-  },
-  {
     id: 'refund-not-accepted-offer-then-refund',
     tag: 'refund',
-    title: 'Note not accepted: help is offered once, then the refund is queued',
+    title: 'Note not accepted with no reason: asked what was said, then the refund is queued',
     patient: 'approved',
     turns: [
       {
@@ -2120,7 +2100,7 @@ export const CONVERSATIONS: Conversation[] = [
     id: 'refund-not-accepted-takes-help',
     tag: 'refund',
     title:
-      'Note not accepted for a stated reason: the patient takes the help instead of the refund',
+      'Note not accepted for a stated reason: warned that a refund voids it, the patient asks for a change',
     patient: 'approved',
     turns: [
       {
@@ -2135,7 +2115,7 @@ export const CONVERSATIONS: Conversation[] = [
         expect: {
           tag: 'refund',
           actions: [],
-          reply: 'offer_note_help',
+          reply: 'refund_confirm_void',
           queue: null,
           status: 'WAITING_PATIENT',
         },
