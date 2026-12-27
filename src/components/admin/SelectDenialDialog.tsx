@@ -91,7 +91,10 @@ export function SelectDenialDialog({
               <SelectTrigger id="denial-reason" className="max-w-full">
                 <SelectValue placeholder="Select a reason" />
               </SelectTrigger>
-              <SelectContent>
+              <SelectContent
+                align="start"
+                className="max-w-(--radix-select-content-available-width)"
+              >
                 {DENIAL_REASON_OPTIONS.map((reason) => (
                   <SelectItem key={reason.value} value={reason.value}>
                     {reason.selectLabel}
