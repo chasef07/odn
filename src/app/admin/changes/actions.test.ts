@@ -487,6 +487,29 @@ describe('resolveIssue', () => {
     expect(m.markThreadRead).toHaveBeenCalledWith('case_1')
   })
 
+  it('closes a case waiting for a form when Jason marks it handled, but not when he approves a note', async () => {
+    m.messages.mockResolvedValue([
+      { subject: 'School form', direction: 'INBOUND', templateId: null },
+      { subject: 'Re: School form', direction: 'OUTBOUND', templateId: 'ask_form_pdf' },
+    ])
+
+    m.findRequest.mockResolvedValue(request({ kind: 'DIAGNOSIS' }))
+    expect(await resolveIssue('req_1', 'approve')).toEqual({ ok: true, warning: null })
+    expect(m.closeCase).not.toHaveBeenCalled()
+
+    m.findRequest.mockResolvedValue(request({ kind: 'REVIEW' }))
+    m.requests.mockResolvedValue([{ status: 'APPROVED' }, { status: 'PENDING' }])
+    expect(await resolveIssue('req_1', 'handled')).toEqual({ ok: true, warning: null })
+    expect(m.closeCase).not.toHaveBeenCalled()
+
+    m.requests.mockResolvedValue([{ status: 'APPROVED' }])
+    expect(await resolveIssue('req_1', 'handled')).toEqual({ ok: true, warning: null })
+    expect(m.closeCase).toHaveBeenCalledExactlyOnceWith('case_1', {
+      at: expect.any(Date),
+      by: 'doctor@example.test',
+    })
+  })
+
   it("emails Jason's answer to a hand-off in the patient's thread", async () => {
     m.findRequest.mockResolvedValue(request({ kind: 'REVIEW' }))
 
