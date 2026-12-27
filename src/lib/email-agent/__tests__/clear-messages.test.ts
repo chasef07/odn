@@ -193,19 +193,13 @@ describe('refund reasons the patient already gave', () => {
     expect(sees(outcome)).toEqual({ reply: 'queued_refund', queue: 'REFUND' })
   })
 
-  it('asks only when no reason is given, and not when they just want the money back', async () => {
-    const bare = await run({
+  it.each(['asks', 'insists'] as const)('asks once when no reason is given (%s)', async (how) => {
+    const outcome = await run({
       tag: 'refund',
-      body: 'I want a refund.',
-      details: { refundRequest: 'asks' },
+      body: 'Give me my money back.',
+      details: { refundRequest: how },
     })
-    expect(sees(bare)).toEqual({ reply: 'ask_refund_reason', queue: null })
-    const final = await run({
-      tag: 'refund',
-      body: 'Just give me my money back.',
-      details: { refundRequest: 'insists' },
-    })
-    expect(sees(final)).toEqual({ reply: 'queued_refund', queue: 'REFUND' })
+    expect(sees(outcome)).toEqual({ reply: 'ask_refund_reason', queue: null })
   })
 })
 
@@ -277,27 +271,88 @@ describe('a refund because the note was not accepted', () => {
     expect(still.queue?.proposed).toMatchObject({ reason: 'not_accepted' })
   })
 
-  it.each([true, false])(
-    'queues it when "not accepted" answers our question about the reason (asks again: %s)',
-    async (newestAsksRefund) => {
-      const outcome = await run({
-        tag: 'refund',
-        body: 'It is not going to be accepted by my job.',
-        details: { ...asks, newestAsksRefund, employerFeedback: 'will not accept it' },
-        history: [wrote('I need a refund'), sent('ask_refund_reason')],
-        caseState: { status: 'WAITING_PATIENT', tag: 'refund', lastReply: 'ask_refund_reason' },
-      })
-      expect(sees(outcome)).toEqual({ reply: 'queued_refund', queue: 'REFUND' })
+  it.each([
+    ['queues it when they say why', 'it was online', 'queued_refund', 'REFUND'],
+    ['asks what was said when they do not say why', null, 'employer_feedback', null],
+  ])('%s in answer to our question', async (_name, employerFeedback, reply, queue) => {
+    const outcome = await run({
+      tag: 'refund',
+      body: 'My job did not accept it.',
+      details: { ...asks, newestAsksRefund: false, employerFeedback },
+      history: [
+        wrote('I need a refund'),
+        { ...sent('ask_refund_reason'), text: 'Jason edited this question' },
+      ],
+      caseState: { status: 'WAITING_PATIENT', tag: 'refund', lastReply: 'ask_refund_reason' },
+    })
+    expect(sees(outcome)).toEqual({ reply, queue })
+  })
+
+  it.each(['refund', 'employer_declined'] as const)(
+    'warns that a refund voids the note when they already said why (%s)',
+    async (tag) => {
+      for (const employerNextStep of [null, 'change_dates', 'add_diagnosis'] as const) {
+        const outcome = await run({
+          tag,
+          body: 'HR says the dates and the diagnosis are missing, so I want a refund.',
+          details: { ...asks, employerFeedback: 'dates and diagnosis missing', employerNextStep },
+        })
+        expect(sees(outcome)).toEqual({ reply: 'refund_confirm_void', queue: null })
+      }
     }
   )
 
-  it('does not ask what the employer said when the patient already told us', async () => {
-    const outcome = await run({
-      tag: 'refund',
-      body: 'HR says it needs a clinic address, so I want a refund.',
-      details: { ...asks, employerFeedback: 'needs a clinic address' },
-    })
-    expect(sees(outcome)).toEqual({ reply: 'offer_note_help', queue: null })
+  it.each<[string, Partial<RequestDetails>, string, string]>([
+    ['Yes', { newestAsksRefund: false }, 'REFUND', 'patient asked for a refund'],
+    [
+      'Please go ahead with it',
+      {
+        newestAsksRefund: true,
+        employerNextStep: 'add_diagnosis',
+        requestedChange: 'Void the note and refund the payment',
+      },
+      'REFUND',
+      'patient asked for a refund',
+    ],
+    [
+      'Can my boss still check the note then?',
+      { newestAsksRefund: false, refundReason: null },
+      'REVIEW',
+      'patient has not said yes to a refund that voids the note',
+    ],
+    [
+      'Then keep the note.',
+      { newestAsksRefund: false, refundRequest: 'not_asking' },
+      'REVIEW',
+      'patient no longer asks for the refund',
+    ],
+    [
+      'Just add the address.',
+      { refundRequest: 'not_asking', requestedChange: 'Add the clinic address' },
+      'REVIEW',
+      'the note was not accepted; patient asks for a change',
+    ],
+  ])('follows the answer to that warning: %s', async (body, details, kind, reason) => {
+    for (const caseTag of ['refund', 'employer_declined'] as const) {
+      for (const tag of [caseTag, 'note_status'] as const) {
+        const outcome = await run({
+          tag,
+          body,
+          details: { ...asks, employerFeedback: 'needs a clinic address', ...details },
+          history: [
+            wrote('HR says it needs a clinic address, so I want a refund.'),
+            sent('refund_confirm_void'),
+          ],
+          caseState: {
+            status: 'WAITING_PATIENT',
+            tag: caseTag,
+            lastReply: 'refund_confirm_void',
+          },
+        })
+        expect(outcome.queue).toMatchObject({ kind, reason })
+        expect(outcome.actions).toEqual([])
+      }
+    }
   })
 
   it('queues at once when they only want the money back, or a team member already answered', async () => {

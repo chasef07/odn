@@ -44,7 +44,6 @@ export const QUEUE_ASKS = [
   'ask_refund_reason',
   'employer_feedback',
   'school_feedback',
-  'offer_note_help',
   'refund_confirm_void',
   'ask_employer_change',
   'ask_form_pdf',
@@ -188,6 +187,7 @@ export function runQueueRequestFor(
 }
 
 function runTag(request: Request): WorkflowResult {
+  if (answersVoidWarning(request)) return afterVoidWarning(request)
   switch (request.tag) {
     case 'extension':
       return extension(request)
@@ -376,13 +376,43 @@ function refund(request: Request): WorkflowResult {
     request.submission.status === SubmissionStatus.APPROVED &&
     refundRequest !== 'insists'
   ) {
+    const { employerFeedback } = request.details
     const offered = helpOffered(request.email)
-    if (!offered && timesSent(request.email, 'ask_refund_reason') === 0) return offerHelp(request)
-    const answersFeedback =
-      offered && !wantsRefund(request.details) && request.details.employerFeedback
-    if (declinedNextStep(request) !== null || answersFeedback) return employerDeclined(request)
+    if (!offered && employerFeedback === null) return reply(feedbackQuestion(request))
+    if (!offered && !hasSent(request.email, 'ask_refund_reason')) {
+      return reply('refund_confirm_void')
+    }
+    const change = changeFirst(request)
+    if (change) return change
+    if (offered && employerFeedback !== null && !wantsRefund(request.details)) {
+      return employerDeclined(request)
+    }
   }
   return queueRefund(request, refundReason, refundDetails)
+}
+
+function answersVoidWarning({ tag, email, submission }: Request): boolean {
+  return (
+    (tag === 'refund' || tag === 'employer_declined') &&
+    email.caseState?.lastReply === 'refund_confirm_void' &&
+    refundState(submission.stripeRefundId) === 'none'
+  )
+}
+
+function afterVoidWarning(request: Request): WorkflowResult {
+  const { details, email } = request
+  const saysYes = bareYes(email.bodyText)
+  const moneyOnly = saysYes || details.refundRequest === 'insists'
+  const change = moneyOnly ? null : changeFirst(request)
+  if (change) return change
+  if (saysYes || wantsRefund(details)) {
+    const refundReason = details.refundReason ?? 'not_accepted'
+    return refund({ ...request, details: { ...details, refundRequest: 'insists', refundReason } })
+  }
+  if (details.refundRequest === 'not_asking') {
+    return review(request, 'patient no longer asks for the refund')
+  }
+  return review(request, 'patient has not said yes to a refund that voids the note')
 }
 
 function queueRefund(
@@ -403,10 +433,9 @@ function refundReasonOf({ email, submission, details }: Request): RefundReason |
   if (stated !== null) return stated
   if (submission.status === SubmissionStatus.DENIED) return 'denied_wants_money_back'
   const needsNoReason =
-    details.refundRequest === 'insists' ||
     submission.status === SubmissionStatus.MAYBE ||
-    timesSent(email, 'ask_refund_reason') > 0 ||
-    teamWrote(email)
+    hasSent(email, 'ask_refund_reason') ||
+    helpOffered(email)
   return needsNoReason ? 'other' : null
 }
 
@@ -472,7 +501,6 @@ function patientSaid(email: InboundEmail, words: RegExp): boolean {
 const HELP_OFFERS = [
   'employer_feedback',
   'school_feedback',
-  'offer_note_help',
   'refund_confirm_void',
 ] as const satisfies readonly TemplateId[]
 
@@ -482,12 +510,6 @@ function helpOffered(email: InboundEmail): boolean {
 
 function feedbackQuestion({ submission }: Request): 'school_feedback' | 'employer_feedback' {
   return submission.notePurpose === 'school' ? 'school_feedback' : 'employer_feedback'
-}
-
-function offerHelp(request: Request): WorkflowResult {
-  return reply(
-    request.details.employerFeedback === null ? feedbackQuestion(request) : 'offer_note_help'
-  )
 }
 
 function changeAsked({ requestedChange }: RequestDetails): string | null {
@@ -519,6 +541,16 @@ function declinedNextStep(request: Request): ChangeStep | null {
   return changeAsked(details) === null ? null : 'other_change'
 }
 
+function changeFirst(request: Request): WorkflowResult | null {
+  const step = declinedNextStep(request)
+  if (!wantsRefund(request.details)) return step === null ? null : employerDeclined(request)
+  const complete =
+    (step === 'change_dates' && newDays(request) !== null) ||
+    (step === 'other_change' && changeAsked(request.details) !== null)
+  const change = complete ? changeNote(request) : null
+  return change?.queue ? change : null
+}
+
 export function declinesRefund(email: InboundEmail): boolean {
   return DECLINES_REFUND.test(email.bodyText) && !mayAskRefund(email)
 }
@@ -544,13 +576,11 @@ export function mentionsRefund(email: InboundEmail): boolean {
 
 function employerDeclined(request: Request): WorkflowResult {
   const { details } = request
-  const employerNextStep = declinedNextStep(request)
-  const refundOnly = details.refundRequest === 'insists' || employerNextStep === null
-  if (
-    wantsRefund(details) &&
-    (refundOnly || request.submission.status !== SubmissionStatus.APPROVED)
-  ) {
-    return refund({
+  if (!wantsRefund(details)) return changeNote(request)
+  const change = details.refundRequest === 'insists' ? null : changeFirst(request)
+  return (
+    change ??
+    refund({
       ...request,
       details: {
         ...details,
@@ -559,7 +589,12 @@ function employerDeclined(request: Request): WorkflowResult {
         refundDetails: details.employerFeedback ?? details.refundDetails,
       },
     })
-  }
+  )
+}
+
+function changeNote(request: Request): WorkflowResult {
+  const { details } = request
+  const employerNextStep = declinedNextStep(request)
   const notApproved = requireStatus(request, SubmissionStatus.APPROVED)
   if (notApproved) return notApproved
   const { employerFeedback } = details
