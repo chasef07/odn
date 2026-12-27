@@ -33,22 +33,24 @@ describe('support issue decisions', () => {
     expect(isDoctorDecision('REVIEW')).toBe(false)
   })
 
-  it('gives every doctor decision approve, deny and ask, and lets anything be handled', () => {
+  it('gives a refund or note request approve, deny and ask, and a form or hand-off only handled and refund', () => {
     for (const kind of ['REFUND', 'DATES', 'DIAGNOSIS'] as const) {
       expect(allowsAction(kind, 'approve')).toBe(true)
       expect(allowsAction(kind, 'deny')).toBe(true)
       expect(allowsAction(kind, 'askInfo')).toBe(true)
       expect(allowsAction(kind, 'handled')).toBe(true)
     }
-    expect(allowsAction('REVIEW', 'handled')).toBe(true)
-    expect(allowsAction('REVIEW', 'approve')).toBe(false)
-    expect(allowsAction('REVIEW', 'deny')).toBe(false)
-    expect(allowsAction('REVIEW', 'askInfo')).toBe(false)
+    for (const kind of ['FORM', 'REVIEW'] as const) {
+      expect(allowsAction(kind, 'handled')).toBe(true)
+      expect(allowsAction(kind, 'refund')).toBe(true)
+      expect(allowsAction(kind, 'approve')).toBe(false)
+      expect(allowsAction(kind, 'deny')).toBe(false)
+      expect(allowsAction(kind, 'askInfo')).toBe(false)
+    }
   })
 
   it('needs written text only to ask for info or to answer a question without a linked order', () => {
     expect(takesText('REFUND', 'askInfo')).toBe(true)
-    expect(takesText('FORM', 'approve')).toBe(true)
     expect(takesText('REVIEW', 'handled')).toBe(false)
     expect(takesText('DIAGNOSIS', 'approve', false)).toBe(true)
     expect(takesText('DIAGNOSIS', 'approve', true)).toBe(false)
@@ -61,6 +63,7 @@ describe('support issue decisions', () => {
     expect(issueTransition('REFUND', 'approve')).toBe('approve')
     expect(issueTransition('REVIEW', 'handled')).toBe('approve')
     expect(issueTransition('REFUND', 'handled')).toBe('handle')
+    expect(issueTransition('FORM', 'handled')).toBe('handle')
     expect(issueTransition('REFUND', 'deny')).toBe('decline')
     expect(issueTransition('REFUND', 'askInfo')).toBe('needInfo')
   })
@@ -80,12 +83,9 @@ describe('support issue decisions', () => {
     expect(
       issueReply('EXTENSION', 'deny', 'Sorry, you already reached the limit.')?.text
     ).toContain('Sorry, you already reached the limit.')
-    expect(issueReply('FORM', 'deny', '')?.templateId).toBe('decision_question_declined')
+    expect(issueReply('DIAGNOSIS', 'deny', '')?.templateId).toBe('decision_question_declined')
     expect(issueReply('DATES', 'askInfo', 'Which day did you return?')?.text).toContain(
       'Which day did you return?'
-    )
-    expect(issueReply('FORM', 'approve', 'We do not fill out that form.')?.text).toContain(
-      'We do not fill out that form.'
     )
     expect(issueReply('REVIEW', 'handled', '')).toBeNull()
     expect(issueReply('REVIEW', 'approve', 'We resent your note.')).toMatchObject({
@@ -98,10 +98,6 @@ describe('support issue decisions', () => {
     expect(defaultDeclineText('DATES')).toMatch(/already reached the limit/)
     expect(defaultDeclineText('DIAGNOSIS')).toMatch(/already reached the limit/)
     expect(defaultDeclineText('REFUND')).toMatch(/not able to issue a refund/)
-    expect(defaultDeclineText('FORM')).toMatch(/not able to help/)
-    for (const kind of ['REFUND', 'FORM', 'REVIEW'] as const) {
-      expect(defaultDeclineText(kind)).not.toMatch(/doctor/i)
-    }
   })
 
   it('formats cents as dollars', () => {

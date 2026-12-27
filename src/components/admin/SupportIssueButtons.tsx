@@ -70,7 +70,6 @@ function refundChoice(
 }
 
 function approveChoice(
-  kind: Exclude<DoctorIssueKind, 'refund'>,
   orderStatus: SubmissionStatus | null,
   alsoSettles: ChangeRequestKind[],
   closes: string
@@ -79,36 +78,27 @@ function approveChoice(
     alsoSettles.length > 0
       ? ` Also marks as done on this order, if the note now answers it: ${listOf(alsoSettles)}.`
       : ''
-  switch (kind) {
-    case 'dates':
-    case 'note':
-      if (orderStatus === SubmissionStatus.APPROVED) {
-        return {
-          label: 'Approve',
-          explains: `Saves the chart and sends the updated note in the normal note email.${siblings} ${closes}`,
-        }
-      }
-      if (orderStatus === SubmissionStatus.MANUAL) {
-        return {
-          label: 'Approve',
-          explains: `Saves the chart and marks the Manual order approved. Sends no note and no email. ${closes}`,
-        }
-      }
-      if (orderStatus !== null) {
-        return {
-          label: 'Approve',
-          explains: `Saves the chart, approves the order and sends the normal note email.${siblings} ${closes}`,
-        }
-      }
-      return {
-        label: 'Approve',
-        explains: `Opens a box to write your answer and emails it in the patient's thread. ${closes}`,
-      }
-    case 'question':
-      return {
-        label: 'Approve',
-        explains: `Opens a box to write your answer and emails it in the patient's thread. ${closes}`,
-      }
+  if (orderStatus === SubmissionStatus.APPROVED) {
+    return {
+      label: 'Approve',
+      explains: `Saves the chart and sends the updated note in the normal note email.${siblings} ${closes}`,
+    }
+  }
+  if (orderStatus === SubmissionStatus.MANUAL) {
+    return {
+      label: 'Approve',
+      explains: `Saves the chart and marks the Manual order approved. Sends no note and no email. ${closes}`,
+    }
+  }
+  if (orderStatus !== null) {
+    return {
+      label: 'Approve',
+      explains: `Saves the chart, approves the order and sends the normal note email.${siblings} ${closes}`,
+    }
+  }
+  return {
+    label: 'Approve',
+    explains: `Opens a box to write your answer and emails it in the patient's thread. ${closes}`,
   }
 }
 
@@ -144,11 +134,6 @@ function denyChoice(
       return {
         label: 'Deny',
         explains: `No refund. Keeps the current note valid. Opens an editable decline message before sending. ${closes}`,
-      }
-    case 'question':
-      return {
-        label: 'Deny',
-        explains: `Opens an editable decline message before sending. ${closes}`,
       }
   }
 }
@@ -301,7 +286,7 @@ export function SupportIssueButtons({
     />
   )
 
-  if (kind === 'handOff') {
+  if (kind === 'handOff' || kind === 'question') {
     return (
       <div className="flex flex-col gap-2">
         <div className="flex gap-2">
@@ -322,7 +307,6 @@ export function SupportIssueButtons({
     kind === 'refund'
       ? refund
       : approveChoice(
-          kind,
           orderStatus,
           settledByNote,
           afterwards(others - settledByNote.length, settledByNote.length > 0)
@@ -393,7 +377,7 @@ export function SupportIssueButtons({
       run('approve', '', { noteEdits })
       return
     }
-    if (kind === 'question' || (kind === 'note' && orderStatus === null)) {
+    if (kind === 'note' && orderStatus === null) {
       setText('')
       setOpen('approve')
       return

@@ -57,12 +57,14 @@ case. If the chart, the order or the conversation changed after the screen opene
 nothing, says so and shows the current version. **Open full patient chart** has a **Back to this
 case** link.
 
-| Button | Refund request                                                                                                      | Date change request                                                                                                              | Question for the doctor                                          |
-| ------ | ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| ✓      | **Refund $<amount> and email patient**: asks for the refund reason, then refunds through Stripe and voids the note. | **Change dates and send new note**: reissues the note with the new dates (the old note stops verifying) and emails the new note. | **Send answer to patient**: type the doctor's answer.            |
-| ✗      | **Deny and email patient**: no refund; the note stays valid.                                                        | **Deny and email patient**: the note stays as it is.                                                                             | **Decline and email patient**: the doctor cannot help with this. |
-| ?      | **Ask patient for more info**: a prewritten message you can edit.                                                   | Same.                                                                                                                            | Same.                                                            |
+| Button | Refund request                                                                                                      | Date change request                                                                                                              |
+| ------ | ------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| ✓      | **Refund $<amount> and email patient**: asks for the refund reason, then refunds through Stripe and voids the note. | **Change dates and send new note**: reissues the note with the new dates (the old note stops verifying) and emails the new note. |
+| ✗      | **Deny and email patient**: no refund; the note stays valid.                                                        | **Deny and email patient**: the note stays as it is.                                                                             |
+| ?      | **Ask patient for more info**: a prewritten message you can edit.                                                   | Same.                                                                                                                            |
 
+- **A form.** It has no ✓, ✗ or ?. Write to the patient in the reply box, then click **Mark as
+  handled**. **Refund** is there when the order can be refunded.
 - **Refund reason.** The menu is the same one used when denying an order. It starts on what the
   patient said (a note that was not accepted, a duplicate charge, otherwise a customer refund) and
   you can change it. **Refund** is also offered on other requests when the order can be refunded, unless a refund request for that order is already on the screen.

@@ -5,6 +5,7 @@ import { setAgentPause } from '@/db/email-agent-pause'
 import {
   closeCase,
   decideChangeRequest,
+  recordCaseTurn,
   recordPassedOn,
   recordTeamReply,
   sendDraft,
@@ -537,41 +538,76 @@ describe('the next email after Jason uses the review screen', () => {
     )
   })
 
-  it('brings a request that waits on a Maybe answer back to his list', async () => {
-    await receive('m1', REFUND)
-    const caseId = await caseOf('m1')
-    const [asked] = await waiting('m1')
-    minute += 1
-    await decideChangeRequest(
-      'needInfo',
-      asked.id,
-      { at: clock(), decidedBy: 'doctor' },
-      { subject: 'Re: My note', body: 'Why?', templateId: 'decision_needs_info' }
-    )
-    minute += 1
-    const held = await findSupportCase(caseId)
-    await sendDraft(caseId, {
-      at: clock(),
-      draftedAt: held!.draftedAt!,
-      from: 'agent',
-      body: 'Why?',
-      sentBy: 'doctor',
-      tag: null,
-      step: null,
-    })
-    expect(await listCaseIssues()).toEqual([])
+  it.each(['REFUND', 'FORM'] as const)(
+    'brings a %s request that waits on an answer back to his list',
+    async (kind) => {
+      await receive('m1', REFUND)
+      const caseId = await caseOf('m1')
+      if (kind === 'FORM') {
+        const [refund] = await waiting('m1')
+        minute += 1
+        await decideChangeRequest('handle', refund.id, { at: clock(), decidedBy: 'doctor' })
+        await recordCaseTurn(
+          { caseId },
+          {
+            at: clock(),
+            inbound: {
+              from: PATIENT,
+              subject: 'My note',
+              body: 'Here is the form',
+              sentAt: clock(),
+            },
+            outcome: {},
+            reply: null,
+            request: {
+              kind,
+              submissionId: refund.submissionId,
+              proposed: { attachmentId: 'a1' },
+              summary: 'Complete a form',
+              reason: 'patient sent a form for the doctor',
+            },
+            step: 'awaitDoctor',
+            draft: false,
+            reopen: true,
+            answers: false,
+          }
+        )
+      }
+      const [asked] = await waiting('m1')
+      expect(asked.kind).toBe(kind)
+      minute += 1
+      await decideChangeRequest(
+        'needInfo',
+        asked.id,
+        { at: clock(), decidedBy: 'doctor' },
+        { subject: 'Re: My note', body: 'Why?', templateId: 'decision_needs_info' }
+      )
+      minute += 1
+      const held = await findSupportCase(caseId)
+      await sendDraft(caseId, {
+        at: clock(),
+        draftedAt: held!.draftedAt!,
+        from: 'agent',
+        body: 'Why?',
+        sentBy: 'doctor',
+        tag: null,
+        step: null,
+      })
+      expect(await listCaseIssues()).toEqual([])
 
-    await receive('m2', 'My clinic did not take it')
+      models.classifyIntent.mockResolvedValue(verdict('technical_issue'))
+      await receive('m2', 'My clinic did not take it')
 
-    const [row, ...others] = await listCaseIssues()
-    expect(others).toEqual([])
-    expect(row.requests).toEqual([
-      expect.objectContaining({
-        id: asked.id,
-        summary: expect.stringContaining('My clinic did not take it'),
-      }),
-    ])
-  })
+      const [row, ...others] = await listCaseIssues()
+      expect(others).toEqual([])
+      expect(row.requests).toEqual([
+        expect.objectContaining({
+          id: asked.id,
+          summary: expect.stringContaining('My clinic did not take it'),
+        }),
+      ])
+    }
+  )
 
   it('gets a new item for each email after a handled one, and never hears it was approved', async () => {
     models.classifyIntent.mockResolvedValue(verdict('dates_wrong'))
