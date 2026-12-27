@@ -13,12 +13,12 @@ import {
   askForInfo,
   defaultDeclineText,
   issueKind,
+  REFUND_UNKNOWN,
   type IssueKind,
 } from '@/lib/email-agent/decisions'
 import { guessedOrder, handOffLabel, requestChanges } from '@/lib/email-agent/inbox'
 import { refundReasonLabel } from '@/lib/email-agent/labels'
 import { refundReasonFor } from './refund-reason'
-import { wroteSinceText } from './wrote-since'
 
 const ISSUE_TITLES: Record<IssueKind, string> = {
   refund: 'Refund request',
@@ -48,10 +48,7 @@ export function ChangeRequestCallout({
   note,
   seen,
   sameOrder,
-  needsLook = false,
-  refundStaysOpen = false,
   elsewhere,
-  wroteSince,
   nextHref,
   form = null,
   children,
@@ -61,10 +58,7 @@ export function ChangeRequestCallout({
   note: Submission | null
   seen: SeenOnScreen
   sameOrder: ChangeRequestKind[]
-  needsLook?: boolean
-  refundStaysOpen?: boolean
   elsewhere: number
-  wroteSince: number
   nextHref: string | null
   form?: ReactNode
   children?: ReactNode
@@ -84,11 +78,11 @@ export function ChangeRequestCallout({
     kind === 'refund' &&
     Boolean(note?.paymentAmount) &&
     refundState(note?.stripeRefundId ?? null) === 'refunded'
-  const refundPending =
-    Boolean(note?.paymentAmount) && refundState(note?.stripeRefundId ?? null) === 'reserved'
+  const refundUnknown =
+    (kind === 'refund' || kind === 'dates' || kind === 'note') &&
+    refundState(note?.stripeRefundId ?? null) === 'reserved'
   const canRefund =
     alreadyRefunded ||
-    (refundPending && (kind === 'refund' || !sameOrder.includes('REFUND'))) ||
     ((kind === 'refund' ||
       (!sameOrder.includes('REFUND') &&
         (note?.status === SubmissionStatus.MAYBE || note?.status === SubmissionStatus.APPROVED))) &&
@@ -115,7 +109,8 @@ export function ChangeRequestCallout({
         <p className="text-muted-foreground mb-2 text-sm">{handOffLabel(request.reason)}</p>
       )}
       {children}
-      {kind === 'refund' && !canRefund && (
+      {refundUnknown && <p className="text-sm font-medium text-amber-800">{REFUND_UNKNOWN}</p>}
+      {kind === 'refund' && !canRefund && !refundUnknown && (
         <p className="text-muted-foreground mb-2 text-xs">
           No refundable payment is linked to this request, so it cannot be refunded from here.
           {note ? ' Refund from the order page if needed.' : ' Choose the order first.'}
@@ -142,14 +137,6 @@ export function ChangeRequestCallout({
         </table>
       )}
       {form}
-      {kind === 'refund' && wroteSince > 0 && (
-        <p
-          role="alert"
-          className="my-3 rounded-md border border-amber-300 bg-amber-50 p-2 text-sm font-medium"
-        >
-          {wroteSinceText(wroteSince)}
-        </p>
-      )}
       <div className="mt-3">
         {actions ?? (
           <SupportIssueButtons
@@ -158,15 +145,11 @@ export function ChangeRequestCallout({
             orderStatus={note?.status ?? null}
             seen={seen}
             sameOrder={sameOrder}
-            needsLook={needsLook}
-            refundStaysOpen={refundStaysOpen}
-            refundPending={refundPending}
+            refundUnknown={refundUnknown}
             elsewhere={elsewhere}
-            wroteSince={kind === 'refund' ? wroteSince : 0}
             canRefund={canRefund}
             alreadyRefunded={alreadyRefunded}
             refundReason={refundReasonFor(request)}
-            refundRecorded={note !== null && refundState(note.stripeRefundId) === 'refunded'}
             orderGuessed={guessedOrder(request.proposed)}
             canAskForInfo={request.status === 'PENDING'}
             askText={askForInfo(request.kind, request.proposed)}

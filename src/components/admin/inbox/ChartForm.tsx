@@ -12,7 +12,6 @@ import { ABSENCE_REASONS, NOTE_PURPOSES, SYMPTOMS_BY_REASON } from '@/lib/form-c
 import type { ChartEdits } from './chart-edits'
 import { useChart } from './ChartEdits'
 import { useNotice } from './DecisionNotices'
-import { REFUND_STAYS_OPEN } from './refund-reason'
 import { useDecision } from './useDecision'
 
 type TextField = Exclude<keyof ChartEdits, 'symptoms' | 'withRestrictions'>
@@ -21,12 +20,10 @@ export function ChartForm({
   requestId,
   seen,
   sendExplains = null,
-  refundStaysOpen = false,
 }: {
   requestId: string
   seen: SeenOnScreen
   sendExplains?: string | null
-  refundStaysOpen?: boolean
 }) {
   const chart = useChart()
   const { router, pending, run } = useDecision()
@@ -189,12 +186,7 @@ export function ChartForm({
           <Button className="shrink-0" disabled={pending} onClick={saveAndSend}>
             Save and Send
           </Button>
-          <span className="text-muted-foreground text-sm">
-            {refundStaysOpen && (
-              <span className="font-medium text-amber-800">{REFUND_STAYS_OPEN} </span>
-            )}
-            {sendExplains}
-          </span>
+          <span className="text-muted-foreground text-sm">{sendExplains}</span>
         </div>
       )}
       {note && (

@@ -181,7 +181,7 @@ describe('listDecidedChangeRequests', () => {
     }
     const approved = await decide('APPROVED', '2026-12-02T15:00:00.000Z')
     const declined = await decide('DECLINED', '2026-12-03T15:00:00.000Z')
-    const oldest = await decide('APPROVED', '2026-12-01T16:00:00.000Z')
+    const oldest = await decide('HANDLED', '2026-12-01T16:00:00.000Z')
     await request(opened.id, 'PENDING', new Date('2026-12-04T15:00:00.000Z'))
     await request(opened.id, 'NEEDS_INFO', new Date('2026-12-04T15:00:00.000Z'))
 

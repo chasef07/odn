@@ -50,7 +50,6 @@ vi.mock('@/app/admin/_actions/agent-flags', () => ({
   editFlag: vi.fn(),
   removeFlag: vi.fn(),
 }))
-vi.mock('@/db/refund-requests', () => ({ listOpenRefundRequests: vi.fn(async () => []) }))
 vi.mock('@/db/patient-panel', () => ({ loadPatientPanel: db.loadPatientPanel }))
 vi.mock('@/db/email-agent-pause', () => ({ agentPause: db.agentPause }))
 vi.mock('@/db/close-links', () => ({ listLinkedCloses: db.listLinkedCloses }))
@@ -229,7 +228,7 @@ describe('support case page', () => {
     expect(decide?.textContent).toContain('Was 2026-12-01')
     expect(
       [...(decide?.querySelectorAll('article li button') ?? [])].map((b) => b.textContent)
-    ).toEqual(['Approve', 'Deny', 'Maybe', 'Refund'])
+    ).toEqual(['Approve', 'Deny', 'Maybe', 'Refund', 'Mark as handled'])
     expect(decide?.querySelector('section[aria-label="Note edits"]')).not.toBeNull()
     expect(withoutDetails(decide)).not.toContain('DATES')
     const card = decide?.querySelector('section[aria-label="Order"]')

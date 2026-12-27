@@ -10,8 +10,7 @@ export function DecidedRequests({ requests }: { requests: ChangeRequest[] }) {
       <p className="mb-1 font-medium">Decided</p>
       {decided.map((request) => (
         <p key={request.id} className="first-letter:uppercase">
-          {REQUEST_KIND_LABELS[request.kind]}:{' '}
-          {request.status === 'APPROVED' ? 'approved' : 'declined'}
+          {REQUEST_KIND_LABELS[request.kind]}: {request.status.toLowerCase()}
           {request.decidedBy && ` by ${request.decidedBy}`}
         </p>
       ))}

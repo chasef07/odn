@@ -1,10 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { listCaseIssues } from '@/components/admin/inbox/notes'
 import { createVerifiedUser } from '@/db/auth'
 import { setAgentPause } from '@/db/email-agent-pause'
 import {
   closeCase,
   decideChangeRequest,
   recordPassedOn,
+  recordTeamReply,
+  sendDraft,
   transitionCase,
 } from '@/db/support-case-lifecycle'
 import { findSupportCase, listCaseChangeRequests, listCaseMessages } from '@/db/support-cases'
@@ -474,5 +477,116 @@ describe('an email that gets no such line', () => {
     await receive('m2', 'Hello?')
     expect(await waiting('m2')).toHaveLength(1)
     expect(sent).toHaveLength(1)
+  })
+})
+
+describe('the next email after Jason uses the review screen', () => {
+  const REFUND = 'I want a refund, I no longer need it'
+
+  beforeEach(() => models.classifyIntent.mockResolvedValue(verdict('refund')))
+
+  async function jasonReplies(caseId: string, body: string) {
+    minute += 1
+    const reply = await recordTeamReply(caseId, {
+      at: clock(),
+      from: 'Jason (OnlineDoctorNote)',
+      subject: 'Re: My note',
+      body,
+      writtenBy: 'doctor',
+      keepsOpen: true,
+    })
+    expect(reply.ok).toBe(true)
+  }
+
+  const written = async (caseId: string) =>
+    (await listCaseMessages(caseId)).filter(({ direction }) => direction === 'INBOUND')
+
+  it('shows the answer to his question on his list, still as one row, with the refund still open', async () => {
+    await receive('m1', REFUND)
+    const caseId = await caseOf('m1')
+    await jasonReplies(caseId, 'Which clinic declined your note?')
+    models.classifyIntent.mockResolvedValue(verdict('technical_issue'))
+    await receive('m2', 'Example Clinic declined it')
+
+    const [row, ...others] = await listCaseIssues()
+    expect(others).toEqual([])
+    expect(row.caseId).toBe(caseId)
+    expect(row.requests.map(({ kind, reason }) => [kind, reason])).toEqual([
+      ['REFUND', expect.any(String)],
+      ['REVIEW', 'patient replied to a team member'],
+    ])
+    expect((await written(caseId)).at(-1)?.body).toBe('Example Clinic declined it')
+  })
+
+  it('shows the next email on a case someone took over on his list, still as one row', async () => {
+    await receive('m1', REFUND)
+    const caseId = await caseOf('m1')
+    minute += 1
+    await transitionCase('takeOver', caseId, { at: clock() })
+    await jasonReplies(caseId, 'I am looking at this today.')
+    const before = sent.length
+    models.classifyIntent.mockResolvedValue(verdict('technical_issue'))
+    await receive('m2', 'My note does not open either')
+
+    const [row, ...others] = await listCaseIssues()
+    expect(others).toEqual([])
+    expect(row.requests.map(({ kind }) => kind)).toEqual(['REVIEW', 'REFUND'])
+    expect((await written(caseId)).at(-1)?.body).toBe('My note does not open either')
+    expect(sent.slice(before).map((reply) => reply.body)).not.toContainEqual(
+      expect.stringMatching(/approved|declined/i)
+    )
+  })
+
+  it('brings a request that waits on a Maybe answer back to his list', async () => {
+    await receive('m1', REFUND)
+    const caseId = await caseOf('m1')
+    const [asked] = await waiting('m1')
+    minute += 1
+    await decideChangeRequest(
+      'needInfo',
+      asked.id,
+      { at: clock(), decidedBy: 'doctor' },
+      { subject: 'Re: My note', body: 'Why?', templateId: 'decision_needs_info' }
+    )
+    minute += 1
+    const held = await findSupportCase(caseId)
+    await sendDraft(caseId, {
+      at: clock(),
+      draftedAt: held!.draftedAt!,
+      from: 'agent',
+      body: 'Why?',
+      sentBy: 'doctor',
+      tag: null,
+      step: null,
+    })
+    expect(await listCaseIssues()).toEqual([])
+
+    await receive('m2', 'My clinic did not take it')
+
+    const [row, ...others] = await listCaseIssues()
+    expect(others).toEqual([])
+    expect(row.requests).toEqual([
+      expect.objectContaining({
+        id: asked.id,
+        summary: expect.stringContaining('My clinic did not take it'),
+      }),
+    ])
+  })
+
+  it('never hears that a refund marked as handled was approved or declined, and a new ask is a new request', async () => {
+    await receive('m1', REFUND)
+    const caseId = await caseOf('m1')
+    const [refund] = await waiting('m1')
+    minute += 1
+    await decideChangeRequest('handle', refund.id, { at: clock(), decidedBy: 'doctor' })
+    await closeCase(caseId, { at: clock(), by: 'doctor' })
+    expect(await listCaseIssues()).toEqual([])
+
+    await receive('m2', 'Hello, I still want my refund')
+
+    const [row] = await listCaseIssues()
+    expect(row.requests.map(({ kind, status }) => [kind, status])).toEqual([['REFUND', 'PENDING']])
+    expect(row.requests[0].id).not.toBe(refund.id)
+    for (const { body } of sent) expect(body).not.toMatch(/approved|declined/i)
   })
 })

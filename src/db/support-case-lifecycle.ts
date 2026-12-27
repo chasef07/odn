@@ -117,6 +117,7 @@ const requests = {
   answered: { from: [CHANGE_REQUEST_STATUS.NEEDS_INFO], write: answered },
   approve: { from: UNDECIDED_REQUEST_STATUSES, write: decided(CHANGE_REQUEST_STATUS.APPROVED) },
   decline: { from: UNDECIDED_REQUEST_STATUSES, write: decided(CHANGE_REQUEST_STATUS.DECLINED) },
+  handle: { from: UNDECIDED_REQUEST_STATUSES, write: decided(CHANGE_REQUEST_STATUS.HANDLED) },
   needInfo: {
     from: [CHANGE_REQUEST_STATUS.PENDING],
     write: decided(CHANGE_REQUEST_STATUS.NEEDS_INFO),
@@ -890,6 +891,7 @@ export type TeamReply = Stamped & {
   readonly subject: string
   readonly body: string
   readonly writtenBy: string
+  readonly keepsOpen?: boolean
 }
 
 export async function recordTeamReply(
@@ -918,6 +920,7 @@ export async function recordTeamReply(
       outcome: null,
       writtenBy: reply.writtenBy,
     })
+    if (reply.keepsOpen) return { ok: true, value: message }
     await tx.affected(
       sql`UPDATE change_requests SET ${set<ChangeRequest>(changeRequests, requests.approve.write({ at: reply.at, decidedBy: reply.writtenBy }))} WHERE ${and(sql`case_id = ${caseId}`, sql`kind = ${'REVIEW'}`, admitting(requests.approve))}`
     )

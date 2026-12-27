@@ -198,9 +198,10 @@ describe('decideChangeRequest', () => {
     ChangeRequestStatus[],
     ChangeRequestStatus[],
   ][] = [
-    ['approve', 'APPROVED', ['PENDING', 'NEEDS_INFO'], ['APPROVED', 'DECLINED']],
-    ['decline', 'DECLINED', ['PENDING', 'NEEDS_INFO'], ['APPROVED', 'DECLINED']],
+    ['approve', 'APPROVED', ['PENDING', 'NEEDS_INFO'], ['APPROVED', 'DECLINED', 'HANDLED']],
+    ['decline', 'DECLINED', ['PENDING', 'NEEDS_INFO'], ['APPROVED', 'DECLINED', 'HANDLED']],
     ['needInfo', 'NEEDS_INFO', ['PENDING'], ['NEEDS_INFO', 'APPROVED', 'DECLINED']],
+    ['handle', 'HANDLED', ['PENDING', 'NEEDS_INFO'], ['APPROVED', 'DECLINED', 'HANDLED']],
   ]
 
   it.each(decisions)(
@@ -1524,6 +1525,21 @@ describe('recordTeamReply', () => {
       })
     }
   )
+
+  it('changes nothing but the draft when the reply is sent to keep the case open', async () => {
+    const opened = await caseIn('WAITING_DOCTOR')
+    const handOff = await itemOn(opened.id, 'REVIEW', 'PENDING')
+    const empty = await caseIn('NEEDS_HUMAN')
+
+    for (const found of [opened, empty]) {
+      expect(await recordTeamReply(found.id, { ...written, keepsOpen: true })).toMatchObject({
+        ok: true,
+        value: { caseId: found.id, body: 'I have updated your note.' },
+      })
+      expect(await findSupportCase(found.id)).toEqual(found)
+    }
+    expect(await requestStatus(handOff.id)).toEqual(handOff)
+  })
 
   it("closes the case when another case's doctor decision or this case's decided one is open", async () => {
     const opened = await caseIn('WAITING_DOCTOR')

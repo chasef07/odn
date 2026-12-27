@@ -31,6 +31,7 @@ const STATUS_WORDS: Record<ChangeRequest['status'], string> = {
   NEEDS_INFO: 'asked the patient',
   APPROVED: 'approved',
   DECLINED: 'declined',
+  HANDLED: 'handled',
 }
 
 export default async function CustomerSupportIssuesPage({

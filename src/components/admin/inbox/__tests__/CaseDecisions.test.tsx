@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ChangeRequest, Submission, SupportCaseMessage } from '@/db/types'
@@ -38,12 +38,10 @@ function screenOf(
     orders = [ORDER],
     messages = [message('m1')],
     panel = PANEL,
-    refunds = [],
   }: {
     orders?: Submission[]
     messages?: SupportCaseMessage[]
     panel?: typeof PANEL
-    refunds?: ChangeRequest[]
   } = {}
 ) {
   return (
@@ -53,7 +51,6 @@ function screenOf(
         orders={new Map(orders.map((order) => [order.id, order]))}
         messages={messages}
         panel={panel}
-        refunds={refunds}
         nextHref={(found) => `/next?after=${found.id}`}
       />
     </DecisionNotices>
@@ -129,45 +126,6 @@ describe('deciding a case beside its chart', () => {
     expect(screen.getAllByRole('button', { name: 'Refund' })).toHaveLength(1)
   })
 
-  it('sends the dates on screen when the chart changes while the refund question is open', async () => {
-    const user = userEvent.setup()
-    render(screenOf([on('dates')]))
-    await user.click(screen.getByText('Add a message to the patient (optional)'))
-    await user.type(screen.getByLabelText('Message with the approval'), 'You get your money back.')
-    await user.click(screen.getByRole('button', { name: 'Approve' }))
-    expect(actions.resolveIssue).not.toHaveBeenCalled()
-
-    fireEvent.change(screen.getByLabelText('Last day off'), { target: { value: '2026-12-30' } })
-    await user.click(screen.getByRole('button', { name: 'Send without refunding' }))
-
-    expect(actions.resolveIssue.mock.calls[0][4]).toMatchObject({
-      noteEdits: { lastDayOff: '2026-12-30' },
-    })
-  })
-
-  it('does not offer a message without a decision while a "Needs a look" item is open', async () => {
-    const user = userEvent.setup()
-    render(screenOf([on('dates'), on('look', { kind: 'REVIEW' })]))
-    await user.click(screen.getByRole('button', { name: 'Maybe' }))
-    expect(screen.getByLabelText(/No answer needed/)).toHaveProperty('disabled', true)
-  })
-
-  it('sends an optional message with the approval', async () => {
-    const user = userEvent.setup()
-    render(screenOf([on('dates')]))
-
-    await user.click(screen.getByText('Add a message to the patient (optional)'))
-    await user.type(screen.getByLabelText('Message with the approval'), 'Feel better soon.')
-    await user.click(screen.getByRole('button', { name: 'Approve' }))
-
-    expect(actions.resolveIssue.mock.calls[0].slice(0, 4)).toEqual([
-      'dates',
-      'approve',
-      SEEN,
-      'Feel better soon.',
-    ])
-  })
-
   it('lets an admin replace a symptom label the form no longer offers', async () => {
     const user = userEvent.setup()
     render(
@@ -226,28 +184,6 @@ describe('deciding a case beside its chart', () => {
     expect(screen.queryByLabelText('Decline message to the patient')).toBeNull()
   })
 
-  it('warns beside Approve when the patient asked for a refund of the order or on another case', () => {
-    const here = on('refund', { kind: 'REFUND' })
-    const elsewhere = request('elsewhere', { kind: 'REFUND', caseId: 'case_9' })
-    const { rerender } = render(screenOf([on('dates'), here], { refunds: [here, elsewhere] }))
-
-    const warnings = screen.getAllByText(/The patient asked for a refund of/)
-    expect(warnings).toHaveLength(2)
-    expect(warnings[0].textContent).toContain('a refund of this order.')
-    expect(warnings[1].textContent).toContain('an order that is not linked yet.')
-    expect(screen.getByRole('link', { name: 'See that request' })).toHaveAttribute(
-      'href',
-      '/admin/changes/review?id=elsewhere'
-    )
-
-    const approve = screen.getByRole('button', { name: 'Approve' })
-    expect(approve.parentElement?.textContent).toContain('The patient also asked for a refund.')
-
-    rerender(screenOf([here], { refunds: [here] }))
-    expect(screen.queryByText(/The patient asked for a refund of/)).toBeNull()
-    expect(screen.queryByText(/The patient also asked for a refund/)).toBeNull()
-  })
-
   it('never promises a refund or an email on a Manual order', async () => {
     const user = userEvent.setup()
     render(screenOf([on('dates')], { orders: [{ ...ORDER, status: 'MANUAL' } as Submission] }))
@@ -260,24 +196,17 @@ describe('deciding a case beside its chart', () => {
     expect(screen.getByRole('dialog').textContent).not.toContain('Refund Submission')
   })
 
-  it('offers to finish a refund Stripe did not confirm, and never to deny it', async () => {
-    const user = userEvent.setup()
+  it('says a refund Stripe did not confirm has an unknown outcome, and offers no way to decide it', () => {
     const orders = [
       { ...ORDER, status: 'DENIED', stripeRefundId: `pending_${ORDER.id}` } as Submission,
     ]
-    const { rerender } = render(screenOf([on('refund', { kind: 'REFUND' })], { orders }))
-    expect(screen.queryByRole('button', { name: 'Deny' })).toBeNull()
+    render(screenOf([on('dates'), on('refund', { kind: 'REFUND' })], { orders }))
 
-    rerender(screenOf([on('dates'), on('refund', { kind: 'REFUND' })], { orders }))
-    expect(screen.queryByRole('button', { name: 'Deny' })).toBeNull()
-    expect(screen.queryByRole('button', { name: 'Approve' })).toBeNull()
-    expect(screen.getAllByRole('button', { name: 'Finish refund' })).toHaveLength(1)
-
-    rerender(screenOf([on('dates')], { orders }))
-    await user.click(screen.getByRole('button', { name: 'Finish refund' }))
-    await user.click(screen.getByRole('button', { name: 'Yes, finish refund' }))
-
-    expect(actions.resolveIssue.mock.calls[0].slice(0, 2)).toEqual(['dates', 'refund'])
+    expect(screen.getAllByText(/its outcome is unknown/)).toHaveLength(2)
+    for (const name of ['Approve', 'Refund', 'Deny']) {
+      expect(screen.queryByRole('button', { name })).toBeNull()
+    }
+    expect(screen.getAllByRole('button', { name: 'Mark as handled' })).toHaveLength(2)
   })
 
   it('lets a refund request on an already refunded order be answered', async () => {
@@ -392,22 +321,6 @@ describe('deciding a case beside its chart', () => {
       'The patient asks for 2 days more than you allowed.'
     )
     expect(screen.getByLabelText('Last day off')).toHaveValue('2026-12-05')
-  })
-
-  it('warns before a refund when the patient wrote after asking', async () => {
-    const user = userEvent.setup()
-    render(
-      screenOf([on('refund', { kind: 'REFUND' })], {
-        messages: [message('m0'), message('m1', { sentAt: LATER })],
-      })
-    )
-
-    expect(screen.getByRole('alert').textContent).toContain('The patient wrote 1 more time')
-    await user.click(screen.getByRole('button', { name: 'Refund' }))
-    expect(within(screen.getByRole('dialog')).getByRole('alert').textContent).toContain(
-      'The patient wrote 1 more time'
-    )
-    expect(actions.resolveIssue).not.toHaveBeenCalled()
   })
 
   it("links one of the patient's orders to an unlinked request", async () => {

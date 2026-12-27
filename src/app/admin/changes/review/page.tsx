@@ -4,6 +4,7 @@ import { AdminPageShell } from '@/components/admin/AdminPageShell'
 import { flagViews, onWholeCase } from '@/components/admin/inbox/agent-flags'
 import { CaseConversation } from '@/components/admin/inbox/CaseConversation'
 import { CaseDecisions } from '@/components/admin/inbox/CaseDecisions'
+import { CaseReplyBox } from '@/components/admin/inbox/CaseReplyBox'
 import { DecidedRequests } from '@/components/admin/inbox/DecidedRequests'
 import { DecisionNotices } from '@/components/admin/inbox/DecisionNotices'
 import { FlagAgent } from '@/components/admin/inbox/FlagAgent'
@@ -14,7 +15,6 @@ import { UnsentDecisionReply } from '@/components/admin/inbox/UnsentDecisionRepl
 import { Button } from '@/components/ui/button'
 import { listCaseFlags } from '@/db/agent-reply-flags'
 import { loadPatientPanel } from '@/db/patient-panel'
-import { listOpenRefundRequests } from '@/db/refund-requests'
 import { isUndecided } from '@/db/support-case-lifecycle'
 import {
   findChangeRequest,
@@ -24,6 +24,7 @@ import {
 } from '@/db/support-cases'
 import type { ChangeRequest } from '@/db/types'
 import { requireAdminSession } from '@/lib/admin-session'
+import { replySubject } from '@/lib/email-agent/cases'
 
 export const dynamic = 'force-dynamic'
 
@@ -97,10 +98,7 @@ export default async function ReviewSupportIssuePage({
     notesFor(undecided),
     loadPatientPanel(supportCase.patientEmail, supportCase.submissionId),
   ])
-  const [emailed, refunds] = await Promise.all([
-    ordersOf(supportCase, onCase, panel),
-    listOpenRefundRequests(supportCase.patientEmail, [...orders.keys()]),
-  ])
+  const emailed = await ordersOf(supportCase, onCase, panel)
 
   return (
     <AdminPageShell
@@ -136,8 +134,13 @@ export default async function ReviewSupportIssuePage({
         )}
         <UnsentDecisionReply supportCase={supportCase} />
         <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-2">
-          <div className="min-w-0 lg:sticky lg:top-4">
-            <CaseConversation key={caseId} messages={messages} orders={emailed} flags={flags} />
+          <div key={`thread-${caseId}`} className="flex min-w-0 flex-col gap-3 lg:sticky lg:top-4">
+            <CaseConversation messages={messages} orders={emailed} flags={flags} />
+            <CaseReplyBox
+              caseId={caseId}
+              subject={replySubject(messages[0]?.subject ?? '')}
+              keepsOpen
+            />
           </div>
           <div key={caseId} className="flex min-w-0 flex-col gap-6">
             <section aria-label="Decisions">
@@ -146,7 +149,6 @@ export default async function ReviewSupportIssuePage({
                 orders={orders}
                 messages={messages}
                 panel={panel}
-                refunds={refunds}
                 nextHref={(request) =>
                   `${REVIEW_PATH}?after=${request.id}${nextId ? `&next=${nextId}` : ''}`
                 }

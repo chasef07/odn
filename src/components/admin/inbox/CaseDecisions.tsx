@@ -7,7 +7,6 @@ import { MaybeFacts } from '@/components/admin/inbox/MaybeFacts'
 import { MaybeReasonNote } from '@/components/admin/inbox/MaybeReasonNote'
 import { OrderLine } from '@/components/admin/inbox/OrderLine'
 import { OrderPicker } from '@/components/admin/inbox/OrderPicker'
-import { RefundAsked, refundsAsked } from '@/components/admin/inbox/RefundAsked'
 import { PatientChartSection } from '@/components/admin/inbox/PatientChartSection'
 import type { PatientPanel } from '@/db/patient-panel'
 import {
@@ -54,7 +53,6 @@ export function CaseDecisions({
   orders,
   messages,
   panel,
-  refunds,
   nextHref,
   actionsFor,
 }: {
@@ -62,7 +60,6 @@ export function CaseDecisions({
   orders: Map<string, Submission>
   messages: SupportCaseMessage[]
   panel: PatientPanel
-  refunds: ChangeRequest[]
   nextHref: (request: ChangeRequest) => string | null
   actionsFor?: (request: ChangeRequest) => ReactNode
 }) {
@@ -74,10 +71,8 @@ export function CaseDecisions({
           group={group}
           order={group.orderId ? (orders.get(group.orderId) ?? null) : null}
           elsewhere={requests.length - group.requests.length}
-          needsLook={requests.some((request) => request.kind === 'REVIEW')}
           messages={messages}
           panel={panel}
-          refunds={refunds}
           nextHref={nextHref}
           actionsFor={actionsFor}
         />
@@ -90,29 +85,24 @@ function OrderDecisions({
   group: { orderId, requests },
   order,
   elsewhere,
-  needsLook,
   messages,
   panel,
-  refunds,
   nextHref,
   actionsFor,
 }: {
   group: OrderGroup
   order: Submission | null
   elsewhere: number
-  needsLook: boolean
   messages: SupportCaseMessage[]
   panel: PatientPanel
-  refunds: ChangeRequest[]
   nextHref: (request: ChangeRequest) => string | null
   actionsFor?: (request: ChangeRequest) => ReactNode
 }) {
   const [first] = requests
-  const inbound = messages.filter((message) => message.direction === 'INBOUND')
   const seen: SeenOnScreen = {
     orderId,
     orderUpdatedAt: order?.updatedAt.toISOString() ?? null,
-    lastInboundId: inbound.at(-1)?.id ?? null,
+    lastInboundId: messages.findLast((message) => message.direction === 'INBOUND')?.id ?? null,
   }
   const chartDates = order && {
     firstDay: dateOnlyFromUtcDate(order.firstDayOff),
@@ -123,11 +113,6 @@ function OrderDecisions({
   const withForm =
     order && takesNote(order) ? requests.find((request) => isNoteIssue(request.kind)) : undefined
   const send = order && !withForm ? sendExplains(order) : null
-  const refundsLeftOpen = order
-    ? refundsAsked(refunds, order.id, first.caseId).filter(
-        (refund) => withForm || !requests.some(({ id }) => id === refund.id)
-      )
-    : []
   const guessed = requests.some((request) => guessedOrder(request.proposed))
   const otherEmail = order !== null && order.email.toLowerCase() !== panel.email.toLowerCase()
 
@@ -139,9 +124,6 @@ function OrderDecisions({
       seen={seen}
       sameOrder={requests.filter((other) => other !== request).map((other) => other.kind)}
       elsewhere={elsewhere}
-      needsLook={needsLook}
-      refundStaysOpen={refundsLeftOpen.length > 0}
-      wroteSince={inbound.filter((message) => message.sentAt > request.createdAt).length}
       nextHref={nextHref(request)}
       actions={actionsFor?.(request)}
       form={request === withForm ? <ChartForm requestId={request.id} seen={seen} /> : null}
@@ -194,19 +176,9 @@ function OrderDecisions({
           requested={requestedChart(savedChart(order), requests, answered)}
         >
           <MaybeReasonNote order={order} />
-          {(withForm || send) && (
-            <RefundAsked refunds={refundsLeftOpen} orderId={order.id} caseId={first.caseId} />
-          )}
           {cards}
           <PatientChartSection submission={order} issueId={first.id}>
-            {send && (
-              <ChartForm
-                requestId={first.id}
-                seen={seen}
-                sendExplains={send}
-                refundStaysOpen={refundsLeftOpen.length > 0}
-              />
-            )}
+            {send && <ChartForm requestId={first.id} seen={seen} sendExplains={send} />}
             {!withForm && !send && (
               <p className="text-muted-foreground mt-3 border-t pt-3 text-sm">
                 No note can be sent on this order from here. To change the chart, open the full

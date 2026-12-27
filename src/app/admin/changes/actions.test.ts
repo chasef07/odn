@@ -7,7 +7,6 @@ import {
   markDecisionReplySent,
   resolveIssue as resolveIssueOnScreen,
   retryDecisionReply,
-  tellPatient,
   updateChart,
   type InlineNoteEdits,
   type ResolveIssueOptions,
@@ -27,7 +26,6 @@ const m = vi.hoisted(() => ({
   transitionCase: vi.fn(),
   sendDraft: vi.fn(),
   refund: vi.fn(),
-  finishRefund: vi.fn(),
   approveOrReapprove: vi.fn(),
   denyPending: vi.fn(),
   moveToMaybe: vi.fn(),
@@ -64,7 +62,6 @@ vi.mock('@/db/support-cases', () => ({
 }))
 vi.mock('@/app/admin/_actions/shared', () => ({
   refundForCustomer: m.refund,
-  finishPendingRefund: m.finishRefund,
   approveOrReapproveOrder: m.approveOrReapprove,
   denyPendingOrder: m.denyPending,
   moveSubmissionToMaybe: m.moveToMaybe,
@@ -324,32 +321,6 @@ describe('resolveIssue', () => {
     expect(m.markThreadRead).toHaveBeenCalledWith('case_1')
   })
 
-  it('sends the optional message in the thread after the note, and settles the order', async () => {
-    m.findRequest.mockResolvedValue(request({ kind: 'DIAGNOSIS', proposed: { diagnosis: 'Flu' } }))
-
-    expect(await resolveIssue('req_1', 'approve', ' Feel better. ')).toEqual({
-      ok: true,
-      warning: null,
-    })
-
-    expect(m.decide.mock.calls[0][3]).toMatchObject({
-      templateId: 'decision_doctor_answer',
-      body: expect.stringContaining('Feel better.'),
-    })
-    expect(m.mail).toHaveBeenCalledOnce()
-    expect(m.settleCases.mock.calls[0].slice(0, 2)).toEqual(['sub_1', 'approved'])
-  })
-
-  it('holds the optional message, and says what it was, when the note email failed', async () => {
-    m.findRequest.mockResolvedValue(request({ kind: 'DIAGNOSIS', proposed: { diagnosis: 'Flu' } }))
-    m.approveOrReapprove.mockResolvedValue({ success: true, warning: 'The note email failed' })
-
-    const result = await resolveIssue('req_1', 'approve', 'Feel better.')
-
-    expect(result).toMatchObject({ ok: true, warning: expect.stringContaining('"Feel better."') })
-    expect(m.mail).not.toHaveBeenCalled()
-  })
-
   it('refuses dates that run backwards, without touching the note', async () => {
     m.findRequest.mockResolvedValue(request({ kind: 'DATES', proposed: { lastDay: '2026-11-20' } }))
 
@@ -510,24 +481,6 @@ describe('resolveIssue', () => {
     })
   })
 
-  it("emails Jason's answer to a hand-off in the patient's thread", async () => {
-    m.findRequest.mockResolvedValue(request({ kind: 'REVIEW' }))
-
-    expect(await resolveIssue('req_1', 'approve', 'We resent your note.')).toEqual({
-      ok: true,
-      warning: null,
-    })
-    expect(m.decide.mock.calls[0][3]).toMatchObject({
-      templateId: 'decision_doctor_answer',
-      body: expect.stringContaining('We resent your note.'),
-    })
-    expect(m.mail).toHaveBeenCalled()
-    expect(await resolveIssue('req_1', 'approve', '')).toEqual({
-      ok: false,
-      error: 'Write the message for the patient',
-    })
-  })
-
   it('keeps the case as it is when another request is open, a decision reply is held, or the case is closed', async () => {
     const cases = [
       [{ status: 'OPEN', draftedAt: null, draftTemplateId: null }, 'NEEDS_INFO'],
@@ -574,7 +527,7 @@ describe('resolveIssue', () => {
   })
 
   it('refuses an action that does not fit, an unknown one, or a decided request', async () => {
-    expect(await resolveIssue('req_1', 'handled')).toEqual({
+    expect(await resolveIssue('req_1', 'refund')).toEqual({
       ok: false,
       error: 'That action does not fit this request',
     })
@@ -652,27 +605,6 @@ describe('resolveIssue', () => {
     })
   })
 
-  it('finishes a refund whose outcome is unknown, and decides nothing while it stays unknown', async () => {
-    const pending = order({ status: SubmissionStatus.DENIED, stripeRefundId: 'pending_sub_1' })
-    m.findSubmission.mockResolvedValue(pending)
-    m.finishRefund.mockResolvedValueOnce({ success: false, error: 'Stripe did not answer' })
-
-    expect(await resolveIssue('req_1', 'approve')).toEqual({
-      ok: false,
-      error: 'Stripe did not answer',
-    })
-    expect(m.decide).not.toHaveBeenCalled()
-
-    m.finishRefund.mockResolvedValueOnce({ success: true })
-    expect(await resolveIssue('req_1', 'approve')).toMatchObject({ ok: true })
-    expect(m.finishRefund.mock.calls[1][0]).toBe(pending)
-    expect(m.refund).not.toHaveBeenCalled()
-    expect(m.decide.mock.calls[0][3]).toMatchObject({
-      templateId: 'decision_refund_issued',
-      body: expect.stringContaining('$24.95'),
-    })
-  })
-
   it('refuses to deny a refund request once the order has a refund or pending reservation', async () => {
     for (const stripeRefundId of ['re_1', 'pending_sub_1']) {
       m.findSubmission.mockResolvedValue(order({ stripeRefundId }))
@@ -684,6 +616,28 @@ describe('resolveIssue', () => {
       expect(m.decide).not.toHaveBeenCalled()
       expect(m.mail).not.toHaveBeenCalled()
     }
+  })
+
+  it('marks a refund handled: no refund, no email, and neither approved nor declined', async () => {
+    expect(await resolveIssue('req_1', 'handled')).toEqual({ ok: true, warning: null })
+
+    expect(m.decide.mock.calls[0][0]).toBe('handle')
+    expect(m.decide.mock.calls[0][3]).toBeNull()
+    expect(m.refund).not.toHaveBeenCalled()
+    expect(m.mail).not.toHaveBeenCalled()
+    expect(m.closeCase).toHaveBeenCalledOnce()
+  })
+
+  it('never refunds again while an earlier refund has an unknown outcome', async () => {
+    m.findSubmission.mockResolvedValue(order({ stripeRefundId: 'pending_sub_1' }))
+    const unknown = { ok: false, error: expect.stringContaining('its outcome is unknown') }
+
+    expect(await resolveIssue('req_1', 'approve')).toEqual(unknown)
+    m.findRequest.mockResolvedValue(request({ kind: 'REVIEW' }))
+    expect(await resolveIssue('req_1', 'refund')).toEqual(unknown)
+
+    expect(m.refund).not.toHaveBeenCalled()
+    expect(m.decide).not.toHaveBeenCalled()
   })
 
   it('records dates that are already on the note without issuing another note', async () => {
@@ -895,55 +849,6 @@ describe('findOrders', () => {
     m.search.mockClear()
     expect(await findOrders('  ')).toEqual({ orders: [], total: 0 })
     expect(m.search).not.toHaveBeenCalled()
-  })
-})
-
-describe('tellPatient', () => {
-  it('emails the patient and decides nothing', async () => {
-    m.teamMail.mockResolvedValue({ ok: true })
-
-    expect(await tellPatient('req_1', SEEN, 'I will look tonight.')).toEqual({
-      ok: true,
-      warning: null,
-    })
-
-    expect(m.teamMail).toHaveBeenCalledExactlyOnceWith(
-      'case_1',
-      expect.objectContaining({
-        subject: 'Re: Refund please',
-        body: expect.stringContaining('I will look tonight.'),
-        writtenBy: 'doctor@example.test',
-      })
-    )
-    expect(m.decide).not.toHaveBeenCalled()
-  })
-
-  it('sends nothing while a "Needs a look" item is open, because a team reply would close it', async () => {
-    m.requests.mockResolvedValue([
-      { kind: 'REFUND', status: 'PENDING' },
-      { kind: 'REVIEW', status: 'PENDING' },
-    ])
-
-    expect(await tellPatient('req_1', SEEN, 'Hi')).toMatchObject({
-      ok: false,
-      error: expect.stringContaining('Needs a look'),
-    })
-    expect(m.teamMail).not.toHaveBeenCalled()
-  })
-
-  it('sends nothing on an old page or over an unsent decision email, and reports a failed send', async () => {
-    expect(await tellPatient('req_1', { ...SEEN, lastInboundId: 'old' }, 'Hi')).toMatchObject({
-      ok: false,
-    })
-    m.findCase.mockResolvedValueOnce({ draftTemplateId: 'decision_refund_issued' })
-    expect(await tellPatient('req_1', SEEN, 'Hi')).toMatchObject({ ok: false })
-    expect(m.teamMail).not.toHaveBeenCalled()
-
-    m.teamMail.mockResolvedValue({ ok: false, error: 'Not sent: Gmail refused it' })
-    expect(await tellPatient('req_1', SEEN, 'Hi')).toEqual({
-      ok: false,
-      error: 'Not sent: Gmail refused it',
-    })
   })
 })
 

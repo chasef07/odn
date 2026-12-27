@@ -208,11 +208,29 @@ describe('sendTeamReply', () => {
       subject: 'Re: note',
       body: expect.stringMatching(/^Done\.\n\nThank you,\nThe OnlineDoctorNote\.com Team\n/),
       writtenBy: ADMIN,
+      keepsOpen: false,
     })
     expect(await sendTeamReply('case_1', ' ', 'Done.')).toEqual({
       ok: false,
       error: 'Subject is required',
     })
+  })
+
+  it('keeps the case open from the review screen, and sends nothing over an unsent decision email', async () => {
+    mocks.recordTeamReply.mockResolvedValue({ ok: true, value: {} })
+    mocks.findSupportCase.mockResolvedValue({ draftTemplateId: 'decision_refund_issued' })
+    expect(await sendTeamReply('case_1', 'Re: note', 'Done.', true)).toEqual({
+      ok: false,
+      error: expect.stringContaining('was not sent'),
+    })
+    expect(mocks.recordTeamReply).not.toHaveBeenCalled()
+
+    mocks.findSupportCase.mockResolvedValue({ draftTemplateId: 'clarify' })
+    expect(await sendTeamReply('case_1', 'Re: note', 'Done.', true)).toEqual({ ok: true })
+    expect(mocks.recordTeamReply).toHaveBeenCalledWith(
+      'case_1',
+      expect.objectContaining({ keepsOpen: true })
+    )
   })
 })
 

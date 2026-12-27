@@ -9,11 +9,10 @@ import { DecisionNotices } from '../inbox/DecisionNotices'
 import { SubmissionStatus, type ChangeRequest, type Submission } from '@/db/types'
 
 const resolveIssue = vi.hoisted(() => vi.fn())
-const tellPatient = vi.hoisted(() => vi.fn())
 const router = vi.hoisted(() => ({ refresh: vi.fn(), push: vi.fn() }))
 
 vi.mock('next/navigation', () => ({ useRouter: () => router }))
-vi.mock('@/app/admin/changes/actions', () => ({ resolveIssue, tellPatient }))
+vi.mock('@/app/admin/changes/actions', () => ({ resolveIssue }))
 
 beforeEach(() => {
   resolveIssue.mockReset()
@@ -41,7 +40,6 @@ function Callout({ request, note }: { request: ChangeRequest; note: Submission |
         seen={SEEN}
         sameOrder={[]}
         elsewhere={0}
-        wroteSince={0}
         nextHref={null}
       />
     </DecisionNotices>
@@ -101,48 +99,6 @@ describe('SupportIssueButtons', () => {
     await user.click(screen.getByRole('button', { name: 'Yes, refund' }))
 
     expect(resolveIssue.mock.calls[0][4]).toEqual({ denial: { reason, note: null } })
-  })
-
-  it('asks before sending a message that promises a refund nobody made', async () => {
-    const user = userEvent.setup()
-    render(<Callout request={request('req_1', { kind: 'REVIEW' })} note={ORDER} />)
-    await user.click(screen.getByRole('button', { name: 'Answer the patient' }))
-    const box = screen.getByLabelText('Your answer to the patient')
-    await user.type(box, 'We have refunded you.')
-    await user.click(screen.getByRole('button', { name: 'Send answer to patient' }))
-
-    expect(resolveIssue).not.toHaveBeenCalled()
-    expect(screen.getByRole('alert').textContent).toContain('no refund is recorded')
-    await user.click(screen.getByRole('button', { name: 'Go back' }))
-    expect(screen.getByLabelText('Your answer to the patient')).toHaveValue('We have refunded you.')
-
-    await user.click(screen.getByRole('button', { name: 'Send answer to patient' }))
-    await user.click(screen.getByRole('button', { name: 'Send without refunding' }))
-    expect(resolveIssue).toHaveBeenCalledOnce()
-  })
-
-  it('tells the patient something without deciding the request', async () => {
-    const user = userEvent.setup()
-    tellPatient.mockResolvedValue({ ok: true, warning: null })
-    render(
-      <Callout
-        request={request('req_1', { kind: 'MAYBE_REPLY' })}
-        note={{ ...ORDER, status: 'MAYBE' }}
-      />
-    )
-    await user.click(screen.getByRole('button', { name: 'Maybe' }))
-    await user.click(screen.getByLabelText(/No answer needed/))
-    const box = screen.getByLabelText('Message to the patient')
-    await user.clear(box)
-    await user.type(box, 'I will look at this tonight.')
-    await user.click(screen.getByRole('button', { name: 'Email this to patient' }))
-
-    expect(tellPatient).toHaveBeenCalledExactlyOnceWith(
-      'req_1',
-      SEEN,
-      'I will look at this tonight.'
-    )
-    expect(resolveIssue).not.toHaveBeenCalled()
   })
 
   it('shows the prewritten question in an editable box and sends only the edited text on Maybe', async () => {
@@ -330,33 +286,20 @@ describe('SupportIssueButtons', () => {
     expect(resolveIssue).not.toHaveBeenCalled()
   })
 
-  it('answers a hand-off in an editable box, or marks it handled without an email', async () => {
+  it('marks any request handled without an email, and offers a hand-off nothing else', async () => {
     const user = userEvent.setup()
-    render(
-      <SupportIssueButtons
-        requestId="req_1"
-        kind="handOff"
-        canRefund={false}
-        canAskForInfo={false}
-        askText=""
-      />
+    const { rerender } = render(
+      <Callout request={request('req_1', { kind: 'REVIEW' })} note={null} />
     )
+    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual([
+      'Mark as handled',
+    ])
 
-    await user.click(screen.getByRole('button', { name: 'Answer the patient' }))
-    await user.type(
-      screen.getByRole('textbox', { name: 'Your answer to the patient' }),
-      'We resent your note.'
-    )
-    await user.click(screen.getByRole('button', { name: 'Send answer to patient' }))
-    expect(resolveIssue).toHaveBeenCalledWith(
-      'req_1',
-      'approve',
-      SEEN,
-      'We resent your note.',
-      undefined
-    )
-
-    await user.click(await screen.findByRole('button', { name: 'Mark as handled' }))
-    expect(resolveIssue).toHaveBeenLastCalledWith('req_1', 'handled', SEEN, '', undefined)
+    for (const kind of ['REFUND', 'DATES', 'MAYBE_REPLY', 'FORM', 'REVIEW'] as const) {
+      resolveIssue.mockClear()
+      rerender(<Callout request={request(kind, { kind })} note={ORDER} />)
+      await user.click(screen.getByRole('button', { name: 'Mark as handled' }))
+      expect(resolveIssue).toHaveBeenCalledExactlyOnceWith(kind, 'handled', SEEN, '', undefined)
+    }
   })
 })

@@ -466,6 +466,7 @@ export const CHANGE_REQUEST_STATUS = {
   NEEDS_INFO: 'NEEDS_INFO',
   APPROVED: 'APPROVED',
   DECLINED: 'DECLINED',
+  HANDLED: 'HANDLED',
 } as const
 
 export type ChangeRequestStatus = (typeof CHANGE_REQUEST_STATUS)[keyof typeof CHANGE_REQUEST_STATUS]

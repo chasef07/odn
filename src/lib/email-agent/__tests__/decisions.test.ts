@@ -33,15 +33,15 @@ describe('support issue decisions', () => {
     expect(isDoctorDecision('REVIEW')).toBe(false)
   })
 
-  it('gives every doctor decision approve, deny and ask, and a hand-off an answer or handled', () => {
+  it('gives every doctor decision approve, deny and ask, and lets anything be handled', () => {
     for (const kind of ['REFUND', 'DATES', 'DIAGNOSIS'] as const) {
       expect(allowsAction(kind, 'approve')).toBe(true)
       expect(allowsAction(kind, 'deny')).toBe(true)
       expect(allowsAction(kind, 'askInfo')).toBe(true)
-      expect(allowsAction(kind, 'handled')).toBe(false)
+      expect(allowsAction(kind, 'handled')).toBe(true)
     }
     expect(allowsAction('REVIEW', 'handled')).toBe(true)
-    expect(allowsAction('REVIEW', 'approve')).toBe(true)
+    expect(allowsAction('REVIEW', 'approve')).toBe(false)
     expect(allowsAction('REVIEW', 'deny')).toBe(false)
     expect(allowsAction('REVIEW', 'askInfo')).toBe(false)
   })
@@ -49,7 +49,6 @@ describe('support issue decisions', () => {
   it('needs written text only to ask for info or to answer a question without a linked order', () => {
     expect(takesText('REFUND', 'askInfo')).toBe(true)
     expect(takesText('FORM', 'approve')).toBe(true)
-    expect(takesText('REVIEW', 'approve')).toBe(true)
     expect(takesText('REVIEW', 'handled')).toBe(false)
     expect(takesText('DIAGNOSIS', 'approve', false)).toBe(true)
     expect(takesText('DIAGNOSIS', 'approve', true)).toBe(false)
@@ -58,11 +57,12 @@ describe('support issue decisions', () => {
     expect(takesText('DATES', 'deny')).toBe(false)
   })
 
-  it('records approve, decline or needs info', () => {
-    expect(issueTransition('approve')).toBe('approve')
-    expect(issueTransition('handled')).toBe('approve')
-    expect(issueTransition('deny')).toBe('decline')
-    expect(issueTransition('askInfo')).toBe('needInfo')
+  it('records approve, decline, needs info, or handled on anything but a hand-off', () => {
+    expect(issueTransition('REFUND', 'approve')).toBe('approve')
+    expect(issueTransition('REVIEW', 'handled')).toBe('approve')
+    expect(issueTransition('REFUND', 'handled')).toBe('handle')
+    expect(issueTransition('REFUND', 'deny')).toBe('decline')
+    expect(issueTransition('REFUND', 'askInfo')).toBe('needInfo')
   })
 
   it('emails the agreed wording for each action and skips extra replies when a note email goes out', () => {

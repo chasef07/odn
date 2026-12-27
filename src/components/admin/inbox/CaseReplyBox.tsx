@@ -11,10 +11,12 @@ export function CaseReplyBox({
   caseId,
   subject,
   initialBody = '',
+  keepsOpen = false,
 }: {
   caseId: string
   subject: string
   initialBody?: string
+  keepsOpen?: boolean
 }) {
   const router = useRouter()
   const [title, setTitle] = useState(subject)
@@ -25,7 +27,7 @@ export function CaseReplyBox({
   function send() {
     setError(null)
     startTransition(async () => {
-      const result = await sendTeamReply(caseId, title, body)
+      const result = await sendTeamReply(caseId, title, body, keepsOpen)
       if (result.ok) setBody('')
       else setError(result.error)
       router.refresh()
