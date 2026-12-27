@@ -201,7 +201,7 @@ describe('decideChangeRequest', () => {
   ][] = [
     ['approve', 'APPROVED', ['PENDING', 'NEEDS_INFO'], ['APPROVED', 'DECLINED', 'HANDLED']],
     ['decline', 'DECLINED', ['PENDING', 'NEEDS_INFO'], ['APPROVED', 'DECLINED', 'HANDLED']],
-    ['needInfo', 'NEEDS_INFO', ['PENDING'], ['NEEDS_INFO', 'APPROVED', 'DECLINED']],
+    ['needInfo', 'NEEDS_INFO', ['PENDING'], ['NEEDS_INFO', 'APPROVED', 'DECLINED', 'HANDLED']],
     ['handle', 'HANDLED', ['PENDING', 'NEEDS_INFO'], ['APPROVED', 'DECLINED', 'HANDLED']],
   ]
 
@@ -616,7 +616,7 @@ describe('recordCaseTurn', () => {
   })
 
   it('moves a WAITING_DOCTOR case with no PENDING request', async () => {
-    for (const status of ['NEEDS_INFO', 'APPROVED', 'DECLINED'] as const) {
+    for (const status of ['NEEDS_INFO', 'APPROVED', 'DECLINED', 'HANDLED'] as const) {
       const waiting = await caseIn('WAITING_DOCTOR')
       await requestOn(waiting.id, status)
 

@@ -292,6 +292,7 @@ describe('listOpenChangeRequestsForSubmission and listOpenCasesForSubmission', (
     const pending = await insertForSub(openEarlyA.id, subA.id, 'PENDING', earlier)
     await insertForSub(openEarlyA.id, subA.id, 'APPROVED', at)
     await insertForSub(openEarlyA.id, subA.id, 'DECLINED', at)
+    await insertForSub(openEarlyA.id, subA.id, 'HANDLED', at)
     await insertForSub(openEarlyA.id, subB.id, 'PENDING', at)
 
     expect(await listOpenChangeRequestsForSubmission(subA.id)).toEqual([pending, needsInfo])
