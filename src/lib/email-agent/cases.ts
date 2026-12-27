@@ -430,7 +430,9 @@ function isTemplateId(value: unknown): value is TemplateId {
 
 function toRequests(requests: ChangeRequest[]): CaseRequest[] {
   return requests.flatMap(({ kind, submissionId, proposed, status }) =>
-    status === 'HANDLED' ? [] : [{ kind, submissionId, proposed, status }]
+    status === 'HANDLED' || (kind === 'REVIEW' && !isUndecided(status))
+      ? []
+      : [{ kind, submissionId, proposed, status }]
   )
 }
 

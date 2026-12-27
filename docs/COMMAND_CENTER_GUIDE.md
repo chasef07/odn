@@ -66,11 +66,12 @@ case** link.
 - **Refund reason.** The menu is the same one used when denying an order. It starts on what the
   patient said (a note that was not accepted, a duplicate charge, otherwise a customer refund) and
   you can change it. **Refund** is also offered on other requests when the order can be refunded, unless a refund request for that order is already on the screen.
-- **A refund with an unknown outcome.** When a refund was started but Stripe did not confirm it, the
-  request says so, and **Approve**, **Refund** and **Deny** are hidden until it is settled on the order.
+- **A refund with an unknown outcome.** When a refund was started but Stripe did not confirm it, a
+  refund, date or note request says so, and **Approve**, **Refund** and **Deny** are hidden until the
+  refund is settled. Mark as handled does not settle it.
 - **Mark as handled** is on every request. It sends nothing to the patient, and the case closes when
-  nothing else on it is open. The request is recorded as handled, not as approved or declined, and
-  the agent never tells the patient it was either.
+  nothing else on it is open. The request is recorded as handled ("Needs a look" items as approved),
+  and the agent never tells the patient it was approved or declined.
 
 **When the agent got it wrong**, use the small **Flag this reply** link under an agent reply, or
 the **Flag this case** button beside the title, here or on the case page. Pick **I'd word this

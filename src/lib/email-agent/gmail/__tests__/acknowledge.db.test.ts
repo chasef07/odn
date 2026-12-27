@@ -573,6 +573,25 @@ describe('the next email after Jason uses the review screen', () => {
     ])
   })
 
+  it('gets a new item for each email after a handled one, and never hears it was approved', async () => {
+    models.classifyIntent.mockResolvedValue(verdict('dates_wrong'))
+    const from = { fromAddress: PLAYGROUND_PATIENTS.approved.email }
+    await receive('m1', 'My note has the wrong dates', from)
+    await receive('m2', 'The dates are wrong', from)
+    const caseId = await caseOf('m1')
+    const [handOff] = await waiting('m1')
+    expect(handOff.kind).toBe('REVIEW')
+    minute += 1
+    await decideChangeRequest('approve', handOff.id, { at: clock(), decidedBy: 'doctor' })
+    await closeCase(caseId, { at: clock(), by: 'doctor' })
+
+    await receive('m3', 'The dates are still wrong', from)
+
+    const [row] = await listCaseIssues()
+    expect(row?.requests.map(({ kind, status }) => [kind, status])).toEqual([['REVIEW', 'PENDING']])
+    for (const { body } of sent) expect(body).not.toMatch(/approved|declined/i)
+  })
+
   it('never hears that a refund marked as handled was approved or declined, and a new ask is a new request', async () => {
     await receive('m1', REFUND)
     const caseId = await caseOf('m1')
