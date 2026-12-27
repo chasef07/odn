@@ -22,11 +22,14 @@ import {
 import {
   decideChangeRequest,
   describeRefusal,
+  handleCase,
   holdsDecisionReply,
   isUndecided,
   sendDraft,
   transitionCase,
   type FollowUp,
+  type HandleRefusal,
+  type OpenRequest,
 } from '@/db/support-case-lifecycle'
 import { findChangeRequest, findSupportCase, listCaseMessages } from '@/db/support-cases'
 import {
@@ -95,6 +98,12 @@ export type InlineNoteEdits = {
 export type SeenOnScreen = {
   orderId: string | null
   orderUpdatedAt: string | null
+  lastInboundId: string | null
+}
+
+export type SeenCase = {
+  requests: OpenRequest[]
+  orders: { id: string; updatedAt: string }[]
   lastInboundId: string | null
 }
 
@@ -220,7 +229,7 @@ export const resolveIssue = adminAction(
           )
     const at = now()
     const decided = await decideChangeRequest(
-      issueTransition(request.kind, parsed.data),
+      issueTransition(parsed.data),
       requestId,
       { at, decidedBy: admin.email },
       reply && {
@@ -277,6 +286,33 @@ export const resolveIssue = adminAction(
       sent.ok ? null : `The email to the patient was not sent: ${sent.error}.`,
     ].filter((warning) => warning !== null)
     return { ok: true, warning: warnings.length > 0 ? warnings.join(' ') : null }
+  }
+)
+
+const HANDLE_REFUSED: Record<HandleRefusal, string> = {
+  missing: 'Nothing was done: this case was not found',
+  unsent: EMAIL_UNSENT,
+  patientWrote: PATIENT_WROTE,
+  requestsChanged:
+    'Nothing was done: the requests on this case changed after you opened it. The current ones are shown now; check them, then decide.',
+}
+
+export const markCaseHandled = adminAction(
+  async (admin, caseId: string, seen: SeenCase): Promise<IssueResult> => {
+    for (const { id, updatedAt } of seen.orders) {
+      const order = await findSubmissionById(id)
+      if (order?.updatedAt.toISOString() !== updatedAt) return { ok: false, error: CHART_CHANGED }
+    }
+    const handled = await handleCase(caseId, {
+      at: now(),
+      by: admin.email,
+      requests: seen.requests,
+      lastInboundId: seen.lastInboundId,
+    })
+    if (!handled.ok) return { ok: false, error: HANDLE_REFUSED[handled.reason] }
+    await markCaseThreadRead(caseId)
+    revalidateIssue(caseId)
+    return { ok: true, warning: null }
   }
 )
 

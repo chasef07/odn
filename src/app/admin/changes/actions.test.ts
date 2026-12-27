@@ -4,12 +4,14 @@ import { AGENT_SENDER } from '@/lib/email-agent/senders'
 import {
   chooseOrder,
   findOrders,
+  markCaseHandled,
   markDecisionReplySent,
   resolveIssue as resolveIssueOnScreen,
   retryDecisionReply,
   updateChart,
   type InlineNoteEdits,
   type ResolveIssueOptions,
+  type SeenCase,
   type SeenOnScreen,
 } from './actions'
 import type { IssueAction } from '@/lib/email-agent/decisions'
@@ -17,6 +19,7 @@ import type { IssueAction } from '@/lib/email-agent/decisions'
 const m = vi.hoisted(() => ({
   getSession: vi.fn(),
   decide: vi.fn(),
+  handleCase: vi.fn(),
   revalidate: vi.fn(),
   findRequest: vi.fn(),
   messages: vi.fn(),
@@ -50,6 +53,7 @@ vi.mock('next/cache', () => ({ revalidatePath: m.revalidate }))
 vi.mock('@/db/support-case-lifecycle', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/db/support-case-lifecycle')>()),
   decideChangeRequest: m.decide,
+  handleCase: m.handleCase,
   closeCase: m.closeCase,
   transitionCase: m.transitionCase,
   sendDraft: m.sendDraft,
@@ -158,7 +162,67 @@ beforeEach(() => {
   m.updateDetails.mockResolvedValue(order())
 })
 
+describe('markCaseHandled', () => {
+  const seen: SeenCase = {
+    requests: [{ id: 'req_1', status: 'PENDING', submissionId: 'sub_1' }],
+    orders: [{ id: 'sub_1', updatedAt: loadedAt.toISOString() }],
+    lastInboundId: 'm1',
+  }
+
+  it('handles what was on screen and sends and refunds nothing', async () => {
+    m.handleCase.mockResolvedValue({ ok: true })
+
+    expect(await markCaseHandled('case_1', seen)).toEqual({ ok: true, warning: null })
+
+    expect(m.handleCase).toHaveBeenCalledExactlyOnceWith('case_1', {
+      at: expect.any(Date),
+      by: 'doctor@example.test',
+      requests: seen.requests,
+      lastInboundId: 'm1',
+    })
+    expect(m.markThreadRead).toHaveBeenCalledExactlyOnceWith('case_1')
+    expect(m.mail).not.toHaveBeenCalled()
+    expect(m.refund).not.toHaveBeenCalled()
+  })
+
+  it('does nothing when the chart changed after the case was opened', async () => {
+    m.findSubmission.mockResolvedValue(order({ updatedAt: new Date('2026-12-01T10:00:00.000Z') }))
+
+    expect(await markCaseHandled('case_1', seen)).toEqual({
+      ok: false,
+      error: expect.stringContaining('this chart changed'),
+    })
+    expect(m.handleCase).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    ['patientWrote', 'the patient wrote again'],
+    ['requestsChanged', 'the requests on this case changed'],
+    ['unsent', 'an earlier decision email on this case was not sent'],
+    ['missing', 'this case was not found'],
+  ])('says why when it refuses: %s', async (reason, text) => {
+    m.handleCase.mockResolvedValue({ ok: false, reason })
+
+    expect(await markCaseHandled('case_1', seen)).toEqual({
+      ok: false,
+      error: expect.stringContaining(text),
+    })
+    expect(m.markThreadRead).not.toHaveBeenCalled()
+  })
+})
+
 describe('resolveIssue', () => {
+  it('refuses to mark anything but a hand-off handled on its own', async () => {
+    for (const kind of ['REFUND', 'DATES', 'MAYBE_REPLY', 'FORM']) {
+      m.findRequest.mockResolvedValue(request({ kind }))
+      expect(await resolveIssue('req_1', 'handled')).toEqual({
+        ok: false,
+        error: 'That action does not fit this request',
+      })
+    }
+    expect(m.decide).not.toHaveBeenCalled()
+  })
+
   it('refunds through the existing refund path, records the approval, emails the patient once and closes the case', async () => {
     expect(await resolveIssue('req_1', 'approve', '', { denial: DENIAL })).toEqual({
       ok: true,
@@ -616,16 +680,6 @@ describe('resolveIssue', () => {
       expect(m.decide).not.toHaveBeenCalled()
       expect(m.mail).not.toHaveBeenCalled()
     }
-  })
-
-  it('marks a refund handled: no refund, no email, and neither approved nor declined', async () => {
-    expect(await resolveIssue('req_1', 'handled')).toEqual({ ok: true, warning: null })
-
-    expect(m.decide.mock.calls[0][0]).toBe('handle')
-    expect(m.decide.mock.calls[0][3]).toBeNull()
-    expect(m.refund).not.toHaveBeenCalled()
-    expect(m.mail).not.toHaveBeenCalled()
-    expect(m.closeCase).toHaveBeenCalledOnce()
   })
 
   it('never refunds again while an earlier refund has an unknown outcome', async () => {

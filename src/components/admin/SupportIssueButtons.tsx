@@ -1,7 +1,7 @@
 'use client'
 
 import { useState, type ReactNode } from 'react'
-import { Check, CheckCheck, HelpCircle, Undo2, X } from 'lucide-react'
+import { Check, HelpCircle, Undo2, X } from 'lucide-react'
 import type { MaybeSubmissionInput } from '@/app/admin/_actions/maybe'
 import {
   resolveIssue,
@@ -183,6 +183,7 @@ export function SupportIssueButtons({
   refundReason = 'Refund (Customer)',
   orderGuessed = false,
   canAskForInfo,
+  canMarkHandled = false,
   askText,
   declineText = '',
   nextHref = null,
@@ -199,6 +200,7 @@ export function SupportIssueButtons({
   refundReason?: DenialReasonChoice
   orderGuessed?: boolean
   canAskForInfo: boolean
+  canMarkHandled?: boolean
   askText: string
   declineText?: string
   nextHref?: string | null
@@ -304,14 +306,18 @@ export function SupportIssueButtons({
   if (kind === 'handOff') {
     return (
       <div className="flex flex-col gap-2">
-        <div className="flex gap-2">
-          <Button size="sm" variant="outline" disabled={pending} onClick={() => run('handled')}>
-            Mark as handled
-          </Button>
-        </div>
-        <p className="text-muted-foreground text-xs">
-          Mark as handled sends nothing to the patient.
-        </p>
+        {canMarkHandled && (
+          <>
+            <div className="flex gap-2">
+              <Button size="sm" variant="outline" disabled={pending} onClick={() => run('handled')}>
+                Mark as handled
+              </Button>
+            </div>
+            <p className="text-muted-foreground text-xs">
+              Mark as handled sends nothing to the patient.
+            </p>
+          </>
+        )}
         {maybeRefund && <ul>{maybeRefund}</ul>}
         {refundDialog}
       </div>
@@ -460,16 +466,6 @@ export function SupportIssueButtons({
           />
         )}
         {maybeRefund}
-        <ChoiceRow
-          choice={{
-            label: 'Mark as handled',
-            explains: `Sends nothing to the patient. ${afterwards(others)}`,
-          }}
-          icon={<CheckCheck className="h-4 w-4" />}
-          className="border bg-white text-gray-900 hover:bg-gray-100"
-          disabled={pending}
-          onClick={() => run('handled')}
-        />
       </ul>
 
       {refundDialog}

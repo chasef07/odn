@@ -37,7 +37,7 @@ export function isDoctorDecision(kind: ChangeRequestKind): boolean {
 
 export function allowsAction(kind: ChangeRequestKind, action: IssueAction): boolean {
   if (action === 'refund') return issueKind(kind) !== 'refund'
-  return action === 'handled' || isDoctorDecision(kind)
+  return isDoctorDecision(kind) === (action !== 'handled')
 }
 
 export function takesText(kind: ChangeRequestKind, action: IssueAction, hasOrder = true): boolean {
@@ -86,9 +86,9 @@ export function defaultDeclineText(kind: ChangeRequestKind): string {
   }
 }
 
-export type IssueTransition = 'approve' | 'decline' | 'needInfo' | 'handle'
+export type IssueTransition = 'approve' | 'decline' | 'needInfo'
 
-export function issueTransition(kind: ChangeRequestKind, action: IssueAction): IssueTransition {
+export function issueTransition(action: IssueAction): IssueTransition {
   switch (action) {
     case 'deny':
     case 'refund':
@@ -96,9 +96,8 @@ export function issueTransition(kind: ChangeRequestKind, action: IssueAction): I
     case 'askInfo':
       return 'needInfo'
     case 'approve':
-      return 'approve'
     case 'handled':
-      return isDoctorDecision(kind) ? 'handle' : 'approve'
+      return 'approve'
   }
 }
 

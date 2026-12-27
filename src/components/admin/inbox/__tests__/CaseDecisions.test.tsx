@@ -206,7 +206,6 @@ describe('deciding a case beside its chart', () => {
     for (const name of ['Approve', 'Refund', 'Deny']) {
       expect(screen.queryByRole('button', { name })).toBeNull()
     }
-    expect(screen.getAllByRole('button', { name: 'Mark as handled' })).toHaveLength(2)
   })
 
   it('lets a refund request on an already refunded order be answered', async () => {

@@ -50,6 +50,7 @@ export function ChangeRequestCallout({
   sameOrder,
   elsewhere,
   nextHref,
+  canMarkHandled = false,
   form = null,
   children,
   actions,
@@ -60,6 +61,7 @@ export function ChangeRequestCallout({
   sameOrder: ChangeRequestKind[]
   elsewhere: number
   nextHref: string | null
+  canMarkHandled?: boolean
   form?: ReactNode
   children?: ReactNode
   actions?: ReactNode
@@ -152,6 +154,7 @@ export function ChangeRequestCallout({
             refundReason={refundReasonFor(request)}
             orderGuessed={guessedOrder(request.proposed)}
             canAskForInfo={request.status === 'PENDING'}
+            canMarkHandled={canMarkHandled}
             askText={askForInfo(request.kind, request.proposed)}
             declineText={defaultDeclineText(request.kind)}
             nextHref={nextHref}

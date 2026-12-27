@@ -9,6 +9,7 @@ import { DecidedRequests } from '@/components/admin/inbox/DecidedRequests'
 import { DecisionNotices } from '@/components/admin/inbox/DecisionNotices'
 import { FlagAgent } from '@/components/admin/inbox/FlagAgent'
 import { listCaseIssues, notesFor, ordersOf, type CaseIssues } from '@/components/admin/inbox/notes'
+import { MarkHandledButton } from '@/components/admin/inbox/MarkHandledButton'
 import { PatientChartSection } from '@/components/admin/inbox/PatientChartSection'
 import { PatientPanel } from '@/components/admin/inbox/PatientPanel'
 import { UnsentDecisionReply } from '@/components/admin/inbox/UnsentDecisionReply'
@@ -98,6 +99,8 @@ export default async function ReviewSupportIssuePage({
     notesFor(undecided),
     loadPatientPanel(supportCase.patientEmail, supportCase.submissionId),
   ])
+  const afterHref = (request: ChangeRequest) =>
+    `${REVIEW_PATH}?after=${request.id}${nextId ? `&next=${nextId}` : ''}`
   const emailed = await ordersOf(supportCase, onCase, panel)
 
   return (
@@ -114,16 +117,35 @@ export default async function ReviewSupportIssuePage({
             </h1>
             <FlagAgent caseId={caseId} messageId={null} flags={flags.filter(onWholeCase)} />
           </div>
-          <div className="flex items-center justify-between gap-4 text-sm">
+          <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 text-sm">
             <p className="text-muted-foreground min-w-0 break-all">
               {supportCase.patientEmail}
               {undecided.length > 1 && ` · ${undecided.length} requests to decide`}
             </p>
-            {nextId && (
-              <Link href={reviewHref(nextId)} className="shrink-0 underline">
-                Skip to next case
-              </Link>
-            )}
+            <div className="flex shrink-0 items-center gap-4">
+              <MarkHandledButton
+                caseId={caseId}
+                seen={{
+                  requests: undecided.map(({ id, status, submissionId }) => ({
+                    id,
+                    status,
+                    submissionId,
+                  })),
+                  orders: [...orders.values()].map((order) => ({
+                    id: order.id,
+                    updatedAt: order.updatedAt.toISOString(),
+                  })),
+                  lastInboundId:
+                    messages.findLast((message) => message.direction === 'INBOUND')?.id ?? null,
+                }}
+                nextHref={afterHref(undecided[0])}
+              />
+              {nextId && (
+                <Link href={reviewHref(nextId)} className="underline">
+                  Skip to next case
+                </Link>
+              )}
+            </div>
           </div>
         </div>
         {chosen && (
@@ -149,9 +171,7 @@ export default async function ReviewSupportIssuePage({
                 orders={orders}
                 messages={messages}
                 panel={panel}
-                nextHref={(request) =>
-                  `${REVIEW_PATH}?after=${request.id}${nextId ? `&next=${nextId}` : ''}`
-                }
+                nextHref={afterHref}
               />
             </section>
             <PatientPanel panel={panel} caseId={caseId} issueId={undecided[0].id} />

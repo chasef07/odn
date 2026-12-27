@@ -36,7 +36,7 @@ export function CaseReplyBox({
 
   return (
     <section aria-label="Reply to the patient" className="rounded-lg border bg-white p-4">
-      <h2 className="mb-2 text-lg font-semibold">Reply as Jason</h2>
+      <h2 className="mb-2 text-lg font-semibold">{keepsOpen ? 'Reply' : 'Reply as Jason'}</h2>
       <Input
         aria-label="Subject"
         value={title}

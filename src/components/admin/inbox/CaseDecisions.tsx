@@ -54,6 +54,7 @@ export function CaseDecisions({
   messages,
   panel,
   nextHref,
+  canMarkHandled = false,
   actionsFor,
 }: {
   requests: ChangeRequest[]
@@ -61,6 +62,7 @@ export function CaseDecisions({
   messages: SupportCaseMessage[]
   panel: PatientPanel
   nextHref: (request: ChangeRequest) => string | null
+  canMarkHandled?: boolean
   actionsFor?: (request: ChangeRequest) => ReactNode
 }) {
   return (
@@ -74,6 +76,7 @@ export function CaseDecisions({
           messages={messages}
           panel={panel}
           nextHref={nextHref}
+          canMarkHandled={canMarkHandled}
           actionsFor={actionsFor}
         />
       ))}
@@ -88,6 +91,7 @@ function OrderDecisions({
   messages,
   panel,
   nextHref,
+  canMarkHandled = false,
   actionsFor,
 }: {
   group: OrderGroup
@@ -96,6 +100,7 @@ function OrderDecisions({
   messages: SupportCaseMessage[]
   panel: PatientPanel
   nextHref: (request: ChangeRequest) => string | null
+  canMarkHandled?: boolean
   actionsFor?: (request: ChangeRequest) => ReactNode
 }) {
   const [first] = requests
@@ -125,6 +130,7 @@ function OrderDecisions({
       sameOrder={requests.filter((other) => other !== request).map((other) => other.kind)}
       elsewhere={elsewhere}
       nextHref={nextHref(request)}
+      canMarkHandled={canMarkHandled}
       actions={actionsFor?.(request)}
       form={request === withForm ? <ChartForm requestId={request.id} seen={seen} /> : null}
     >

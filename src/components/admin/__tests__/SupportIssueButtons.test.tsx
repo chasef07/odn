@@ -31,7 +31,15 @@ function SupportIssueButtons(props: Omit<ComponentProps<typeof Buttons>, 'seen'>
   )
 }
 
-function Callout({ request, note }: { request: ChangeRequest; note: Submission | null }) {
+function Callout({
+  request,
+  note,
+  canMarkHandled,
+}: {
+  request: ChangeRequest
+  note: Submission | null
+  canMarkHandled?: boolean
+}) {
   return (
     <DecisionNotices>
       <ChangeRequestCallout
@@ -41,6 +49,7 @@ function Callout({ request, note }: { request: ChangeRequest; note: Submission |
         sameOrder={[]}
         elsewhere={0}
         nextHref={null}
+        canMarkHandled={canMarkHandled}
       />
     </DecisionNotices>
   )
@@ -191,6 +200,7 @@ describe('SupportIssueButtons', () => {
         kind="handOff"
         canRefund={false}
         canAskForInfo={false}
+        canMarkHandled
         askText=""
         nextHref="/next"
       />
@@ -212,6 +222,7 @@ describe('SupportIssueButtons', () => {
         kind="handOff"
         canRefund={false}
         canAskForInfo={false}
+        canMarkHandled
         askText=""
       />
     )
@@ -286,20 +297,15 @@ describe('SupportIssueButtons', () => {
     expect(resolveIssue).not.toHaveBeenCalled()
   })
 
-  it('marks any request handled without an email, and offers a hand-off nothing else', async () => {
-    const user = userEvent.setup()
-    const { rerender } = render(
-      <Callout request={request('req_1', { kind: 'REVIEW' })} note={null} />
-    )
-    expect(screen.getAllByRole('button').map((button) => button.textContent)).toEqual([
-      'Mark as handled',
-    ])
+  it('offers Mark as handled only on a hand-off on the case page', () => {
+    const button = () => screen.queryByRole('button', { name: 'Mark as handled' })
+    const { rerender } = render(<Callout request={request('r', { kind: 'REVIEW' })} note={null} />)
+    expect(screen.queryAllByRole('button')).toEqual([])
+    expect(screen.queryByText(/Mark as handled/)).toBeNull()
 
     for (const kind of ['REFUND', 'DATES', 'MAYBE_REPLY', 'FORM', 'REVIEW'] as const) {
-      resolveIssue.mockClear()
-      rerender(<Callout request={request(kind, { kind })} note={ORDER} />)
-      await user.click(screen.getByRole('button', { name: 'Mark as handled' }))
-      expect(resolveIssue).toHaveBeenCalledExactlyOnceWith(kind, 'handled', SEEN, '', undefined)
+      rerender(<Callout request={request('r', { kind })} note={ORDER} canMarkHandled />)
+      expect(button() !== null).toBe(kind === 'REVIEW')
     }
   })
 })

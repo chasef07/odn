@@ -9,7 +9,7 @@ import {
   supportCaseMessages,
   supportCases,
 } from '../tables'
-import { findSupportCase } from '../support-cases'
+import { addCaseMessage, findSupportCase } from '../support-cases'
 import { seedSubmission } from './seed'
 import {
   closeCase,
@@ -18,6 +18,7 @@ import {
   PATIENT_WROTE_AGAIN_REASON,
   describeRefusal,
   flagUndelivered,
+  handleCase,
   recordHandOff,
   recordPassedOn,
   recordTeamReply,
@@ -29,7 +30,7 @@ import {
   type CaseTransition,
   type RequestTransition,
 } from '../support-case-lifecycle'
-import type { ChangeRequestStatus, SupportCaseStatus } from '../types'
+import type { ChangeRequestKind, ChangeRequestStatus, SupportCaseStatus } from '../types'
 
 const openedAt = new Date('2026-12-01T15:00:00.000Z')
 const at = new Date('2026-12-01T15:05:00.000Z')
@@ -1770,6 +1771,136 @@ describe('draft history and decisions', () => {
       })
       expect(await findSupportCase(closed.id)).toEqual(closed)
       expect(await allReplaced()).toEqual([])
+    })
+  })
+
+  describe('handleCase', () => {
+    const by = 'doc@example.com'
+    async function withRequests(
+      status: SupportCaseStatus,
+      ...wanted: [ChangeRequestKind, ChangeRequestStatus][]
+    ) {
+      const found = await caseIn(status)
+      const rows = []
+      for (const [kind, state] of wanted) {
+        const row = await db.one(
+          sql`${insert(changeRequests, {
+            caseId: found.id,
+            submissionId: null,
+            kind,
+            status: state,
+            proposed: {},
+            summary: kind,
+            reason: 'asked',
+            createdAt: openedAt,
+          })} RETURNING ${selectAll(changeRequests)}`
+        )
+        if (!row) throw new Error('no request')
+        rows.push(row)
+      }
+      const [first, second] = [
+        await message(found.id, 'INBOUND', openedAt),
+        await message(found.id, 'INBOUND', at),
+      ]
+      await message(found.id, 'OUTBOUND', later)
+      const requests = rows.filter((row) => ['PENDING', 'NEEDS_INFO'].includes(row.status))
+      return { found, rows, first, seen: { at: later, by, requests, lastInboundId: second.id } }
+    }
+    const message = (caseId: string, direction: 'INBOUND' | 'OUTBOUND', sentAt: Date) =>
+      addCaseMessage({
+        caseId,
+        direction,
+        from: 'pat@example.com',
+        subject: 'Note',
+        body: 'Hello',
+        sentAt,
+        outcome: null,
+        writtenBy: null,
+      })
+    const states = async () =>
+      new Map((await allRequests()).map((row) => [row.id, [row.status, row.decidedBy]]))
+
+    it('handles every open request and closes the case, leaving decided ones and other cases', async () => {
+      for (const status of ['OPEN', 'WAITING_DOCTOR', 'NEEDS_HUMAN', 'CLOSED'] as const) {
+        const { found, rows, seen } = await withRequests(
+          status,
+          ['REFUND', 'PENDING'],
+          ['REVIEW', 'PENDING'],
+          ['MAYBE_REPLY', 'NEEDS_INFO'],
+          ['DATES', 'DECLINED']
+        )
+        const other = await withRequests('OPEN', ['REFUND', 'PENDING'])
+
+        expect(await handleCase(found.id, seen)).toEqual({ ok: true })
+
+        const after = await states()
+        expect(rows.map((row) => after.get(row.id))).toEqual([
+          ['HANDLED', by],
+          ['APPROVED', by],
+          ['HANDLED', by],
+          ['DECLINED', null],
+        ])
+        expect(after.get(other.rows[0].id)).toEqual(['PENDING', null])
+        expect((await findSupportCase(found.id))?.status).toBe('CLOSED')
+        expect((await findSupportCase(other.found.id))?.status).toBe('OPEN')
+      }
+    })
+
+    it('changes nothing when the patient wrote or a request is not as it was on screen', async () => {
+      const { found, first, rows, seen } = await withRequests(
+        'OPEN',
+        ['REFUND', 'PENDING'],
+        ['DATES', 'PENDING']
+      )
+      const [refund, dates] = seen.requests
+      const order = await seedSubmission({ status: 'APPROVED', refund: 'none' })
+      const refused = [
+        [{ lastInboundId: first.id }, 'patientWrote'],
+        [{ lastInboundId: null }, 'patientWrote'],
+        [{ requests: [refund] }, 'requestsChanged'],
+        [{ requests: [refund, { ...dates, id: 'replaced' }] }, 'requestsChanged'],
+        [{ requests: [refund, { ...dates, status: 'NEEDS_INFO' }] }, 'requestsChanged'],
+        [{ requests: [refund, { ...dates, submissionId: order.id }] }, 'requestsChanged'],
+        [{ requests: [refund, dates, { ...dates, id: 'gone' }] }, 'requestsChanged'],
+      ] as const
+      for (const [change, reason] of refused) {
+        expect(await handleCase(found.id, { ...seen, ...change })).toEqual({ ok: false, reason })
+      }
+      const after = await states()
+      for (const row of rows) expect(after.get(row.id)).toEqual(['PENDING', null])
+      expect((await findSupportCase(found.id))?.status).toBe('OPEN')
+    })
+
+    it('refuses while a decision email is unsent, even on a closed case, and when there is no case', async () => {
+      const { found, seen } = await withRequests('CLOSED', ['REFUND', 'PENDING'])
+      await db.affected(
+        sql`UPDATE support_cases SET ${set(supportCases, { draftSubject: 'Re', draftBody: 'Declined', draftedAt: at, draftTemplateId: 'decision_refund_declined' })} WHERE id = ${found.id}`
+      )
+      expect(await handleCase(found.id, seen)).toEqual({ ok: false, reason: 'unsent' })
+      expect((await findSupportCase(found.id))?.draftBody).toBe('Declined')
+      expect(await handleCase('missing', seen)).toEqual({ ok: false, reason: 'missing' })
+    })
+
+    it('undoes every request when one of them cannot be saved', async () => {
+      const { found, rows, seen } = await withRequests(
+        'OPEN',
+        ['REFUND', 'PENDING'],
+        ['DATES', 'PENDING']
+      )
+      await db.affected(
+        sql`CREATE FUNCTION refuse_dates() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN IF NEW.kind = ''DATES'' THEN RAISE EXCEPTION ''refused''; END IF; RETURN NEW; END'`
+      )
+      await db.affected(
+        sql`CREATE TRIGGER refuse_dates BEFORE UPDATE ON change_requests FOR EACH ROW EXECUTE FUNCTION refuse_dates()`
+      )
+      try {
+        await expect(handleCase(found.id, seen)).rejects.toThrow('refused')
+      } finally {
+        await db.affected(sql`DROP FUNCTION refuse_dates() CASCADE`)
+      }
+      const after = await states()
+      for (const row of rows) expect(after.get(row.id)).toEqual(['PENDING', null])
+      expect((await findSupportCase(found.id))?.status).toBe('OPEN')
     })
   })
 

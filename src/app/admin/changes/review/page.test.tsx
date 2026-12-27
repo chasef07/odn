@@ -25,6 +25,7 @@ vi.mock('next/navigation', () => ({
 }))
 vi.mock('@/app/admin/changes/actions', () => ({
   resolveIssue: vi.fn(),
+  markCaseHandled: vi.fn(),
   updateChart: vi.fn(),
   chooseOrder: vi.fn(),
   findOrders: vi.fn(),
@@ -138,11 +139,17 @@ describe('reviewing customer support cases one at a time', () => {
     )
   })
 
-  it('has the reply box and Mark as handled whatever the request is', async () => {
-    for (const id of ['dates', 'other']) {
+  it('has the reply box and one Mark as handled at the top, whatever the requests are', async () => {
+    for (const id of ['dates', 'other', 'third']) {
       const page = await render({ id })
       const buttons = [...page.querySelectorAll('button')].map((button) => button.textContent)
-      expect(buttons).toContain('Mark as handled')
+      expect(buttons.filter((label) => label === 'Mark as handled')).toHaveLength(1)
+      expect(page.querySelector('section[aria-label="Decisions"]')?.textContent).not.toContain(
+        'Mark as handled'
+      )
+      expect(page.querySelector('section[aria-label="Reply to the patient"] h2')?.textContent).toBe(
+        'Reply'
+      )
       expect(buttons).toContain('Send reply')
       expect(page.querySelector('textarea[aria-label="Reply"]')?.textContent).toBe('')
     }

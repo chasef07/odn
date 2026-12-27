@@ -4,7 +4,12 @@ import { and, array, sql, type Sql } from './sql'
 import { insert, select, selectAll, set, type Patch } from './table'
 import { addAgentReplyFlag } from './agent-reply-flags'
 import { changeRequests, replacedDrafts, supportCases } from './tables'
-import { addCaseMessage, type NewCaseMessage } from './support-cases'
+import {
+  addCaseMessage,
+  listCaseChangeRequests,
+  listCaseMessages,
+  type NewCaseMessage,
+} from './support-cases'
 import {
   CHANGE_REQUEST_STATUS,
   SUPPORT_CASE_STATUS,
@@ -780,6 +785,57 @@ export async function closeCase(
     }
     await replaceDraft(caseId, null, { at: input.at, reason: 'CLOSED', by: input.by, tx })
     return transitionCase('close', caseId, { at: input.at }, tx)
+  })
+}
+
+export type OpenRequest = Pick<ChangeRequest, 'id' | 'status' | 'submissionId'>
+
+export type HandledCase = {
+  readonly at: Date
+  readonly by: string
+  readonly requests: readonly OpenRequest[]
+  readonly lastInboundId: string | null
+}
+
+export type HandleRefusal = 'missing' | 'unsent' | 'patientWrote' | 'requestsChanged'
+
+export async function handleCase(
+  caseId: string,
+  { at, by, requests: seen, lastInboundId }: HandledCase
+): Promise<{ readonly ok: true } | { readonly ok: false; readonly reason: HandleRefusal }> {
+  return db.transaction(async (tx) => {
+    const live = await lockCase(caseId, tx)
+    if (!live) return { ok: false, reason: 'missing' }
+    if (holdsDecisionReply(live)) return { ok: false, reason: 'unsent' }
+    const lastInbound = (await listCaseMessages(caseId)).findLast(
+      (message) => message.direction === SUPPORT_MESSAGE_DIRECTION.INBOUND
+    )
+    if ((lastInbound?.id ?? null) !== lastInboundId) return { ok: false, reason: 'patientWrote' }
+    const open = (await listCaseChangeRequests(caseId)).filter(({ status }) => isUndecided(status))
+    const wasSeen = (request: OpenRequest) =>
+      seen.some(
+        ({ id, status, submissionId }) =>
+          id === request.id && status === request.status && submissionId === request.submissionId
+      )
+    if (open.length !== seen.length || !open.every(wasSeen)) {
+      return { ok: false, reason: 'requestsChanged' }
+    }
+    for (const { id, kind } of open) {
+      const decision = await decideChangeRequest(kind === 'REVIEW' ? 'approve' : 'handle', id, {
+        at,
+        decidedBy: by,
+      })
+      if (!decision.ok) {
+        throw new Error(`Request ${id} was not handled: ${describeRefusal(decision.refusal)}`)
+      }
+    }
+    if (live.status !== SUPPORT_CASE_STATUS.CLOSED) {
+      const closing = await closeCase(caseId, { at, by })
+      if (!closing.ok) {
+        throw new Error(`Case ${caseId} was not closed: ${describeRefusal(closing.refusal)}`)
+      }
+    }
+    return { ok: true }
   })
 }
 

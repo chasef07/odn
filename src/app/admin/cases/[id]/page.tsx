@@ -157,6 +157,7 @@ export default async function SupportCasePage({ params }: { params: Promise<{ id
               messages={messages}
               panel={panel}
               nextHref={() => null}
+              canMarkHandled
               actionsFor={(request) =>
                 gapCase && request.kind === 'REVIEW' ? gapActions : undefined
               }
