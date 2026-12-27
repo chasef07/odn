@@ -42,7 +42,7 @@ export type SnapshotOrder = Pick<Submission, (typeof ORDER_COLUMNS)[number]>
 
 export type SnapshotRequest = Pick<
   ChangeRequest,
-  'caseId' | 'kind' | 'status' | 'summary' | 'createdAt'
+  'caseId' | 'submissionId' | 'kind' | 'status' | 'summary' | 'createdAt'
 >
 
 export type SnapshotReply = Pick<SupportCaseMessage, 'caseId' | 'from' | 'subject' | 'sentAt'>
@@ -68,7 +68,7 @@ export async function loadPatientSnapshot(email: string): Promise<PatientSnapsho
   if (cases.length === 0) return { email, orders, openCases: [] }
   const ids = array(cases.map((found) => found.id))
   const open: SnapshotRequest[] = await db.rows(
-    sql`SELECT ${select(changeRequests, ['caseId', 'kind', 'status', 'summary', 'createdAt'])} FROM change_requests WHERE ${and(sql`case_id = ANY(${ids})`, sql`status = ANY(${array(OPEN_REQUEST_STATUSES)})`)} ORDER BY created_at`
+    sql`SELECT ${select(changeRequests, ['caseId', 'submissionId', 'kind', 'status', 'summary', 'createdAt'])} FROM change_requests WHERE ${and(sql`case_id = ANY(${ids})`, sql`status = ANY(${array(OPEN_REQUEST_STATUSES)})`)} ORDER BY created_at`
   )
   const replies: SnapshotReply[] = await db.rows(
     sql`SELECT ${select(supportCaseMessages, ['caseId', 'from', 'subject', 'sentAt'])} FROM support_case_messages WHERE ${and(sql`case_id = ANY(${ids})`, sql`direction = ${SUPPORT_MESSAGE_DIRECTION.OUTBOUND}`, sql`template_id IS DISTINCT FROM ${PASSED_TO_TEAM}`)} ORDER BY sent_at DESC LIMIT ${SNAPSHOT_REPLIES}`

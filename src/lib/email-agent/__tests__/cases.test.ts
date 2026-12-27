@@ -5,6 +5,7 @@ import { knowledgeFakes, noCorrection, reissueFakes } from './reissue-fakes'
 import type { SupportCase, SupportCaseMessage } from '@/db/types'
 import { instantOf, parseInstant, type DateOnly, type Instant } from '@/lib/dates'
 import { INTENT_TAGS, type GateConfig, type IntentTag } from '@/lib/email-agent/classify'
+import { REFUND_UNREAD_REASON } from '../keep-refund'
 import {
   AGENT_SENDER,
   PATIENT_ANSWERED_TEAM_REASON,
@@ -745,6 +746,64 @@ describe('handleCaseMessage: live', () => {
         reason: 'agent reply held for review',
       })
     })
+    it.each<[string, Partial<SupportCase>, boolean, SupportCaseMessage[]]>([
+      ['Jason took the case over', { status: 'NEEDS_HUMAN' }, false, []],
+      ['the agent is paused', {}, true, []],
+      ['a decision email is unsent', { draftTemplateId: 'decision_refund_approved' }, false, []],
+      [
+        'a person asked the patient something',
+        {},
+        false,
+        [
+          stored({ id: 'm1' }),
+          stored({
+            id: 'm2',
+            direction: 'OUTBOUND',
+            from: 'Jason <hello@onlinedoctornote.com>',
+            body: 'Which employer is this for?',
+            writtenBy: 'doc',
+          }),
+        ],
+      ],
+    ])('names the refund when we may not ask why and %s', async (_name, change, paused, sent) => {
+      db.findSupportCase.mockResolvedValue({ ...CASE, ...change })
+      db.agentPause.mockResolvedValue({ paused, setBy: 'doc', setAt: at(NOW) })
+      if (sent.length > 0) db.listCaseMessages.mockResolvedValue(sent)
+      const deps = {
+        ...resending(),
+        classifyIntent: vi.fn(async () => verdict('refund')),
+        extractRequest: vi.fn(async () => ({
+          ...NO_DETAILS,
+          refundRequest: 'asks' as const,
+          newestAsksRefund: true,
+        })),
+      }
+      if (sent.length > 0) deps.findSubmissions.mockResolvedValue([])
+      const message = { ...MESSAGE, bodyText: 'I want a refund.' }
+      const gate = { ...GATE, enabled: ['refund' as const] }
+      await handleCaseMessage(CASE.id, message, deps, { mode: 'live', gate })
+      const { request } = db.recordCaseTurn.mock.calls.at(-1)?.[1]
+      expect(`${request?.kind} ${request?.summary}`).toMatch(/refund/i)
+    })
+
+    it('names a refund wanted only if we cannot help when our question is held', async () => {
+      db.findSupportCase.mockResolvedValue({ ...CASE, status: 'NEEDS_HUMAN' })
+      const deps = {
+        ...resending(),
+        classifyIntent: vi.fn(async () => verdict('employer_declined')),
+        extractRequest: vi.fn(async () => ({
+          ...NO_DETAILS,
+          refundRequest: 'not_asking' as const,
+          newestAsksRefund: false,
+        })),
+      }
+      const bodyText = 'My job did not take the note. Fix it, or refund me if you cannot.'
+      const gate = { ...GATE, enabled: ['employer_declined' as const] }
+      await handleCaseMessage(CASE.id, { ...MESSAGE, bodyText }, deps, { mode: 'live', gate })
+      const { request } = db.recordCaseTurn.mock.calls.at(-1)?.[1]
+      expect(request?.summary).toContain('mentions a refund')
+    })
+
     it('queues nothing for Jason for a reply it sends, or holds while paused', async () => {
       await draftFor()
       expect(db.recordCaseTurn.mock.calls.at(-1)?.[1].request).toBeNull()
@@ -964,6 +1023,22 @@ describe('caseStep and draftsReply', () => {
     expect(caseStep(sent('note_resent'), true)).toBe('reopen')
     expect(caseStep({ ...sent('note_resent'), reply: null }, false)).toBe('reopen')
   })
+
+  it.each([
+    ['note_resent', {}, null, false],
+    ['cannot_modify', {}, null, true],
+    ['note_resent', { paused: true }, null, true],
+    ['note_resent', { teamAsked: true }, null, true],
+    ['note_resent', {}, 'NEEDS_HUMAN', true],
+  ] as const)(
+    'when the refund check failed, holds %s with %o and case %s: %s',
+    (templateId, hold, status, held) => {
+      const unread = { ...queue, kind: 'REVIEW' as const, reason: REFUND_UNREAD_REASON }
+      const run = { paused: false, teamAsked: false, ...hold }
+      const existing = status && ({ status } as SupportCase)
+      expect(draftsReply(sent(templateId, { queue: unread }), existing, true, run)).toBe(held)
+    }
+  )
 
   it('sends every confident reply, and drafts only what is unsure or handed off', () => {
     const run = { paused: false, teamAsked: false }

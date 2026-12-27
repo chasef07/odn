@@ -102,7 +102,7 @@ async function run(given: Given): Promise<Outcome> {
       reviewedAt: null,
       approvalEmailSentAt: null,
       denialEmailSentAt: null,
-      refundedAt: null,
+      refundedAt: row.stripeRefundId ? new Date(NOW) : null,
     })) as PatientSnapshot['orders'],
     openCases: given.openRequests ? [{ id: 'case_2', openRequests: given.openRequests }] : [],
   } as unknown as PatientSnapshot
@@ -1037,6 +1037,254 @@ describe('a refund the patient asks for is never lost', () => {
     })
     expect(outcome.queue).not.toBeNull()
     expect(seen(outcome)).toBe(true)
+  })
+
+  it.each([
+    'Give me my $39 back',
+    'Quiero un rembolso',
+    'I want a refound',
+    'Please return my payment',
+  ])('hears "%s" without a word list', async (body) => {
+    expect(seen(await run({ tag: 'note_status', body, details: ASKS }))).toBe(true)
+  })
+
+  it('hands over a double charge the model reads as a status question', async () => {
+    const outcome = await run({
+      tag: 'note_status',
+      body: 'You charged me twice',
+      details: { refundReason: 'duplicate_charge', newestAsksRefund: true },
+    })
+    expect(outcome.queue?.proposed).toMatchObject({ reason: 'duplicate_charge' })
+  })
+
+  describe('with two orders, one of them refunded or waiting for it', () => {
+    const OTHER = 'beef0000-0000-4000-8000-000000000002'
+    const older = order({
+      id: OTHER,
+      firstDayOff: new Date('2026-08-03T00:00:00.000Z'),
+      lastDayOff: new Date('2026-08-04T00:00:00.000Z'),
+      createdAt: instantOf(at('2026-08-03T15:00:00.000Z')),
+    })
+    const waitsOnOther = [{ kind: 'REFUND', submissionId: OTHER }] as never
+
+    it.each<[string, Partial<Given>]>([
+      ['the other order waits on another case', { openRequests: waitsOnOther }],
+      [
+        'the newest order was refunded and the tag is about something else',
+        {
+          orders: [
+            order({ stripeRefundId: 're_1', createdAt: instantOf(at('2026-12-06T15:00:00.000Z')) }),
+            older,
+          ],
+          tag: 'general_question',
+        },
+      ],
+      [
+        'the newest order was refunded',
+        {
+          orders: [
+            order({ stripeRefundId: 're_1', createdAt: instantOf(at('2026-12-06T15:00:00.000Z')) }),
+            older,
+          ],
+          tag: 'refund',
+        },
+      ],
+    ])('names the refund and picks no order when %s', async (_name, given) => {
+      const outcome = await run({
+        tag: 'note_status',
+        body: 'I also want a refund for my other order',
+        orders: [order(), older],
+        details: { ...ASKS, refundReason: 'other', refundForAnotherOrder: true },
+        ...given,
+      })
+      expect(outcome.queue?.kind).toBe('REVIEW')
+      expect(seen(outcome)).toBe(true)
+      expect(outcome.reply?.templateId).not.toBe('refund_already_started')
+      if (given.orders) expect(outcome.queue?.submissionId).toBeNull()
+    })
+  })
+
+  it.each<[string, Partial<Given>]>([
+    [
+      'names another order',
+      { body: 'Can I get my money back for order #BEEF0000?', details: ASKS },
+    ],
+    [
+      'was charged twice',
+      {
+        body: 'You charged me twice!',
+        details: { refundReason: 'duplicate_charge', newestAsksRefund: true },
+      },
+    ],
+    [
+      'no longer wants it',
+      {
+        tag: 'dates_wrong',
+        body: "I don't want a refund anymore. #C0FFEE00 should say December 2 to 4.",
+        details: {
+          refundRequest: 'not_asking',
+          newestAsksRefund: false,
+          firstDay: day('2026-12-02'),
+          lastDay: day('2026-12-04'),
+        },
+      },
+    ],
+  ])('tells Jason about the refund when one waits and the patient %s', async (_name, given) => {
+    const outcome = await run({
+      tag: 'general_question',
+      body: '',
+      orders: [
+        order(),
+        order({
+          id: 'beef0000-0000-4000-8000-000000000002',
+          createdAt: instantOf(at('2026-08-03T15:00:00.000Z')),
+        }),
+      ],
+      openRequests: [{ kind: 'REFUND', submissionId: ORDER_ID }] as never,
+      ...given,
+    })
+    expect(outcome.queue?.summary).toContain('refund')
+  })
+
+  it.each<[string, Partial<Given>, TemplateId]>([
+    [
+      'waits',
+      {
+        orders: [order(), order({ id: 'beef0000-0000-4000-8000-000000000002' })],
+        openRequests: [{ kind: 'REFUND', submissionId: ORDER_ID }] as never,
+        requests: [
+          {
+            kind: 'REFUND',
+            submissionId: ORDER_ID,
+            proposed: { reason: 'no_longer_needed', details: null },
+            status: 'PENDING',
+          },
+        ],
+        caseState: { status: 'WAITING_DOCTOR', tag: 'refund', lastReply: 'queued_refund' },
+      },
+      'request_pending',
+    ],
+    [
+      'was paid',
+      {
+        orders: [
+          order({ stripeRefundId: 're_1', createdAt: instantOf(at('2026-12-06T15:00:00.000Z')) }),
+          order({
+            id: 'beef0000-0000-4000-8000-000000000002',
+            createdAt: instantOf(at('2026-08-03T15:00:00.000Z')),
+          }),
+        ],
+      },
+      'refund_already_started',
+    ],
+  ])('answers "when will I get my refund?" when it %s, with no new item', async (_n, given, id) => {
+    const outcome = await run({
+      tag: 'refund',
+      body: 'When will I get my refund?',
+      details: { ...ASKS, refundForAnotherOrder: false },
+      ...given,
+    })
+    expect(outcome.reply?.templateId).toBe(id)
+    expect(outcome.queue).toBeNull()
+  })
+
+  it.each([
+    "I can't request a refund on your website. Please cancel my order.",
+    "I don't want a refund as store credit, I want my money.",
+    "I didn't ask for a refund before. Please cancel my order now.",
+    "I don't need a refund for the first one, just for the second one.",
+  ])('does not take "%s" for a patient who wants none', async (body) => {
+    const details = { ...ASKS, refundReason: 'no_longer_needed' as const }
+    const outcome = await run({ tag: 'refund', body, details })
+    expect(outcome.queue?.kind).toBe('REFUND')
+  })
+
+  it('queues the refund when the same dates were approved before', async () => {
+    const outcome = await run({
+      tag: 'dates_wrong',
+      body: 'It should say December 2 to 4. I also want a refund.',
+      details: {
+        ...ASKS,
+        refundReason: 'no_longer_needed',
+        firstDay: day('2026-12-02'),
+        lastDay: day('2026-12-04'),
+      },
+      requests: [
+        {
+          kind: 'DATES',
+          submissionId: ORDER_ID,
+          proposed: { firstDay: '2026-12-02', lastDay: '2026-12-04' },
+          status: 'APPROVED',
+        },
+      ],
+    })
+    expect(outcome.queue?.kind).toBe('REFUND')
+  })
+
+  it('notes that no refund is wanted for this order', async () => {
+    const outcome = await run({
+      tag: 'dates_wrong',
+      body: "I'm not asking for a refund for this order, just make it December 2 to 4.",
+      details: {
+        refundRequest: 'not_asking',
+        newestAsksRefund: false,
+        firstDay: day('2026-12-02'),
+        lastDay: day('2026-12-04'),
+      },
+    })
+    expect(outcome.queue?.summary).toContain('do not want a refund')
+  })
+
+  it('adds no refund when the patient only asks not to void the note', async () => {
+    const outcome = await run({
+      tag: 'dates_wrong',
+      body: "Please don't void my note. It should say December 2 to 3.",
+      details: { ...NOTE_DAYS, refundRequest: 'not_asking', newestAsksRefund: false },
+    })
+    expect(outcome.queue?.summary ?? '').not.toContain('refund')
+    expect(outcome.queue?.reason ?? '').not.toContain('refund')
+  })
+
+  it('does not say a paid refund was asked for again on an item for the same order', async () => {
+    const outcome = await run({
+      tag: 'note_status',
+      body: "I still haven't received my refund. How long will it take?",
+      orders: [
+        order({
+          status: 'DENIED',
+          stripeRefundId: 're_1',
+          createdAt: instantOf(at('2026-12-06T15:00:00.000Z')),
+        }),
+        order({
+          id: 'beef0000-0000-4000-8000-000000000002',
+          createdAt: instantOf(at('2026-08-03T15:00:00.000Z')),
+        }),
+      ],
+      details: { ...ASKS, refundForAnotherOrder: false },
+    })
+    expect(outcome.queue?.kind).toBe('REVIEW')
+    expect(outcome.queue?.summary).not.toContain('refund')
+  })
+
+  it('names a refund wanted only if we cannot help beside an unsure reply', async () => {
+    const outcome = await run({
+      tag: 'refund',
+      probability: 0.4,
+      body: "I'd like a refund if I am unable to receive the note.",
+      details: { refundRequest: 'not_asking', newestAsksRefund: false },
+    })
+    expect(outcome.reply?.templateId).toBe('clarify')
+    expect(outcome.queue?.summary).toContain('mentions a refund')
+  })
+
+  it('does not resend a note that was refunded', async () => {
+    const outcome = await run({
+      tag: 'note_status',
+      body: 'Where is my note?',
+      orders: [order({ stripeRefundId: 're_1' })],
+    })
+    expect(outcome.reply?.templateId).toBe('refund_already_started')
+    expect(outcome.queue).toBeNull()
   })
 
   it('names a refund for one order while a refund for another waits', async () => {

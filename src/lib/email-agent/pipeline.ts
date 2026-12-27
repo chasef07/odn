@@ -1,4 +1,3 @@
-import { setTimeout as sleep } from 'node:timers/promises'
 import { maybeAsksPatient, maybeQuestionText } from '@/lib/maybe-reasons'
 import {
   findActiveNoteVerification,
@@ -63,7 +62,7 @@ import {
   requestOpen,
 } from './workflows/note-status'
 import { runWrongEmail } from './workflows/wrong-email'
-import { ASKS_NOTHING, keepRefund, refundAtOnce, withNote } from './keep-refund'
+import { ASKS_NOTHING, keepRefund, refundAtOnce, withNote, within } from './keep-refund'
 import { REPLY_EFFECT, repliesThat } from './reply-effects'
 import { isQueueTag, mentionsRefund, runQueueRequest, wantsRefund } from './workflows/queue'
 import { NO_RESTRICTIONS, runReplyOnly, writeFromKnowledge } from './workflows/reply-only'
@@ -223,7 +222,7 @@ export async function processEmail(
 ): Promise<Outcome> {
   const snapshot = await deps.loadSnapshot(senderAddress(email.from))
   const known = withMaybeQuestion({ ...email, snapshot })
-  return handOff(known, await decide(known, deps, opts), deps)
+  return handOff(known, await decide(known, deps, opts), deps, opts)
 }
 
 function sentMaybe(email: InboundEmail): (SnapshotOrder & { maybeEmailSentAt: Date }) | null {
@@ -280,21 +279,28 @@ function waitingOn(email: InboundEmail): WaitingOn {
 async function handOff(
   email: InboundEmail,
   { quiet: asksNothing, ...given }: Decided,
-  deps: WorkflowDeps
+  deps: WorkflowDeps,
+  opts: ProcessOptions
 ): Promise<Outcome> {
   const { quiet, ...sent } = communicate(email, given, waitingOn(email))
   const settled = { ...given, ...sent }
   const tag = settled.workflow?.tag ?? settled.intent?.tag ?? null
   const asReview = (reason: string) => review(email, reason, tag, settled.submissionId)
   const item = settled.queue ?? (settled.toJason ? asReview(settled.toJason.reason) : null)
-  const isAd = asksNothing && settled.intent?.tag === 'not_patient'
   const emergency = settled.safety.emergency >= EMERGENCY_THRESHOLD
+  const isAd = asksNothing && settled.intent?.tag === 'not_patient'
   const decided = {
     ...settled,
     queue: item,
-    ...(!isAd &&
+    ...(!(isAd || (asksNothing && !mentionsRefund(email))) &&
       !emergency &&
-      (await keepRefund(email, { ...settled, queue: item }, deps, asReview))),
+      (await keepRefund(
+        email,
+        { ...settled, queue: item },
+        deps,
+        asReview,
+        opts.mode === 'live' && (await actingMode('refund', opts)) !== 'live'
+      ))),
   }
   const newRefund = item?.kind !== 'REFUND' && decided.queue?.kind === 'REFUND'
   const queue = newRefund ? await withNewAddressIfRead(decided.queue, email, deps) : decided.queue
@@ -456,14 +462,8 @@ async function besideEmergency(
   safety: SafetyVerdict
 ): Promise<Pick<Decided, 'queue' | 'also'>> {
   const emergency = review(email, 'emergency', null)
-  const timer = new AbortController()
   try {
-    const { also, note } = await Promise.race([
-      alsoAsked(email, deps, opts, safety),
-      sleep(BESIDE_EMERGENCY_MS, undefined, { signal: timer.signal }).then(() => {
-        throw new Error('timed out')
-      }),
-    ])
+    const { also, note } = await within(BESIDE_EMERGENCY_MS, alsoAsked(email, deps, opts, safety))
     return { queue: withNote(emergency, note), also }
   } catch (error) {
     logger.error(
@@ -472,8 +472,6 @@ async function besideEmergency(
     )
     const unread = withNote(emergency, 'The agent could not check for other requests')
     return { queue: withNote(unread, mentionsRefund(email) ? 'Also mentions a refund' : null) }
-  } finally {
-    timer.abort()
   }
 }
 

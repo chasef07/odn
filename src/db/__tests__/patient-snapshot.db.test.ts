@@ -147,6 +147,7 @@ describe('loadPatientSnapshot', () => {
     expect(found.openRequests).toEqual([
       {
         caseId: mine.id,
+        submissionId: null,
         kind: 'FORM',
         status: 'NEEDS_INFO',
         summary: 'FORM NEEDS_INFO',
@@ -154,6 +155,7 @@ describe('loadPatientSnapshot', () => {
       },
       {
         caseId: mine.id,
+        submissionId: null,
         kind: 'REFUND',
         status: 'PENDING',
         summary: 'REFUND PENDING',

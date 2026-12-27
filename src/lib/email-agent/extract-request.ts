@@ -41,6 +41,7 @@ export type RequestDetails = {
   authorizationQuote: string | null
   refundRequest: (typeof REFUND_REQUESTS)[number] | null
   newestAsksRefund: boolean | null
+  refundForAnotherOrder: boolean | null
   refundReason: RefundReason | null
   refundDetails: string | null
   maybeAnswerSummary: string | null
@@ -64,6 +65,7 @@ export const NO_DETAILS: RequestDetails = {
   authorizationQuote: null,
   refundRequest: null,
   newestAsksRefund: null,
+  refundForAnotherOrder: null,
   refundReason: null,
   refundDetails: null,
   maybeAnswerSummary: null,
@@ -141,17 +143,22 @@ const refundSchema = z.object({
   refundRequest: z
     .enum(['none', ...REFUND_REQUESTS])
     .describe(
-      'First read the last patient message. If it takes the refund back, or asks to keep the note or not to cancel or void it, the answer is not_asking, whatever earlier messages say. Otherwise go by the newest message that speaks of a refund, a cancellation or money back: asks (they ask for one, even politely, as a question, or together with a complaint), insists (they ask for one and make clear they want only that and no help with the note, such as "just give me my money back" or "I do not want another note", or they ask again after we offered to help with the note), not_asking (they say they are not asking for one or no longer want one, or want one only if we cannot give them the note), none (no patient message speaks of one). A refund in our messages is not the patient asking.'
+      'First read the last patient message. If it takes the refund back, or asks to keep the note or not to cancel or void it, the answer is not_asking, whatever earlier messages say. Otherwise go by the newest message that speaks of a refund, a cancellation or money back: asks (they ask for one, even politely, as a question, or together with a complaint), insists (they ask for one and make clear they want only that and no help with the note, such as "just give me my money back" or "I do not want another note", or they ask again after we offered to help with the note), not_asking (they say they are not asking for one or no longer want one, or want one only if we cannot give them the note), none (no patient message speaks of one). Asking to cancel, even just "please cancel", is asks. A dispute or chargeback with their bank is not asks unless they also ask us for the money. A question about a fee or our rules is none. A refund in our messages is not the patient asking.'
     ),
   newestAsksRefund: z
     .boolean()
     .describe(
-      'true if the last patient message itself asks for a refund, a cancellation or money back, or picks the refund when we offered a choice. false if only an earlier message asked.'
+      'true if the last patient message itself asks us for a refund, a cancellation (even just "please cancel") or money back, picks the refund when we offered a choice, or says we charged them twice, even without asking for money back. false if only an earlier message asked.'
+    ),
+  refundForAnotherOrder: z
+    .boolean()
+    .describe(
+      'true only if the last patient message says it wants a refund of another, second or older order, of this order too, or of more than one order. false if it speaks of one refund without saying it is another one, or asks when a refund will arrive.'
     ),
   refundReason: z
     .enum(['none', ...REFUND_REASONS])
     .describe(
-      'Why the patient wants the refund, from any of their messages: not_accepted (their employer or school did not accept or rejected the note), duplicate_charge (charged twice), denied_wants_changes (we denied the request and they want something changed), denied_wants_money_back (we denied the request and they want their money back), no_longer_needed (they do not need the note any more, or their employer or school says no note is needed), other (any other reason, such as the note took too long, they had to work anyway, or it covers too few days), or none (they ask for a refund and give no reason, or ask for none).'
+      'Why the patient wants the refund, from any of their messages: not_accepted (their employer or school did not accept or rejected the note), duplicate_charge (they say we charged them twice, even if they do not ask for a refund; not when they bought two notes, or only say they sent the request twice), denied_wants_changes (we denied the request and they want something changed), denied_wants_money_back (we denied the request and they want their money back), no_longer_needed (they do not need the note any more, or their employer or school says no note is needed), other (any other reason, such as the note took too long, they had to work anyway, or it covers too few days), or none (they ask for a refund and give no reason, or ask for none and were not charged twice).'
     ),
   refundDetails: text(
     'The reason the patient gives for wanting the refund, in one sentence. null when they give no reason. Never only that they want a refund.'
@@ -168,19 +175,35 @@ const INSTRUCTIONS = [
   'Dates: write every date as YYYY-MM-DD. Resolve a named day such as "tomorrow" or "Friday" against today, given below. Never count a date from a number of days, such as "two more days"; leave it null.',
 ].join(' ')
 
-export async function extractRequestDetails(email: InboundEmail): Promise<RequestDetails> {
+export async function extractRequestDetails(
+  email: InboundEmail,
+  only?: 'refund'
+): Promise<RequestDetails> {
   const request = {
     model: structuredOutputModel(),
     system: `${INSTRUCTIONS} Today in New York is ${receivedDay(email)}.`,
     temperature: 0,
     prompt: threadText(email),
   }
+  const readRefund = () =>
+    generateText({ ...request, output: Output.object({ schema: refundSchema }) })
+  if (only === 'refund') return { ...NO_DETAILS, ...refundDetailsOf((await readRefund()).output) }
   const [details, days, refund] = await Promise.all([
     generateText({ ...request, output: Output.object({ schema: requestSchema }) }),
     generateText({ ...request, output: Output.object({ schema: daysSchema }) }),
-    generateText({ ...request, output: Output.object({ schema: refundSchema }) }),
+    readRefund(),
   ])
   return validateRequestDetails({ ...details.output, ...days.output, ...refund.output }, email)
+}
+
+function refundDetailsOf(raw: z.infer<typeof refundSchema>) {
+  return {
+    refundRequest: oneOf(REFUND_REQUESTS, raw.refundRequest),
+    newestAsksRefund: raw.newestAsksRefund,
+    refundForAnotherOrder: raw.refundForAnotherOrder,
+    refundReason: oneOf(REFUND_REASONS, raw.refundReason),
+    refundDetails: nonEmpty(raw.refundDetails),
+  }
 }
 
 export function validateRequestDetails(raw: RawDetails, email: InboundEmail): RequestDetails {
@@ -195,10 +218,7 @@ export function validateRequestDetails(raw: RawDetails, email: InboundEmail): Re
     diagnosis: nonEmpty(raw.diagnosis),
     diagnosisAuthorized: raw.diagnosisAuthorized,
     authorizationQuote: patientWrote(raw.authorizationQuote, email),
-    refundRequest: oneOf(REFUND_REQUESTS, raw.refundRequest),
-    newestAsksRefund: raw.newestAsksRefund,
-    refundReason: oneOf(REFUND_REASONS, raw.refundReason),
-    refundDetails: nonEmpty(raw.refundDetails),
+    ...refundDetailsOf(raw),
     maybeAnswerSummary: nonEmpty(raw.maybeAnswerSummary),
     employerFeedback: nonEmpty(raw.employerFeedback),
     employerNextStep: oneOf(EMPLOYER_NEXT_STEPS, raw.employerNextStep),

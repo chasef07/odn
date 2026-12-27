@@ -1195,6 +1195,7 @@ describe('processEmail: APPROVED', () => {
         [
           {
             caseId: 'case_1',
+            submissionId: null,
             kind: 'FORM' as const,
             status: 'PENDING' as const,
             summary: 'Complete a form: FMLA',
@@ -1238,7 +1239,12 @@ describe('processEmail: APPROVED', () => {
           createdAt: new Date(0),
           openRequests: [],
           lastReplies: [
-            { caseId: 'case_1', from: AGENT_SENDER, subject: 'Re: note', sentAt: new Date(0) },
+            {
+              caseId: 'case_1',
+              from: AGENT_SENDER,
+              subject: 'Re: note',
+              sentAt: new Date(0),
+            },
           ],
         },
       ],
