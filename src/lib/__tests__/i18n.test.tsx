@@ -1,3 +1,4 @@
+import Link from 'next/link'
 import { isValidElement } from 'react'
 import { describe, expect, it } from 'vitest'
 import {
@@ -44,7 +45,7 @@ describe('Spanish localization primitives', () => {
     const tree = translateReactTree(
       <form action="/api/create-payment-intent">
         <input name="notePurpose" value="work" readOnly />
-        <a href="/payment">Pay Now</a>
+        <Link href="/payment">Pay Now</Link>
       </form>,
       'es'
     )

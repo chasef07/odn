@@ -1,7 +1,7 @@
 import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi, type Mock } from 'vitest'
-import SymptomsPage from '@/app/symptoms/page'
+import SymptomsPage from '@/app/(site)/symptoms/page'
 import { I18nProvider } from '@/components/i18n/I18nProvider'
 import { SYMPTOMS_BY_REASON } from '@/lib/form-constants'
 import { spanishTranslations } from '@/locales/es'
