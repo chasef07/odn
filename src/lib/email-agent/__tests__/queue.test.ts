@@ -766,20 +766,6 @@ describe('employer_declined', () => {
     })
     expect(outcomes[1].reply?.text).toContain('if a refund is made, your note is voided')
   })
-
-  it('hands it to Jason when the patient takes the refund request back', async () => {
-    const outcomes = await converse('employer_declined', [
-      {
-        body: 'Work did not accept it, they gave no reason. Refund please.',
-        details: { refundRequest: 'asks', employerFeedback: 'no reason given' },
-      },
-      { body: "No, I'll keep the note then.", details: { refundRequest: 'not_asking' } },
-    ])
-    asks(outcomes[0], 'offer_note_help')
-    expect(queued(outcomes[1], 'queued_review')?.reason).toBe(
-      'patient no longer asks for the refund'
-    )
-  })
 })
 
 describe('form', () => {

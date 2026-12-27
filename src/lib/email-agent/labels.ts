@@ -60,7 +60,6 @@ export const TEMPLATE_LABELS: Record<TemplateId, string> = {
   ask_refund_reason: 'asked why they want a refund',
   employer_feedback: 'asked what the employer said',
   school_feedback: 'asked what the school said',
-  offer_note_help: 'offered to help with the note before a refund',
   refund_confirm_void: 'asked them to confirm the refund voids the note',
   queued_refund_duplicate: 'duplicate charge passed to the doctor',
   ask_employer_change: 'asked what needs to change',

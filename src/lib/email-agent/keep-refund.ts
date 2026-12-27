@@ -50,7 +50,6 @@ const WHY_REFUND: readonly TemplateId[] = [
   'ask_refund_reason',
   'employer_feedback',
   'school_feedback',
-  'offer_note_help',
   'refund_confirm_void',
 ]
 

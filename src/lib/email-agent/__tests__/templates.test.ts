@@ -22,7 +22,6 @@ const MENTIONS_REFUND: TemplateId[] = [
   'employer_feedback',
   'school_feedback',
   'not_able_to_include',
-  'offer_note_help',
   'refund_confirm_void',
 ]
 
