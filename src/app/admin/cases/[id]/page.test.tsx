@@ -329,7 +329,7 @@ describe('support case page', () => {
   })
 
   it('says waiting on the doctor only while a decision is open for Jason', async () => {
-    const header = async () => (await render()).querySelector('h1 + p span')?.textContent
+    const header = async () => (await render()).querySelector('div:has(> h1) + p span')?.textContent
     expect(await header()).toBe('Waiting on the doctor')
 
     db.listCaseChangeRequests.mockResolvedValue([

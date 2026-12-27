@@ -109,22 +109,24 @@ export default async function ReviewSupportIssuePage({
       back={{ href: '/admin/changes', label: 'Back to Customer support issues' }}
     >
       <DecisionNotices key={caseId}>
-        <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
-          <div className="min-w-0">
+        <div className="mb-4">
+          <div className="mb-1 flex flex-wrap items-center gap-x-4 gap-y-2">
             <h1 className="text-2xl font-bold text-blue-600">
               Case {found + 1} of {cases.length}
             </h1>
-            <p className="text-muted-foreground text-sm break-all">
+            <FlagAgent caseId={caseId} messageId={null} flags={flags.filter(onWholeCase)} />
+          </div>
+          <div className="flex items-center justify-between gap-4 text-sm">
+            <p className="text-muted-foreground min-w-0 break-all">
               {supportCase.patientEmail}
               {undecided.length > 1 && ` · ${undecided.length} requests to decide`}
             </p>
-            <FlagAgent caseId={caseId} messageId={null} flags={flags.filter(onWholeCase)} />
+            {nextId && (
+              <Link href={reviewHref(nextId)} className="shrink-0 underline">
+                Skip to next case
+              </Link>
+            )}
           </div>
-          {nextId && (
-            <Link href={reviewHref(nextId)} className="text-sm underline">
-              Skip to next case
-            </Link>
-          )}
         </div>
         {chosen && (
           <p role="status" className="mb-4 rounded-md border bg-white p-3 text-sm">
@@ -184,23 +186,23 @@ async function decidedIssue(
       back={{ href: '/admin/changes', label: 'Back to Customer support issues' }}
     >
       <DecisionNotices key={request?.caseId}>
-        <h1 className="mb-2 text-2xl font-bold">
-          {!request
-            ? 'This issue was not found'
-            : request.status === 'NEEDS_INFO'
-              ? 'Waiting on the patient'
-              : 'This issue is decided'}
-        </h1>
+        <div className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-2">
+          <h1 className="text-2xl font-bold">
+            {!request
+              ? 'This issue was not found'
+              : request.status === 'NEEDS_INFO'
+                ? 'Waiting on the patient'
+                : 'This issue is decided'}
+          </h1>
+          {request && (
+            <FlagAgent caseId={request.caseId} messageId={null} flags={flags.filter(onWholeCase)} />
+          )}
+        </div>
         <p className="text-muted-foreground mb-4 text-sm">
           {request
             ? decidedText(request)
             : 'If the patient corrected their request, the new one is in the list.'}
         </p>
-        {request && (
-          <div className="mb-4">
-            <FlagAgent caseId={request.caseId} messageId={null} flags={flags.filter(onWholeCase)} />
-          </div>
-        )}
         {supportCase && <UnsentDecisionReply supportCase={supportCase} />}
         {waiting.length > 0 && (
           <div className="mb-4 rounded-md border bg-white p-3 text-sm">

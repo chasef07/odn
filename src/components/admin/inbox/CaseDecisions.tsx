@@ -32,22 +32,18 @@ function byOrder(requests: ChangeRequest[]): OrderGroup[] {
   return [...groups].map(([orderId, grouped]) => ({ orderId, requests: grouped }))
 }
 
-function sendChoice(order: Submission): { label: string; explains: string } | null {
-  if (order.stripeRefundId !== null) return null
+function takesNote(order: Submission): boolean {
+  return order.stripeRefundId === null && order.status !== SubmissionStatus.DENIED
+}
+
+function sendExplains(order: Submission): string | null {
+  if (!takesNote(order)) return null
   switch (order.status) {
     case SubmissionStatus.APPROVED:
-      return {
-        label: 'Save and send updated note',
-        explains:
-          'Sends the updated note in the normal note email. The request above stays open until you decide it.',
-      }
+      return 'Sends the updated note in the normal note email. The request above stays open until you decide it.'
     case SubmissionStatus.PENDING_REVIEW:
     case SubmissionStatus.MAYBE:
-      return {
-        label: 'Approve order and send note',
-        explains:
-          'Approves the order and sends the normal note email. The request above stays open until you decide it.',
-      }
+      return 'Approves the order and sends the normal note email. The request above stays open until you decide it.'
     default:
       return null
   }
@@ -124,8 +120,9 @@ function OrderDecisions({
   }
   const answered =
     order && chartDates ? latestPatientDates(messages, chartDates, order.maybeEmailSentAt) : null
-  const withForm = order ? requests.find((request) => isNoteIssue(request.kind)) : undefined
-  const send = order && !withForm ? sendChoice(order) : null
+  const withForm =
+    order && takesNote(order) ? requests.find((request) => isNoteIssue(request.kind)) : undefined
+  const send = order && !withForm ? sendExplains(order) : null
   const refundsLeftOpen = order
     ? refundsAsked(refunds, order.id, first.caseId).filter(
         (refund) => withForm || !requests.some(({ id }) => id === refund.id)
@@ -152,7 +149,7 @@ function OrderDecisions({
       {order && chartDates && request.kind === 'MAYBE_REPLY' && (
         <MaybeFacts order={order} chartDates={chartDates} answered={answered} />
       )}
-      {order && isNoteIssue(request.kind) && request !== withForm && (
+      {withForm && isNoteIssue(request.kind) && request !== withForm && (
         <p className="text-muted-foreground my-2 text-sm">
           Approve uses the chart edits in the request above.
         </p>
@@ -180,11 +177,9 @@ function OrderDecisions({
           This order is under {order.email}, not the email that wrote in.
         </p>
       )}
-      <details open={!order} className="rounded-md border bg-white p-3">
-        <summary className="cursor-pointer text-sm">
-          {order ? 'Wrong order? Choose another' : 'Choose the order this is about'}
-        </summary>
-        <div className="mt-3">
+      {!order && (
+        <div className="flex flex-col gap-3 rounded-md border bg-white p-3">
+          <p className="text-sm">Choose the order this is about</p>
           <OrderPicker
             requestIds={requests.map((request) => request.id)}
             from={orderId}
@@ -192,7 +187,7 @@ function OrderDecisions({
             orders={[...panel.orders, ...panel.possibleMatch.orders]}
           />
         </div>
-      </details>
+      )}
       {order ? (
         <ChartEditsProvider
           saved={savedChart(order)}
@@ -204,17 +199,20 @@ function OrderDecisions({
           )}
           {cards}
           <PatientChartSection submission={order} issueId={first.id}>
-            {!withForm && (
-              <details className="mt-4 border-t pt-3">
-                <summary className="cursor-pointer text-sm font-medium">Edit chart</summary>
-                <ChartForm
-                  requestId={first.id}
-                  seen={seen}
-                  send={send}
-                  refundStaysOpen={refundsLeftOpen.length > 0}
-                  nextHref={nextHref(first)}
-                />
-              </details>
+            {send && (
+              <ChartForm
+                requestId={first.id}
+                seen={seen}
+                sendExplains={send}
+                refundStaysOpen={refundsLeftOpen.length > 0}
+                nextHref={nextHref(first)}
+              />
+            )}
+            {!withForm && !send && (
+              <p className="text-muted-foreground mt-3 border-t pt-3 text-sm">
+                No note can be sent on this order from here. To change the chart, open the full
+                patient chart.
+              </p>
             )}
           </PatientChartSection>
         </ChartEditsProvider>

@@ -8,7 +8,6 @@ const db = vi.hoisted(() => ({
   listChangeRequests: vi.fn(),
   listDecidedChangeRequests: vi.fn(),
   findSupportCase: vi.fn(),
-  listCaseMessages: vi.fn(),
   loadPatientSnapshot: vi.fn(),
   findSubmissionById: vi.fn(),
   listActiveCases: vi.fn(),
@@ -24,7 +23,6 @@ vi.mock('@/db/support-cases', () => ({
   listChangeRequests: db.listChangeRequests,
   listDecidedChangeRequests: db.listDecidedChangeRequests,
   findSupportCase: db.findSupportCase,
-  listCaseMessages: db.listCaseMessages,
 }))
 vi.mock('@/db/agent-reply-flags', () => ({ listFlaggedCases: db.listFlaggedCases }))
 vi.mock('@/db/patient-snapshot', () => ({ loadPatientSnapshot: db.loadPatientSnapshot }))
@@ -79,10 +77,6 @@ beforeEach(() => {
   db.findSupportCase.mockResolvedValue(null)
   db.listActiveCases.mockResolvedValue([])
   db.findSubmissionById.mockResolvedValue(null)
-  db.listCaseMessages.mockResolvedValue([
-    { direction: 'INBOUND', body: 'Please fix my dates.' },
-    { direction: 'OUTBOUND', body: 'We passed it to the doctor.' },
-  ])
 })
 
 describe('Customer support issues', () => {
@@ -109,7 +103,7 @@ describe('Customer support issues', () => {
     )
   })
 
-  it('shows who wrote and the start of their message on each row, and marks a guessed order', async () => {
+  it('shows who wrote on each row, and marks a guessed order', async () => {
     db.listChangeRequests.mockImplementation(async (status: string) =>
       status === 'PENDING'
         ? [
@@ -132,12 +126,6 @@ describe('Customer support issues', () => {
       patientFirstName: 'Pat',
       patientLastName: 'Example',
     })
-    db.listCaseMessages.mockResolvedValue([
-      { direction: 'INBOUND', body: 'An earlier message.' },
-      { direction: 'INBOUND', body: `Please   fix\nmy dates. ${'x'.repeat(200)}` },
-      { direction: 'OUTBOUND', body: 'We passed it to the doctor.' },
-    ])
-
     const rows = [...(await render()).querySelectorAll('tbody tr')]
 
     expect(rows[0].textContent).toContain('case_unlinked@example.com')
@@ -145,27 +133,6 @@ describe('Customer support issues', () => {
     expect(rows[1].textContent).toContain('Pat Example (best-guess order)')
     expect(rows[2].textContent).toContain('Pat Example')
     expect(rows[2].textContent).not.toContain('best-guess')
-    const preview = rows[0].querySelector('[data-preview]')?.textContent ?? ''
-    expect(preview.startsWith('Please fix my dates. xxx')).toBe(true)
-    expect(preview.endsWith('…')).toBe(true)
-    expect(preview).toHaveLength(141)
-    expect(rows[0].textContent).not.toContain('An earlier message.')
-  })
-
-  it('says how many times the patient wrote since the request was queued', async () => {
-    const later = new Date('2026-12-01T16:00:00.000Z')
-    db.listCaseMessages.mockResolvedValue([
-      { direction: 'INBOUND', body: 'Please fix my dates.', sentAt: at },
-      { direction: 'OUTBOUND', body: 'We passed it to the doctor.', sentAt: at },
-      { direction: 'INBOUND', body: 'Any update?', sentAt: later },
-      { direction: 'INBOUND', body: 'Ok, thank you.', sentAt: later },
-    ])
-
-    const rows = [...(await render()).querySelectorAll('tbody tr')]
-
-    expect(rows[0].querySelector('[data-follow-ups]')?.textContent).toBe(
-      'Patient wrote 2 more times since'
-    )
   })
 
   it('puts a new message from the patient at the top of the queue', async () => {

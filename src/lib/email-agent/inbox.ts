@@ -65,11 +65,40 @@ const HAND_OFF_LABELS: readonly [RegExp, string][] = [
   ],
   [/^the case changed while the agent read it$/, 'Case changed while the agent was reading it'],
   [/^note email failed/, "The new note's email failed: resend it"],
-  [/submission|denial reason|denied followup/, 'Order status needs a look'],
+  [
+    /^patient gave a corrected email address, but no order/,
+    'Wrong email address, and no order found',
+  ],
+  [/^patient gave a corrected email address/, 'Wrong email address'],
+  [/^says the email address is wrong/, 'Wrong email address, no new one given'],
+  [/^already asked .+ and the answer is still missing$/, 'Still unclear after asking'],
+  [/^patient wrote while the doctor waits on their answer$/, 'New message from the patient'],
+  [/^patient asked for a refund$/, 'Asked for a refund'],
+  [/^patient mentions a refund/, 'Mentions a refund'],
+  [/^patient no longer asks for the refund$/, 'No longer wants the refund'],
+  [/^the note was not accepted/, 'Note not accepted'],
+  [/after we could not include accommodations$/, 'Answered about accommodations'],
+  [
+    /^patient asks the note to state there are no restrictions$/,
+    'Wants "no restrictions" on the note',
+  ],
+  [/^patient asks for a change that is not about the excused days$/, 'Wants a change to the note'],
+  [/^extension asked, but symptoms have stopped$/, 'Wants more days, but symptoms have stopped'],
+  [/^patient is under 18$/, 'Patient is under 18'],
+  [/^patient has the note already/, 'Has the note, but wants something else'],
+  [/^may not be from a patient$/, 'May not be from a patient'],
+  [/^reads like an ad or alert/, 'Looks like an ad, but we know the sender'],
+  [/^forwarded by Platinum Health/, "Forwarded email: the patient's address could not be read"],
+  [/submission|denial reason|denied followup/, 'Check the order status'],
 ]
 
-export function handOffLabel(reason: string): string {
-  return HAND_OFF_LABELS.find(([pattern]) => pattern.test(reason))?.[1] ?? 'Needs a look'
+export function handOffLabel(reason: string): string | null {
+  return HAND_OFF_LABELS.find(([pattern]) => pattern.test(reason))?.[1] ?? null
+}
+
+export function needsALook(reason: string): string {
+  const label = handOffLabel(reason)
+  return label ? `Needs a look: ${label}` : 'Needs a look'
 }
 
 export function handOffReason(found: Pick<InboxCase, 'lastOutcome'>): string | null {
@@ -106,7 +135,7 @@ export function caseLine(
   }
   const reason =
     (found.status === 'WAITING_PATIENT' ? null : handOffReason(found)) ?? found.reviewReason
-  if (reason) return `Needs a look: ${handOffLabel(reason)}`
+  if (reason) return needsALook(reason)
   if (found.draftedAt) {
     const label = templateLabel(found.draftTemplateId)
     return label ? `Not answered. Agent suggests: ${label}` : 'Not answered'

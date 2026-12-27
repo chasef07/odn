@@ -761,35 +761,19 @@ describe('updateChart', () => {
 
   beforeEach(() => m.findRequest.mockResolvedValue(request({ kind: 'REVIEW' })))
 
-  it('saves a corrected email and date of birth without sending or deciding anything', async () => {
-    expect(
-      await updateChart(
-        'req_1',
-        SEEN,
-        edits({ email: ' new@example.com ', patientDateOfBirth: '1991-05-15' }),
-        false
-      )
-    ).toEqual({ ok: true, warning: null })
+  it('saves a corrected email and birth date, sends the note and settles the order', async () => {
+    const corrected = edits({
+      evaluationDate: '2026-11-30',
+      email: ' new@example.com ',
+      patientDateOfBirth: '1991-05-15',
+    })
+    expect(await updateChart('req_1', SEEN, corrected)).toEqual({ ok: true, warning: null })
 
     expect(m.updateDetails).toHaveBeenCalledExactlyOnceWith(
       'sub_1',
-      {
-        email: 'new@example.com',
-        patientDateOfBirth: new Date('1991-05-15T00:00:00.000Z'),
-      },
+      { email: 'new@example.com', patientDateOfBirth: new Date('1991-05-15T00:00:00.000Z') },
       expect.any(Date)
     )
-    expect(m.approveOrReapprove).not.toHaveBeenCalled()
-    expect(m.settleCases).not.toHaveBeenCalled()
-    expect(m.decide).not.toHaveBeenCalled()
-  })
-
-  it('sends the updated note with the new evaluation date and settles the order', async () => {
-    expect(await updateChart('req_1', SEEN, edits({ evaluationDate: '2026-11-30' }), true)).toEqual(
-      { ok: true, warning: null }
-    )
-
-    expect(m.updateDetails).not.toHaveBeenCalled()
     expect(m.approveOrReapprove).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({ submissionId: 'sub_1', evaluationDate: '2026-11-30' })
     )
@@ -804,7 +788,7 @@ describe('updateChart', () => {
   it('keeps the request open and says so when the note email fails', async () => {
     m.approveOrReapprove.mockResolvedValue({ success: true, warning: 'The email failed to send' })
 
-    expect(await updateChart('req_1', SEEN, edits(), true)).toEqual({
+    expect(await updateChart('req_1', SEEN, edits())).toEqual({
       ok: true,
       warning: 'The email failed to send. This request stays open; send the note again.',
     })
@@ -814,23 +798,22 @@ describe('updateChart', () => {
   it('says the chart was saved when only the note could not be made', async () => {
     m.approveOrReapprove.mockResolvedValue({ success: false, error: 'No PDF' })
 
-    expect(await updateChart('req_1', SEEN, edits({ lastDayOff: '2026-12-03' }), true)).toEqual({
+    expect(await updateChart('req_1', SEEN, edits({ lastDayOff: '2026-12-03' }))).toEqual({
       ok: false,
       error: 'The chart was saved, but the note was not sent: No PDF',
     })
   })
 
   it('touches nothing when an edit is invalid, the order cannot take a note, or the page is old', async () => {
-    const refused = async (change: Partial<InlineNoteEdits>, send = false) =>
-      expect(await updateChart('req_1', SEEN, edits(change), send)).toMatchObject({ ok: false })
+    const refused = async (change: Partial<InlineNoteEdits>) =>
+      expect(await updateChart('req_1', SEEN, edits(change))).toMatchObject({ ok: false })
     await refused({ email: 'not an email' })
     await refused({ patientDateOfBirth: '2999-01-01' })
     await refused({ lastDayOff: '2026-11-01' })
-    await refused({})
     m.findSubmission.mockResolvedValue(order({ status: SubmissionStatus.MANUAL }))
-    await refused({ lastDayOff: '2026-12-03' }, true)
+    await refused({ lastDayOff: '2026-12-03' })
     m.findSubmission.mockResolvedValue(order({ stripeRefundId: 're_1' }))
-    await refused({ lastDayOff: '2026-12-03' }, true)
+    await refused({ lastDayOff: '2026-12-03' })
     m.findSubmission.mockResolvedValue(order({ updatedAt: new Date('2026-12-02T00:00:00.000Z') }))
     await refused({ lastDayOff: '2026-12-03' })
     m.findSubmission.mockResolvedValue(order())

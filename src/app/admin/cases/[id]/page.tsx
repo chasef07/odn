@@ -99,10 +99,13 @@ export default async function SupportCasePage({ params }: { params: Promise<{ id
           <LinkedCloseNote key={link.id} link={link} />
         ))}
         <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div className="min-w-0">
-            <h1 className="text-foreground truncate text-2xl font-bold">
-              {supportCase.patientEmail}
-            </h1>
+          <div className="min-w-0 flex-1">
+            <div className="mb-1 flex flex-wrap items-center gap-x-4 gap-y-2">
+              <h1 className="text-foreground truncate text-2xl font-bold">
+                {supportCase.patientEmail}
+              </h1>
+              <FlagAgent caseId={id} messageId={null} flags={flags.filter(onWholeCase)} />
+            </div>
             <p className="text-muted-foreground text-sm">
               <span className="font-medium text-gray-900">
                 {caseStatusLabel(
@@ -122,7 +125,6 @@ export default async function SupportCasePage({ params }: { params: Promise<{ id
                 </>
               )}
             </p>
-            <FlagAgent caseId={id} messageId={null} flags={flags.filter(onWholeCase)} />
           </div>
           <div className="flex flex-wrap gap-2">
             {supportCase.status === 'NEEDS_HUMAN' ? (

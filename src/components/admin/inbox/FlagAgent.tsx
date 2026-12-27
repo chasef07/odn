@@ -1,6 +1,7 @@
 'use client'
 
 import { useState, useTransition } from 'react'
+import { Flag } from 'lucide-react'
 import { editFlag, flagAgent, removeFlag, type FlagResult } from '@/app/admin/_actions/agent-flags'
 import type { FlagView } from '@/components/admin/inbox/agent-flags'
 import { FLAG_LABELS } from '@/components/admin/inbox/flag-labels'
@@ -61,7 +62,10 @@ export function FlagAgent({
   }
 
   return (
-    <div data-flags className="mt-2 flex flex-col items-start gap-2">
+    <div
+      data-flags
+      className={`flex flex-col items-start gap-2 ${messageId ? 'mt-2' : 'has-[[data-flag],fieldset]:w-full'}`}
+    >
       {shown.map((flag) =>
         editing === flag.id ? (
           <FlagForm
@@ -153,11 +157,21 @@ export function FlagAgent({
           onCancel={() => open(null)}
         />
       ) : (
-        !shown.some((flag) => flag.mine) && (
+        !shown.some((flag) => flag.mine) &&
+        (messageId ? (
           <button type="button" className={LINK} onClick={() => open('new')}>
-            Flag {about}
+            Flag this reply
           </button>
-        )
+        ) : (
+          <Button
+            variant="outline"
+            className="border-rose-600 bg-white text-rose-700 hover:bg-rose-50"
+            onClick={() => open('new')}
+          >
+            <Flag className="h-4 w-4" />
+            Flag this case
+          </Button>
+        ))
       )}
       {error && (
         <p role="alert" className="text-destructive text-sm">

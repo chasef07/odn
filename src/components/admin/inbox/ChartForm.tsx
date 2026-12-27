@@ -20,13 +20,13 @@ type TextField = Exclude<keyof ChartEdits, 'symptoms' | 'withRestrictions'>
 export function ChartForm({
   requestId,
   seen,
-  send = null,
+  sendExplains = null,
   refundStaysOpen = false,
   nextHref = null,
 }: {
   requestId: string
   seen: SeenOnScreen
-  send?: { label: string; explains: string } | null
+  sendExplains?: string | null
   refundStaysOpen?: boolean
   nextHref?: string | null
 }) {
@@ -37,20 +37,18 @@ export function ChartForm({
   if (!chart) return null
   const { saved, edits, update } = chart
 
-  function save(sending: boolean) {
+  function saveAndSend() {
     setNote(null)
     run(
-      () => updateChart(requestId, seen, edits, sending),
+      () => updateChart(requestId, seen, edits),
       (warning) => {
-        if (warning !== null) notify({ text: warning, nextHref: null })
-        else {
-          setNote(
-            sending
-              ? 'Note sent to the patient. The request is still open for you to decide.'
-              : 'Chart saved. Nothing was sent to the patient.'
-          )
+        if (warning !== null) {
+          notify({ text: warning, nextHref: null })
+          router.refresh()
+          return
         }
-        if (sending && warning === null && nextHref) router.push(nextHref)
+        setNote('Note sent to the patient. The request is still open for you to decide.')
+        if (nextHref) router.push(nextHref)
         else router.refresh()
       }
     )
@@ -193,36 +191,19 @@ export function ChartForm({
           </div>
         </div>
       </details>
-      <div className="flex flex-col gap-2">
-        {send && (
-          <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
-            <Button className="shrink-0" disabled={pending} onClick={() => save(true)}>
-              {send.label}
-            </Button>
-            <span className="text-muted-foreground text-sm">
-              {refundStaysOpen && (
-                <span className="font-medium text-amber-800">{REFUND_STAYS_OPEN} </span>
-              )}
-              {send.explains}
-            </span>
-          </div>
-        )}
+      {sendExplains && (
         <div className="flex flex-col gap-1 sm:flex-row sm:items-center sm:gap-3">
-          <Button
-            size="sm"
-            variant="outline"
-            className="shrink-0"
-            disabled={pending}
-            onClick={() => save(false)}
-          >
-            Save chart only
+          <Button className="shrink-0" disabled={pending} onClick={saveAndSend}>
+            Save and Send
           </Button>
-          <span className="text-muted-foreground text-xs">
-            Sends nothing. Evaluation date, diagnosis and restrictions are kept only when a note is
-            sent.
+          <span className="text-muted-foreground text-sm">
+            {refundStaysOpen && (
+              <span className="font-medium text-amber-800">{REFUND_STAYS_OPEN} </span>
+            )}
+            {sendExplains}
           </span>
         </div>
-      </div>
+      )}
       {note && (
         <p role="status" className="text-sm font-medium">
           {note}

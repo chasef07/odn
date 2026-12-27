@@ -9,16 +9,15 @@ import {
   isEmergency,
   listCaseIssues,
   notesFor,
-  writersFor,
+  patientEmailsFor,
   type CaseIssues,
-  type IssueWriter,
 } from '@/components/admin/inbox/notes'
 import { listActiveCases, type InboxCase } from '@/db/support-inbox'
 import type { ChangeRequest, Submission } from '@/db/types'
 import { requireAdminSession } from '@/lib/admin-session'
 import { formatInstantET, instantOf } from '@/lib/dates'
 import { isDoctorDecision } from '@/lib/email-agent/decisions'
-import { guessedOrder, handOffLabel, holdsUnsentDecision } from '@/lib/email-agent/inbox'
+import { guessedOrder, holdsUnsentDecision, needsALook } from '@/lib/email-agent/inbox'
 import { REQUEST_KIND_LABELS } from '@/lib/email-agent/labels'
 
 export const dynamic = 'force-dynamic'
@@ -49,10 +48,13 @@ export default async function CustomerSupportIssuesPage({
     listActiveCases(),
   ])
   const waiting = needsInfo.filter((request) => isDoctorDecision(request.kind))
-  const [notes, writers] =
+  const [notes, emails] =
     tab === 'decisions'
-      ? await Promise.all([notesFor(cases.flatMap((found) => found.requests)), writersFor(cases)])
-      : [new Map<string, Submission>(), new Map<string, IssueWriter>()]
+      ? await Promise.all([
+          notesFor(cases.flatMap((found) => found.requests)),
+          patientEmailsFor(cases),
+        ])
+      : [new Map<string, Submission>(), new Map<string, string>()]
   const flagged = tab === 'flagged' ? await listFlaggedCases() : []
 
   return (
@@ -83,7 +85,7 @@ export default async function CustomerSupportIssuesPage({
       </nav>
       <UnsentReplies cases={active.filter(holdsUnsentDecision)} />
       {tab === 'decisions' ? (
-        <IssueTable cases={cases} notes={notes} writers={writers} />
+        <IssueTable cases={cases} notes={notes} emails={emails} />
       ) : tab === 'activity' ? (
         <Activity
           waiting={waiting}
@@ -123,11 +125,11 @@ const HEAD = 'px-4 py-3 text-left text-xs font-medium tracking-wider text-gray-5
 function IssueTable({
   cases,
   notes,
-  writers,
+  emails,
 }: {
   cases: CaseIssues[]
   notes: Map<string, Submission>
-  writers: Map<string, IssueWriter>
+  emails: Map<string, string>
 }) {
   if (cases.length === 0) {
     return (
@@ -155,7 +157,7 @@ function IssueTable({
         </thead>
         <tbody className="divide-y divide-gray-200">
           {cases.map(({ caseId, requests }) => {
-            const writer = writers.get(caseId)
+            const email = emails.get(caseId)
             const emergency = requests.some(isEmergency)
             return (
               <tr key={caseId} className={emergency ? 'bg-red-50' : 'hover:bg-blue-50'}>
@@ -171,29 +173,16 @@ function IssueTable({
                   {requests.map((request) => (
                     <p key={request.id} className="font-medium first-letter:uppercase">
                       {request.kind === 'REVIEW'
-                        ? `Needs a look: ${handOffLabel(request.reason)}`
+                        ? needsALook(request.reason)
                         : REQUEST_KIND_LABELS[request.kind]}
                     </p>
                   ))}
-                  {writer?.preview && (
-                    <p data-preview className="text-muted-foreground mt-1 text-xs">
-                      {writer.preview}
-                    </p>
-                  )}
-                  {writer !== undefined && writer.followUps > 0 && (
-                    <p data-follow-ups className="mt-1 text-xs font-medium text-amber-700">
-                      Patient wrote {writer.followUps} more{' '}
-                      {writer.followUps === 1 ? 'time' : 'times'} since
-                    </p>
-                  )}
                 </td>
                 <td className="px-4 py-4 text-sm">
                   {orderNames(requests, notes).map((name) => (
                     <p key={name}>{name}</p>
                   ))}
-                  {writer?.patientEmail && (
-                    <p className="text-muted-foreground text-xs">{writer.patientEmail}</p>
-                  )}
+                  {email && <p className="text-muted-foreground text-xs">{email}</p>}
                 </td>
                 <td className="px-4 py-4 text-sm whitespace-nowrap text-blue-600">
                   {formatInstantET(instantOf(waitingFrom(requests)))}
