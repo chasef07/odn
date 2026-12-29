@@ -126,3 +126,41 @@ describe('note purpose travel insurance question', () => {
     ).toBeInTheDocument()
   })
 })
+
+const AMAZON_FORM =
+  'I am an Amazon employee and would like to receive a completed Health Care Provider Form in addition to my note.'
+
+describe('note purpose Amazon form checkbox', () => {
+  beforeEach(() => {
+    navigation.pathname = '/note-purpose'
+    navigation.push.mockReset()
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 204 })))
+  })
+
+  it.each(['Work', 'Both Work & School'])('offers the form, unchecked, for %s', async (purpose) => {
+    const user = userEvent.setup()
+    renderWithDraft({ recipient: 'myself' })
+    expect(screen.queryByLabelText(AMAZON_FORM)).not.toBeInTheDocument()
+
+    await user.click(screen.getByLabelText(purpose))
+    expect(screen.getByLabelText(AMAZON_FORM)).not.toBeChecked()
+
+    await user.click(screen.getByLabelText(AMAZON_FORM))
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+    await waitFor(() => expect(navigation.push).toHaveBeenCalledWith('/absence-dates'))
+    expect(savedDraft()).toMatchObject({ amazonFormRequested: true })
+  })
+
+  it('clears the choice when the purpose changes away from work', async () => {
+    const user = userEvent.setup()
+    renderWithDraft({ recipient: 'myself', notePurpose: 'work', amazonFormRequested: true })
+    expect(screen.getByLabelText(AMAZON_FORM)).toBeChecked()
+
+    await user.click(screen.getByLabelText('School'))
+    expect(screen.queryByLabelText(AMAZON_FORM)).not.toBeInTheDocument()
+
+    await user.click(screen.getByRole('button', { name: 'Continue' }))
+    await waitFor(() => expect(navigation.push).toHaveBeenCalledWith('/absence-dates'))
+    expect(savedDraft()).toMatchObject({ notePurpose: 'school', amazonFormRequested: false })
+  })
+})

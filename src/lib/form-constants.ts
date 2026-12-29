@@ -47,6 +47,10 @@ export const AVAILABLE_STATES = [
   'Wyoming',
 ]
 
+export function isWorkPurpose(notePurpose: string | null | undefined): boolean {
+  return notePurpose === 'work' || notePurpose === 'both'
+}
+
 export const NOTE_PURPOSES = {
   work: {
     label: 'Work',

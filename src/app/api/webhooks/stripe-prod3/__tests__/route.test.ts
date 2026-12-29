@@ -557,6 +557,7 @@ describe('POST /api/webhooks/stripe-prod3 - server-side re-validation', () => {
         email: 'John@Example.com',
         notePurpose: 'travel',
         travelInsuranceClaim: 'no',
+        amazonFormRequested: true,
         appointmentType: 'Eye exam',
         injuryBodyPart: 'Left ankle',
         caregiverMedicalIssue: 'Flu',
@@ -581,9 +582,26 @@ describe('POST /api/webhooks/stripe-prod3 - server-side re-validation', () => {
     expect(createArg.email).toBe('john@example.com')
     expect(createArg.patientDateOfBirth).toEqual(new Date('1990-01-01T00:00:00.000Z'))
     expect(createArg.travelInsuranceClaim).toBe('no')
+    expect(createArg.amazonFormRequested).toBe(false)
     expect(createArg.appointmentType).toBeNull()
     expect(createArg.injuryBodyPart).toBeNull()
     expect(createArg.caregiverMedicalIssue).toBeNull()
+  })
+
+  it('stores the Amazon form request on a work order', async () => {
+    mockWebhookConstructEvent.mockReturnValue(buildEvent())
+    mockFindTempByPaymentIntent.mockResolvedValue({
+      id: 'temp_amazon',
+      paymentIntentId: 'pi_test_123',
+      formData: { ...validFormData, notePurpose: 'both', amazonFormRequested: true },
+    })
+    mockInsertSubmission.mockResolvedValue({
+      submission: { id: 'sub_amazon', email: 'a@example.com', patientFirstName: 'A' },
+      inserted: true,
+    })
+
+    expect((await POST(buildRequest())).status).toBe(200)
+    expect(mockInsertSubmission.mock.calls[0][0].amazonFormRequested).toBe(true)
   })
 
   it('keeps malformed paid submissions retryable when required persisted fields are missing', async () => {

@@ -42,6 +42,8 @@ const mockSubmission: Submission = {
   injuryBodyPart: null,
   caregiverMedicalIssue: null,
   travelInsuranceClaim: null,
+  amazonFormRequested: false,
+  amazonFormCondition: null,
   symptoms: ['Fever', 'Cough', 'Fatigue', 'Body Aches'],
   otherSymptomText: 'Severe headache and chills',
   additionalInformation:

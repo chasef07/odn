@@ -1135,6 +1135,12 @@ describe('insertSubmission', () => {
     expect((await findSubmissionById(inserted.id))?.travelInsuranceClaim).toBe('no')
   })
 
+  it('stores the Amazon form request', async () => {
+    const { submission: inserted } = await insertSubmission({ ...row, amazonFormRequested: true })
+
+    expect((await findSubmissionById(inserted.id))?.amazonFormRequested).toBe(true)
+  })
+
   it('reports a second insert for the same payment intent as a duplicate and returns that row', async () => {
     await insertSubmission({ ...row, stripePaymentIntentId: 'pi_other', patientFirstName: 'Other' })
     await insertSubmission(row)
@@ -1168,6 +1174,8 @@ describe('insertSubmission', () => {
       injuryBodyPart: null,
       caregiverMedicalIssue: null,
       travelInsuranceClaim: null,
+      amazonFormRequested: false,
+      amazonFormCondition: null,
     })
   })
 })

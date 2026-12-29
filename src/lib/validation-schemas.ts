@@ -195,6 +195,7 @@ export const notePurposeSchema = z
       .max(500, 'Purpose description must be less than 500 characters')
       .nullish(),
     travelInsuranceClaim: z.string({ error: INSURANCE_CLAIM_ANSWER_REQUIRED }).nullish(),
+    amazonFormRequested: z.boolean({ error: 'Expected true or false' }).nullish(),
   })
   .refine((data) => data.notePurpose !== null, {
     message: NOTE_PURPOSE_REQUIRED,

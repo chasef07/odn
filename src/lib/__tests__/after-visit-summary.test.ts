@@ -43,6 +43,8 @@ const submission: Submission = {
   injuryBodyPart: null,
   caregiverMedicalIssue: null,
   travelInsuranceClaim: null,
+  amazonFormRequested: false,
+  amazonFormCondition: null,
   symptoms: ['Sore throat', 'Cough'],
   otherSymptomText: null,
   additionalInformation: 'Saw urgent care yesterday',

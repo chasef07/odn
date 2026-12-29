@@ -615,6 +615,8 @@ export const spanishTranslations: Record<string, string> = {
     'Indíquenos qué problema médico tiene esa persona',
   'Medical issue must be less than 200 characters':
     'El problema médico debe tener menos de 200 caracteres',
+  'I am an Amazon employee and would like to receive a completed Health Care Provider Form in addition to my note.':
+    'Soy empleado de Amazon y me gustaría recibir un formulario Health Care Provider Form completado además de mi nota.',
   'Is this for an insurance claim?': '¿Es para un reclamo de seguro?',
   Yes: 'Sí',
   No: 'No',
