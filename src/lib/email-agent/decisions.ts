@@ -90,7 +90,7 @@ export function askForInfo(kind: ChangeRequestKind, proposed: unknown): string {
 
 type NoteRecord = Pick<Submission, 'status' | 'approvalEmailSentAt'>
 
-function neverHadNote(order: NoteRecord | null): boolean {
+export function neverHadNote(order: NoteRecord | null): boolean {
   return (
     order !== null &&
     order.status !== SubmissionStatus.APPROVED &&

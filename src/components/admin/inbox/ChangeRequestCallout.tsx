@@ -13,6 +13,7 @@ import {
   askForInfo,
   defaultDeclineText,
   issueKind,
+  neverHadNote,
   REFUND_UNKNOWN,
   type IssueKind,
 } from '@/lib/email-agent/decisions'
@@ -145,6 +146,7 @@ export function ChangeRequestCallout({
             requestId={request.id}
             kind={kind}
             orderStatus={note?.status ?? null}
+            noNote={neverHadNote(note)}
             seen={seen}
             sameOrder={sameOrder}
             refundUnknown={refundUnknown}

@@ -110,6 +110,34 @@ describe('SupportIssueButtons', () => {
     expect(resolveIssue.mock.calls[0][4]).toEqual({ denial: { reason, note: null } })
   })
 
+  it.each([
+    [SubmissionStatus.APPROVED, true],
+    [SubmissionStatus.MAYBE, false],
+  ])(
+    'mentions a note in a refund decision only when the order had one: %s',
+    async (status, had) => {
+      const user = userEvent.setup()
+      render(
+        <Callout
+          request={request('req_1', { kind: 'REFUND' })}
+          note={{ ...ORDER, status, approvalEmailSentAt: null }}
+        />
+      )
+      const hints = screen.getAllByRole('listitem').map((row) => row.textContent)
+
+      expect(hints[0]).toContain(
+        had
+          ? 'Refunds the payment through Stripe, voids the note, and sends the patient one email'
+          : 'Refunds the payment through Stripe and sends the patient one email'
+      )
+      expect(hints[1]).toContain(
+        had ? 'No refund. Keeps the note valid. Opens an editable' : 'No refund. Opens an editable'
+      )
+      await user.click(screen.getByRole('button', { name: 'Refund' }))
+      expect(screen.getByRole('dialog').textContent?.includes('voids the note')).toBe(had)
+    }
+  )
+
   it('shows the prewritten question in an editable box and sends only the edited text on Maybe', async () => {
     const user = userEvent.setup()
     render(
