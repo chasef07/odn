@@ -7,7 +7,7 @@ import type { ChangeRequest, SupportCaseMessage, SupportEmailMessage } from '@/d
 import { instantOf } from '@/lib/dates'
 import { logger } from '@/lib/logger'
 import type { IntentTag } from '../classify'
-import { isPassedOn, isPlainThanks, replySubject, replyToSend } from '../cases'
+import { isNotice, isPlainThanks, replySubject, replyToSend } from '../cases'
 import { AGENT_SENDER } from '../senders'
 import { renderTemplate, type TemplateId } from '../templates'
 import type { WorkflowDeps } from '../types'
@@ -84,7 +84,7 @@ async function acknowledge(
     (message) =>
       saysWithTheTeam(message.templateId) &&
       message.sentAt.getTime() > heard &&
-      (isPassedOn(message) || delivered.has(message.id))
+      (isNotice(message) || delivered.has(message.id))
   )
   if (told) return NOT_NEEDED
 
@@ -114,7 +114,7 @@ async function acknowledge(
 }
 
 function lastFromPerson(ours: SupportCaseMessage[], requests: ChangeRequest[]): number {
-  const written = ours.filter((message) => message.outcome === null && !isPassedOn(message))
+  const written = ours.filter((message) => message.outcome === null && !isNotice(message))
   return Math.max(
     0,
     ...written.map((message) => message.sentAt.getTime()),

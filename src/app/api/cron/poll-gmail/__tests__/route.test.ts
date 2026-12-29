@@ -12,6 +12,7 @@ const {
   mockMark,
   mockClear,
   mockSync,
+  mockRemind,
 } = vi.hoisted(() => {
   const gmail = {
     currentHistoryId: vi.fn(),
@@ -28,6 +29,7 @@ const {
     mockMark: vi.fn(),
     mockClear: vi.fn(),
     mockSync: vi.fn(),
+    mockRemind: vi.fn(),
   }
 })
 
@@ -45,6 +47,8 @@ vi.mock('@/lib/close-sync', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/close-sync')>()),
   syncClosedRequests: mockSync,
 }))
+
+vi.mock('@/lib/patient-reminders', () => ({ sendDueReminders: mockRemind }))
 
 vi.mock('@/db/support-email', () => ({
   findGmailHistoryId: mockFind,
@@ -273,6 +277,7 @@ describe('GET /api/cron/poll-gmail', () => {
     const synced = { checked: 2, closed: 1, held: 0, different: 1, failed: 0 }
     mockImport.mockResolvedValue(summary)
     mockSync.mockResolvedValue(synced)
+    mockRemind.mockResolvedValue({ sent: 1, failed: 0 })
     mockFind.mockResolvedValue('5000')
     gmail.listHistorySince.mockResolvedValue({
       expired: false,
@@ -289,6 +294,7 @@ describe('GET /api/cron/poll-gmail', () => {
       stored: 1,
       imported: summary,
       closeSync: synced,
+      reminders: { sent: 1, failed: 0 },
     })
     expect(mockSync).toHaveBeenCalledExactlyOnceWith({
       now: expect.any(Function),
@@ -296,6 +302,13 @@ describe('GET /api/cron/poll-gmail', () => {
     })
     expect(mockSync.mock.invocationCallOrder[0]).toBeGreaterThan(
       mockImport.mock.invocationCallOrder[0]
+    )
+    expect(mockRemind).toHaveBeenCalledExactlyOnceWith({
+      mail: expect.objectContaining({ gmail, mailbox }),
+      now: expect.any(Function),
+    })
+    expect(mockRemind.mock.invocationCallOrder[0]).toBeGreaterThan(
+      mockSync.mock.invocationCallOrder[0]
     )
     expect(mockMark).toHaveBeenCalledWith(mailbox, expect.any(Date))
     expect(mockStore).toHaveBeenCalledWith(stored(email('m1'), 'PENDING'))

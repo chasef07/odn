@@ -1058,6 +1058,7 @@ describe('maybeSubmission - Maybe Review Workflow', () => {
     expect(mockSendMaybeEmail).toHaveBeenCalledWith({
       to: 'patient@example.com',
       patientName: 'John Doe',
+      submissionId: 'sub_123',
       reason: 'DATES_EXCEED_ALLOWED_RANGE',
       approvedDays: 3,
     })
@@ -1077,6 +1078,7 @@ describe('maybeSubmission - Maybe Review Workflow', () => {
     expect(mockSendMaybeEmail).toHaveBeenCalledWith({
       to: 'patient@example.com',
       patientName: 'John Doe',
+      submissionId: 'sub_123',
       reason: 'MORE_INFO_NEEDED',
       approvedDays: null,
     })

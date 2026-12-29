@@ -14,6 +14,7 @@ import {
   storeGmailEmail,
   type ImportSummary,
 } from '@/lib/email-agent/gmail/import'
+import { sendDueReminders } from '@/lib/patient-reminders'
 import { env, gmailAgentMailbox, gmailPollMailbox } from '@/lib/env'
 import { gmailClient, type GmailClient } from '@/lib/gmail'
 
@@ -116,18 +117,20 @@ export async function GET(request: NextRequest) {
     const gmail = gmailClient(account)
     const now = () => new Date()
     const result = await pollMailbox(gmail, account.mailbox, agent, now())
+    const mail = agent ? { gmail, mailbox: account.mailbox, now } : null
     let imported: ImportSummary | null = null
     let closeSync: SyncSummary | null = null
-    if (agent) {
+    if (mail) {
       imported = await importPendingEmails({
         gmail,
         mailbox: account.mailbox,
-        mail: { gmail, mailbox: account.mailbox, now },
+        mail,
         workflow: liveDeps({ sendPatientEmail: deliverApprovalEmail }),
         now,
       })
       closeSync = await syncClosedRequests({ now, judge: judgeSameRequest })
     }
+    const reminders = await sendDueReminders({ mail, now })
     return NextResponse.json({
       success: true,
       enabled: true,
@@ -135,6 +138,7 @@ export async function GET(request: NextRequest) {
       ...result,
       imported,
       closeSync,
+      reminders,
     })
   } catch (error) {
     console.error('Gmail poll failed:', error)

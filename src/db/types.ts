@@ -429,6 +429,19 @@ export type SupportCase = {
 }
 
 export const PASSED_TO_TEAM = 'passed_to_team'
+export const PATIENT_REMINDER = 'patient_reminder'
+
+export type PatientReminder = {
+  id: string
+  questionId: string
+  askedAt: Date
+  step: number
+  claimedAt: Date
+  sentAt: Date | null
+  error: string | null
+}
+
+export type PatientReminderStart = { id: boolean; since: Date }
 
 export const SUPPORT_MESSAGE_DIRECTION = { INBOUND: 'INBOUND', OUTBOUND: 'OUTBOUND' } as const
 

@@ -8,6 +8,8 @@ import {
   type ChangeRequest,
   type AgentReplyFlag,
   type EmailAgentPause,
+  type PatientReminder,
+  type PatientReminderStart,
   type ReplacedDraft,
   type CloseLink,
   type KnowledgeEntryRow,
@@ -442,6 +444,21 @@ export const emailAgentPause = defineTable<EmailAgentPause>('email_agent_pause',
   setAt: col('set_at', 'timestamp'),
 })
 
+export const patientReminderStart = defineTable<PatientReminderStart>('patient_reminder_start', {
+  id: col('id', 'bool'),
+  since: col('since', 'timestamp'),
+})
+
+export const patientReminders = defineTable<PatientReminder>('patient_reminders', {
+  id: uuid('id'),
+  questionId: col('question_id', 'text'),
+  askedAt: col('asked_at', 'timestamp'),
+  step: col('step', 'int'),
+  claimedAt: col('claimed_at', 'timestamp'),
+  sentAt: nullable('sent_at', 'timestamp'),
+  error: nullable('error', 'text'),
+})
+
 export const replacedDrafts = defineTable<ReplacedDraft>('replaced_drafts', {
   id: uuid('id'),
   caseId: col('case_id', 'text'),
@@ -505,6 +522,8 @@ export const tables = {
   knowledgeEntries,
   agentReplyFlags,
   emailAgentPause,
+  patientReminderStart,
+  patientReminders,
   replacedDrafts,
   closeLinks,
   voiceCalls,

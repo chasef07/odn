@@ -45,7 +45,8 @@ type Mail = {
 }
 
 type Mailed =
-  { ok: true; gmailMessageId: string; gmailThreadId: string } | { ok: false; error: string }
+  | { ok: true; gmailMessageId: string; gmailThreadId: string; subject: string }
+  | { ok: false; error: string }
 
 export async function mailCase(deps: MailDeps, mail: Mail): Promise<Mailed> {
   const [thread, supportCase] = await Promise.all([
@@ -70,19 +71,20 @@ export async function mailCase(deps: MailDeps, mail: Mail): Promise<Mailed> {
     }
   }
   const references = [thread.referencesHeader, thread.rfcMessageId].filter(Boolean).join(' ')
+  const subject = replySubject(mail.subject, thread.subject)
   try {
     const sent = await deps.gmail.send({
       threadId: thread.gmailThreadId,
       from: `${mail.fromName} <${deps.mailbox}>`,
       to: supportCase.patientEmail,
-      subject: replySubject(mail.subject, thread.subject),
+      subject,
       body: mail.body,
       inReplyTo: thread.rfcMessageId,
       references: references === '' ? null : references,
       sendKey: mail.sendKey,
     })
     await markGmailSent(mail.sendKey, { gmailMessageId: sent.id, at: deps.now() })
-    return { ok: true, gmailMessageId: sent.id, gmailThreadId: sent.threadId }
+    return { ok: true, gmailMessageId: sent.id, gmailThreadId: sent.threadId, subject }
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error)
     logger.error(`Gmail send ${mail.sendKey} failed:`, error)

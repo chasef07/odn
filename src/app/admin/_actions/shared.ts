@@ -382,6 +382,7 @@ export async function moveSubmissionToMaybe({
       await sendMaybeEmail({
         to: submission.email,
         patientName: `${submission.patientFirstName} ${submission.patientLastName}`,
+        submissionId,
         reason: reasonConfig.value,
         approvedDays: maybeApprovedDays,
       })

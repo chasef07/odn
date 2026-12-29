@@ -14,7 +14,7 @@ import {
   listEarlierCases,
 } from '@/db/support-cases'
 import { PATIENT_WROTE_AGAIN_REASON } from '@/db/support-case-lifecycle'
-import { PASSED_TO_TEAM } from '@/db/types'
+import { PASSED_TO_TEAM, PATIENT_REMINDER } from '@/db/types'
 import type {
   ChangeRequest,
   JsonObject,
@@ -220,12 +220,12 @@ function answerToTeam(
   )
 }
 
-export function isPassedOn(message: Pick<SupportCaseMessage, 'templateId'>): boolean {
-  return message.templateId === PASSED_TO_TEAM
+export function isNotice(message: Pick<SupportCaseMessage, 'templateId'>): boolean {
+  return message.templateId === PASSED_TO_TEAM || message.templateId === PATIENT_REMINDER
 }
 
 async function listConversation(caseId: string): Promise<SupportCaseMessage[]> {
-  return (await listCaseMessages(caseId)).filter((message) => !isPassedOn(message))
+  return (await listCaseMessages(caseId)).filter((message) => !isNotice(message))
 }
 
 async function loadEarlierCases(

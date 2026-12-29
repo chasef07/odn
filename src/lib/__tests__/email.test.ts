@@ -66,6 +66,7 @@ describe('email senders', () => {
     await sendMaybeEmail({
       to: 'patient@example.com',
       patientName: 'John Doe',
+      submissionId: 'sub_1',
       reason: 'DATES_EXCEED_ALLOWED_RANGE',
       approvedDays: 3,
     })
@@ -79,6 +80,7 @@ describe('email senders', () => {
     await sendMaybeEmail({
       to: 'patient@example.com',
       patientName: 'John Doe',
+      submissionId: 'sub_1',
       reason: 'MORE_INFO_NEEDED',
     })
     expect(mockEmailSend).toHaveBeenLastCalledWith({
@@ -86,6 +88,7 @@ describe('email senders', () => {
       replyTo: 'hello@onlinedoctornote.com',
       to: 'patient@example.com',
       subject: "More information needed for your doctor's note request",
+      headers: { References: '<maybe-sub_1@onlinedoctornote.com>' },
       html: '<html>Rendered email</html>',
     })
 
@@ -94,6 +97,7 @@ describe('email senders', () => {
       sendMaybeEmail({
         to: 'patient@example.com',
         patientName: 'John Doe',
+        submissionId: 'sub_1',
         reason: 'OTHER_REVIEW',
       })
     ).rejects.toThrow('Failed to send maybe email: Email service unavailable')
@@ -161,7 +165,12 @@ describe('Resend rate limits', () => {
   })
   const sent = { data: { id: 'email_123' }, error: null, headers: {} }
   const send = () =>
-    sendMaybeEmail({ to: 'patient@example.com', patientName: 'Jane Doe', reason: 'OTHER_REVIEW' })
+    sendMaybeEmail({
+      to: 'patient@example.com',
+      patientName: 'Jane Doe',
+      submissionId: 'sub_1',
+      reason: 'OTHER_REVIEW',
+    })
 
   beforeEach(() => {
     vi.clearAllMocks()

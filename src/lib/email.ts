@@ -7,7 +7,7 @@ import ApprovalEmail from '@/emails/ApprovalEmail'
 import PaymentConfirmationEmail from '@/emails/PaymentConfirmationEmail'
 import FollowUpEmail from '@/emails/FollowUpEmail'
 import BounceAlertEmail from '@/emails/BounceAlertEmail'
-import MaybeEmail from '@/emails/MaybeEmail'
+import MaybeEmail, { MaybeReminderEmail } from '@/emails/MaybeEmail'
 import type { ApprovalEmailChoice } from '@/lib/approval-emails'
 import {
   MORE_INFO_NEEDED_REASON,
@@ -194,14 +194,56 @@ export async function sendPaymentConfirmationEmail({
   )
 }
 
+export function maybeThreadReference(submissionId: string): string {
+  return `<maybe-${submissionId}@onlinedoctornote.com>`
+}
+
+function maybeEmailSubject(reason: string | null): string {
+  return reason === MORE_INFO_NEEDED_REASON
+    ? "More information needed for your doctor's note request"
+    : "Update on your doctor's note request"
+}
+
+export async function sendMaybeReminderEmail({
+  to,
+  patientName,
+  reason,
+  submissionId,
+  text,
+  idempotencyKey,
+}: {
+  to: string
+  patientName: string
+  reason: string | null
+  submissionId: string
+  text: string
+  idempotencyKey: string
+}) {
+  const thread = maybeThreadReference(submissionId)
+  return sendEmail(
+    'maybe reminder email',
+    async () => ({
+      from: env.RESEND_FROM_EMAIL,
+      replyTo: TEAM_INBOX,
+      to,
+      subject: `Re: ${maybeEmailSubject(reason)}`,
+      headers: { 'In-Reply-To': thread, References: thread },
+      html: await render(MaybeReminderEmail({ patientName, text })),
+    }),
+    { idempotencyKey }
+  )
+}
+
 export async function sendMaybeEmail({
   to,
   patientName,
+  submissionId,
   reason,
   approvedDays,
 }: {
   to: string
   patientName: string
+  submissionId: string
   reason: MaybeReason
   approvedDays?: MaybeApprovedDays | null
 }) {
@@ -209,10 +251,8 @@ export async function sendMaybeEmail({
     from: env.RESEND_FROM_EMAIL,
     replyTo: TEAM_INBOX,
     to,
-    subject:
-      reason === MORE_INFO_NEEDED_REASON
-        ? "More information needed for your doctor's note request"
-        : "Update on your doctor's note request",
+    subject: maybeEmailSubject(reason),
+    headers: { References: maybeThreadReference(submissionId) },
     html: await render(MaybeEmail({ patientName, reason, approvedDays })),
   }))
 }
