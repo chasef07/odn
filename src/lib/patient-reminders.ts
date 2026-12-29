@@ -5,6 +5,7 @@ import {
   claimReminder,
   findCaseQuestions,
   findMaybeQuestions,
+  findMaybesRemindedBefore,
   listReminders,
   remindersSince,
   type AskedPatient,
@@ -13,7 +14,8 @@ import {
 } from '@/db/patient-reminders'
 import { findSubmissionById } from '@/db/submissions'
 import { addCaseMessage } from '@/db/support-cases'
-import { findCaseThread } from '@/db/support-email'
+import { queueNoReplyRefund } from '@/db/support-case-lifecycle'
+import { findCaseThread, findOpenEmailCaseId } from '@/db/support-email'
 import { PATIENT_REMINDER, SUPPORT_MESSAGE_DIRECTION } from '@/db/types'
 import { maybeThreadReference, sendMaybeReminderEmail } from '@/lib/email'
 import { mailCase, type MailDeps } from '@/lib/email-agent/gmail/send'
@@ -46,10 +48,11 @@ type Reminder = (typeof REMINDERS)[number]
 
 const CASE_REMINDERS = REMINDERS.slice(0, 2)
 const TOO_LATE_MS = 7 * 24 * HOUR_MS
+export const REFUND_LIST_AFTER_MS = 48 * HOUR_MS
 const MIN_GAP_MS = 12 * HOUR_MS
 const SEND_BATCH = 10
 
-export type ReminderSummary = { sent: number; failed: number }
+export type ReminderSummary = { sent: number; failed: number; refundsToDecide: number }
 
 type Question = {
   id: string
@@ -68,7 +71,7 @@ export async function sendDueReminders({
   mail: MailDeps | null
   now: () => Date
 }): Promise<ReminderSummary> {
-  const summary: ReminderSummary = { sent: 0, failed: 0 }
+  const summary: ReminderSummary = { sent: 0, failed: 0, refundsToDecide: 0 }
   const start = now()
   const since = await remindersSince(start)
   const oldest = new Date(Math.max(since.getTime(), start.getTime() - TOO_LATE_MS))
@@ -87,7 +90,40 @@ export async function sendDueReminders({
     if (sent === true) summary.sent += 1
     if (sent === false) summary.failed += 1
   }
+  summary.refundsToDecide = await listUnansweredForRefund(now)
   return summary
+}
+
+async function listUnansweredForRefund(now: () => Date): Promise<number> {
+  let listed = 0
+  const unanswered = await findMaybesRemindedBefore(REMINDED_MAYBE_REASONS, {
+    step: REMINDERS[2].step,
+    before: new Date(now().getTime() - REFUND_LIST_AFTER_MS),
+  })
+  for (const order of unanswered) {
+    const askedAt = order.maybeEmailSentAt
+    if (!askedAt || (await answeredSince(askedAbout(order, askedAt)))) continue
+    const patientEmail = order.email.trim().toLowerCase()
+    const caseId = await findOpenEmailCaseId(patientEmail)
+    const added = await queueNoReplyRefund(
+      caseId ? { caseId } : { open: { channel: 'EMAIL', patientEmail, submissionId: order.id } },
+      { submissionId: order.id, askedAt, at: now() }
+    )
+    if (added) listed += 1
+  }
+  return listed
+}
+
+function askedAbout(order: MaybeQuestion, askedAt: Date): AskedPatient {
+  return {
+    askedAt,
+    email: order.email,
+    phone: order.smsPhoneE164,
+    submissionId: order.id,
+    caseId: null,
+    gmailThreadId: null,
+    threadReference: maybeThreadReference(order.id),
+  }
 }
 
 async function remind(question: Question, now: () => Date): Promise<boolean | null> {
@@ -131,15 +167,7 @@ function maybeQuestion(found: MaybeQuestion): Question[] {
         })
         if (!order) return null
         return {
-          asked: {
-            askedAt,
-            email: order.email,
-            phone: order.smsPhoneE164,
-            submissionId: order.id,
-            caseId: null,
-            gmailThreadId: null,
-            threadReference: maybeThreadReference(order.id),
-          },
+          asked: askedAbout(order, askedAt),
           async send({ text }) {
             await sendMaybeReminderEmail({
               to: order.email,

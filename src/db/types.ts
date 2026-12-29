@@ -399,6 +399,8 @@ export type GmailSend = {
   sentAt: Date | null
 }
 
+export const NO_REPLY_REFUND = 'no_reply'
+
 export const SUPPORT_CASE_CHANNEL = { EMAIL: 'EMAIL', PLAYGROUND: 'PLAYGROUND' } as const
 
 export type SupportCaseChannel = (typeof SUPPORT_CASE_CHANNEL)[keyof typeof SUPPORT_CASE_CHANNEL]

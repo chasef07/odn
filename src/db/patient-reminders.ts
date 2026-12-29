@@ -27,23 +27,24 @@ export async function remindersSince(at: Date): Promise<Date> {
 
 export type AskedBetween = { readonly from: Date; readonly to: Date; readonly id?: string }
 
-export type MaybeQuestion = Pick<
-  Submission,
-  | 'id'
-  | 'email'
-  | 'patientFirstName'
-  | 'patientLastName'
-  | 'smsPhoneE164'
-  | 'maybeReason'
-  | 'maybeEmailSentAt'
->
+const MAYBE_QUESTION = [
+  'id',
+  'email',
+  'patientFirstName',
+  'patientLastName',
+  'smsPhoneE164',
+  'maybeReason',
+  'maybeEmailSentAt',
+] as const satisfies readonly (keyof Submission)[]
+
+export type MaybeQuestion = Pick<Submission, (typeof MAYBE_QUESTION)[number]>
 
 export async function findMaybeQuestions(
   reasons: readonly string[],
   { from, to, id }: AskedBetween
 ): Promise<MaybeQuestion[]> {
   return db.rows(
-    sql`SELECT ${select(submissions, ['id', 'email', 'patientFirstName', 'patientLastName', 'smsPhoneE164', 'maybeReason', 'maybeEmailSentAt'])} FROM submissions WHERE ${and(
+    sql`SELECT ${select(submissions, MAYBE_QUESTION)} FROM submissions WHERE ${and(
       sql`status = ${SubmissionStatus.MAYBE}`,
       sql`stripe_refund_id IS NULL`,
       sql`maybe_reason = ANY(${array(reasons)})`,
@@ -51,6 +52,23 @@ export async function findMaybeQuestions(
       sql`maybe_email_sent_at <= ${to}`,
       id !== undefined && sql`id = ${id}`
     )} ORDER BY maybe_email_sent_at`
+  )
+}
+
+export async function findMaybesRemindedBefore(
+  reasons: readonly string[],
+  { step, before }: { readonly step: number; readonly before: Date }
+): Promise<MaybeQuestion[]> {
+  return db.rows(
+    sql`SELECT ${select(submissions, MAYBE_QUESTION, { alias: 's' })} FROM submissions s JOIN patient_reminders r ON ${and(
+      sql`r.question_id = s.id`,
+      sql`r.asked_at = s.maybe_email_sent_at`
+    )} WHERE ${and(
+      sql`s.status = ${SubmissionStatus.MAYBE}`,
+      sql`s.maybe_reason = ANY(${array(reasons)})`,
+      sql`r.step = ${step}`,
+      sql`r.claimed_at <= ${before}`
+    )}`
   )
 }
 

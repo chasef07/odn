@@ -4,6 +4,7 @@ import {
   claimReminder,
   findCaseQuestions,
   findMaybeQuestions,
+  findMaybesRemindedBefore,
   listReminders,
   remindersSince,
   type AskedPatient,
@@ -241,6 +242,26 @@ describe('answeredSince', () => {
 
     await seedCase('handled', { submissionId: 'order', status: 'CLOSED', closedAt: minutes(1) })
     expect(await answeredSince(asked)).toBe(true)
+  })
+})
+
+describe('findMaybesRemindedBefore', () => {
+  it('finds a Maybe whose given reminder for this question is old enough', async () => {
+    const remind = (questionId: string, step = 3, claimedAt = ASKED, askedAt = ASKED) =>
+      claimReminder({ questionId, askedAt, step }, claimedAt)
+    for (const id of ['due', 'recent', 'second-only', 'asked-again', 'never']) {
+      await seedMaybe({ id })
+    }
+    await seedMaybe({ id: 'approved', status: 'APPROVED' })
+    await seedMaybe({ id: 'suicide', maybeReason: 'SUICIDE' })
+    for (const id of ['due', 'approved', 'suicide']) await remind(id)
+    await remind('recent', 3, minutes(1))
+    await remind('second-only', 2)
+    await remind('asked-again', 3, ASKED, minutes(-5))
+    await remind('asked-again', 3, ASKED, minutes(5))
+
+    const found = await findMaybesRemindedBefore(['FEVER'], { step: 3, before: ASKED })
+    expect(found.map(({ id }) => id)).toEqual(['due'])
   })
 })
 

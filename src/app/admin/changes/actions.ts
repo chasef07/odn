@@ -48,6 +48,7 @@ import {
   utcDateFromDateOnly,
   type DateOnly,
 } from '@/lib/dates'
+import { maybeEmailSubject } from '@/lib/email'
 import { AGENT_SENDER, replySubject } from '@/lib/email-agent/cases'
 import {
   allowsAction,
@@ -233,7 +234,9 @@ export const resolveIssue = adminAction(
       requestId,
       { at, decidedBy: admin.email },
       reply && {
-        subject: replySubject(messages[0]?.subject ?? ''),
+        subject: replySubject(
+          messages[0]?.subject ?? maybeEmailSubject(order?.maybeReason ?? null)
+        ),
         body: reply.text,
         templateId: reply.templateId,
       },

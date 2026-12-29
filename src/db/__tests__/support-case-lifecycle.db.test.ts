@@ -19,6 +19,7 @@ import {
   describeRefusal,
   flagUndelivered,
   handleCase,
+  queueNoReplyRefund,
   recordHandOff,
   recordPassedOn,
   recordTeamReply,
@@ -1142,6 +1143,96 @@ describe('recordHandOff', () => {
     )
     expect(await allMessages()).toEqual([])
     expect(await db.rows(sql`SELECT ${selectAll(supportCases)} FROM support_cases`)).toEqual([])
+  })
+})
+
+describe('queueNoReplyRefund', () => {
+  const queue = (submissionId = 'order', askedAt = openedAt) =>
+    queueNoReplyRefund(
+      { open: { channel: 'EMAIL', patientEmail: 'pat@example.com', submissionId } },
+      { submissionId, askedAt, at }
+    )
+  const maybe = { id: 'order', maybeEmailSentAt: openedAt }
+
+  async function earlierRequest(
+    change: Partial<{
+      kind: ChangeRequestKind
+      status: ChangeRequestStatus
+      submissionId: string
+      createdAt: Date
+    }>
+  ) {
+    const { id } = await caseIn('OPEN')
+    await db.affected(
+      sql`${insert(changeRequests, {
+        caseId: id,
+        submissionId: 'order',
+        kind: 'REFUND',
+        status: 'DECLINED',
+        proposed: {},
+        summary: 'Refund',
+        reason: 'patient asked',
+        createdAt: openedAt,
+        ...change,
+      })}`
+    )
+  }
+
+  it('gives Jason a refund request on a case that waits on him', async () => {
+    await seedSubmission({ status: 'MAYBE', refund: 'none' }, maybe)
+    await seedSubmission({ status: 'MAYBE', refund: 'none' }, { id: 'other' })
+
+    expect(await queue()).toBe(true)
+
+    const [request] = await allRequests()
+    expect(request).toMatchObject({
+      kind: 'REFUND',
+      status: 'PENDING',
+      submissionId: 'order',
+      proposed: { reason: 'no_reply' },
+      summary: 'Refund: no reply to our question after 3 reminders',
+      createdAt: at,
+    })
+    expect(await findSupportCase(request.caseId)).toMatchObject({ status: 'WAITING_DOCTOR' })
+  })
+
+  it('adds one request when two runs overlap', async () => {
+    await seedSubmission({ status: 'MAYBE', refund: 'none' }, maybe)
+
+    expect((await Promise.all([queue(), queue()])).sort()).toEqual([false, true])
+    expect(await allRequests()).toHaveLength(1)
+  })
+
+  it('adds nothing once the order moved on or was asked something new', async () => {
+    await seedSubmission({ status: 'APPROVED', refund: 'none' }, { ...maybe, id: 'approved' })
+    await seedSubmission({ status: 'MAYBE', refund: 'refunded' }, { ...maybe, id: 'refunded' })
+    await seedSubmission({ status: 'MAYBE', refund: 'none' }, maybe)
+
+    expect(await queue('approved')).toBe(false)
+    expect(await queue('refunded')).toBe(false)
+    expect(await queue('order', at)).toBe(false)
+    expect(await queue('order', new Date(openedAt.getTime() - 1000))).toBe(false)
+    expect(await allRequests()).toEqual([])
+  })
+
+  it.each([
+    ['an open refund request from before the question', { status: 'NEEDS_INFO' }],
+    ['a decided refund request since the question', { createdAt: at }],
+  ] as const)('adds nothing beside %s', async (_name, change) => {
+    await seedSubmission({ status: 'MAYBE', refund: 'none' }, maybe)
+    await earlierRequest(change)
+
+    expect(await queue()).toBe(false)
+  })
+
+  it('ignores older decisions, other kinds and other orders', async () => {
+    await seedSubmission({ status: 'MAYBE', refund: 'none' }, maybe)
+    await seedSubmission({ status: 'MAYBE', refund: 'none' }, { id: 'other' })
+    await earlierRequest({})
+    await earlierRequest({ kind: 'DATES', status: 'PENDING' })
+    await earlierRequest({ submissionId: 'other', status: 'PENDING' })
+
+    expect(await queue()).toBe(true)
   })
 })
 

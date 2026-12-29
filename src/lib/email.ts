@@ -198,7 +198,7 @@ export function maybeThreadReference(submissionId: string): string {
   return `<maybe-${submissionId}@onlinedoctornote.com>`
 }
 
-function maybeEmailSubject(reason: string | null): string {
+export function maybeEmailSubject(reason: string | null): string {
   return reason === MORE_INFO_NEEDED_REASON
     ? "More information needed for your doctor's note request"
     : "Update on your doctor's note request"
@@ -226,6 +226,34 @@ export async function sendMaybeReminderEmail({
     headers: { 'In-Reply-To': thread, References: thread },
     html: await render(MaybeReminderEmail({ patientName, text })),
   }))
+}
+
+export async function sendInMaybeThread({
+  to,
+  subject,
+  submissionId,
+  text,
+  idempotencyKey,
+}: {
+  to: string
+  subject: string
+  submissionId: string
+  text: string
+  idempotencyKey: string
+}) {
+  const thread = maybeThreadReference(submissionId)
+  return sendEmail(
+    'email in the Maybe thread',
+    () => ({
+      from: env.RESEND_FROM_EMAIL,
+      replyTo: TEAM_INBOX,
+      to,
+      subject,
+      headers: { 'In-Reply-To': thread, References: thread },
+      text,
+    }),
+    { idempotencyKey }
+  )
 }
 
 export async function sendMaybeEmail({

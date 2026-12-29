@@ -11,12 +11,17 @@ vi.mock('resend', () => ({
 import { seedSubmission } from '@/db/__tests__/seed'
 import { setAgentPause } from '@/db/email-agent-pause'
 import { remindersSince } from '@/db/patient-reminders'
-import { addCaseMessage, listCaseMessages } from '@/db/support-cases'
-import { openSupportCase, transitionCase } from '@/db/support-case-lifecycle'
+import {
+  addCaseMessage,
+  findSupportCase,
+  listCaseMessages,
+  listChangeRequests,
+} from '@/db/support-cases'
+import { decideChangeRequest, openSupportCase, transitionCase } from '@/db/support-case-lifecycle'
 import { finishClaimedEmail, claimPendingEmails, storeSupportEmail } from '@/db/support-email'
 import type { Submission } from '@/db/types'
 import { AGENT_SENDER } from '@/lib/email-agent/senders'
-import type { MailDeps } from '@/lib/email-agent/gmail/send'
+import { mailCaseDraft, mailTeamReply, type MailDeps } from '@/lib/email-agent/gmail/send'
 import type { GmailClient } from '@/lib/gmail'
 import { logger } from '@/lib/logger'
 import { MAYBE_REASONS } from '@/lib/maybe-reasons'
@@ -168,7 +173,7 @@ describe('sendDueReminders', () => {
   it('reminds nobody about a question asked before the release', async () => {
     await seedMaybe({ maybeEmailSentAt: hours(-25) })
 
-    expect(await runAt(3)).toEqual({ sent: 0, failed: 0 })
+    expect(await runAt(3)).toMatchObject({ sent: 0, failed: 0 })
   })
 
   it('reminds about every Maybe that asks the patient something, except Suicide', async () => {
@@ -212,13 +217,13 @@ describe('sendDueReminders', () => {
 
     const logged = vi.spyOn(logger, 'error').mockImplementation(() => {})
 
-    expect(await runAt(3)).toEqual({ sent: 0, failed: 1 })
+    expect(await runAt(3)).toMatchObject({ sent: 0, failed: 1 })
     expect(logged).toHaveBeenCalledExactlyOnceWith(
       'Reminder 1 for order was not sent:',
       expect.any(Error)
     )
-    expect(await runAt(4)).toEqual({ sent: 0, failed: 0 })
-    expect(await runAt(24)).toEqual({ sent: 1, failed: 0 })
+    expect(await runAt(4)).toMatchObject({ sent: 0, failed: 0 })
+    expect(await runAt(24)).toMatchObject({ sent: 1, failed: 0 })
   })
 
   it('holds support case reminders while the agent is paused or Gmail sending is off', async () => {
@@ -228,5 +233,126 @@ describe('sendDueReminders', () => {
     await runAt(3)
 
     expect(gmailSend).not.toHaveBeenCalled()
+  })
+})
+
+describe('a Maybe still unanswered after the last reminder', () => {
+  beforeEach(async () => {
+    vi.clearAllMocks()
+    mockSend.mockResolvedValue({ data: { id: 'email_1' }, error: null })
+    await remindersSince(hours(-24))
+  })
+
+  async function remindedThreeTimes(overrides: Partial<Submission> = {}) {
+    await seedMaybe(overrides)
+    for (const hour of [3, 24, 72]) await runAt(hour)
+    mockSend.mockClear()
+  }
+
+  it('goes on the refund list once, 2 days later, and tells the patient nothing', async () => {
+    await remindedThreeTimes({ email: 'John@Example.com' })
+
+    expect(await runAt(119.9)).toMatchObject({ refundsToDecide: 0 })
+    const runs = await Promise.all([runAt(120), runAt(120)])
+    expect(runs.map((run) => run.refundsToDecide).sort()).toEqual([0, 1])
+    expect(await runAt(121)).toMatchObject({ refundsToDecide: 0 })
+
+    const [request, ...others] = await listChangeRequests('PENDING')
+    expect(others).toEqual([])
+    expect(request).toMatchObject({
+      kind: 'REFUND',
+      submissionId: 'order',
+      proposed: { reason: 'no_reply' },
+    })
+    expect(await findSupportCase(request.caseId)).toMatchObject({
+      channel: 'EMAIL',
+      status: 'WAITING_DOCTOR',
+      patientEmail: 'john@example.com',
+      submissionId: 'order',
+    })
+    expect(mockSend).not.toHaveBeenCalled()
+
+    await decideChangeRequest('decline', request.id, { at: hours(122), decidedBy: 'jason' })
+    expect(await runAt(123)).toMatchObject({ refundsToDecide: 0 })
+  })
+
+  it('stays off the list when the patient wrote after the last reminder', async () => {
+    await remindedThreeTimes()
+    await email('late', hours(119))
+
+    expect(await runAt(120)).toMatchObject({ refundsToDecide: 0 })
+  })
+
+  it('uses the open email case that a later reply would land on', async () => {
+    const caseId = await seedWaitingCase()
+    await remindedThreeTimes()
+    await runAt(120)
+
+    expect(await listChangeRequests('PENDING')).toMatchObject([{ caseId, submissionId: 'order' }])
+  })
+
+  async function listed() {
+    await remindedThreeTimes()
+    await runAt(120)
+    const [request] = await listChangeRequests('PENDING')
+    return request
+  }
+
+  it('emails Jason’s decision in the Maybe thread, and keeps it to retry when that fails', async () => {
+    const { id, caseId } = await listed()
+    const at = hours(121)
+    await decideChangeRequest(
+      'approve',
+      id,
+      { at, decidedBy: 'jason' },
+      { subject: 'Re: Update', body: 'We refunded you.', templateId: 'decision_refund_issued' }
+    )
+    const draft = {
+      at,
+      draftedAt: at,
+      from: AGENT_SENDER,
+      body: 'We refunded you.',
+      sentBy: 'jason',
+      tag: null,
+      step: null,
+    }
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    expect(await mailCaseDraft(caseId, { ...draft, draftedAt: hours(1) })).toMatchObject({
+      ok: false,
+    })
+    expect(mockSend).not.toHaveBeenCalled()
+
+    mockSend.mockRejectedValueOnce(new Error('timeout'))
+    expect(await mailCaseDraft(caseId, draft)).toMatchObject({ ok: false })
+    expect(await findSupportCase(caseId)).toMatchObject({ draftBody: 'We refunded you.' })
+
+    expect(await mailCaseDraft(caseId, draft)).toEqual({ ok: true })
+    expect(mockSend).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        to: 'john@example.com',
+        subject: "Re: Update on your doctor's note request",
+        headers: {
+          'In-Reply-To': '<maybe-order@onlinedoctornote.com>',
+          References: '<maybe-order@onlinedoctornote.com>',
+        },
+        text: 'We refunded you.',
+      }),
+      { idempotencyKey: `draft:${caseId}:${at.toISOString()}` }
+    )
+    expect(await listCaseMessages(caseId)).toMatchObject([{ body: 'We refunded you.' }])
+  })
+
+  it('emails a reply Jason writes on the case', async () => {
+    const { caseId } = await listed()
+
+    const reply = { at: hours(121), from: 'Jason', subject: 'Re: ', body: 'Are you there?' }
+    expect(await mailTeamReply(caseId, { ...reply, writtenBy: 'jason' })).toEqual({ ok: true })
+
+    expect(mockSend).toHaveBeenCalledTimes(1)
+    expect(mockSend.mock.calls[0][0].text).toContain('Are you there?')
+    expect(await listCaseMessages(caseId)).toMatchObject([
+      { subject: "Re: Update on your doctor's note request" },
+    ])
   })
 })

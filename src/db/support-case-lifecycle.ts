@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import { db, type Db } from './pool'
-import { and, array, sql, type Sql } from './sql'
+import { and, array, or, sql, type Sql } from './sql'
 import { insert, select, selectAll, set, type Patch } from './table'
 import { addAgentReplyFlag } from './agent-reply-flags'
 import { changeRequests, replacedDrafts, supportCases } from './tables'
@@ -12,8 +12,10 @@ import {
 } from './support-cases'
 import {
   CHANGE_REQUEST_STATUS,
+  NO_REPLY_REFUND,
   SUPPORT_CASE_STATUS,
   SUPPORT_MESSAGE_DIRECTION,
+  SubmissionStatus,
   type ChangeRequest,
   type ChangeRequestKind,
   type ChangeRequestStatus,
@@ -544,26 +546,68 @@ type HandOff = Stamped & {
   readonly step: 'takeOver' | 'awaitDoctor'
 }
 
-async function handToJason(found: SupportCase, input: HandOff, tx: Db): Promise<SupportCase> {
+function handToJason(found: SupportCase, input: HandOff, tx: Db): Promise<SupportCase> {
+  const review: NewChangeRequest = {
+    kind: 'REVIEW',
+    submissionId: found.submissionId,
+    proposed: {},
+    summary: summaryOf(input.summary),
+    reason: input.reason,
+  }
+  return giveJason(found, review, input, tx)
+}
+
+async function giveJason(
+  found: SupportCase,
+  wanted: NewChangeRequest,
+  input: Pick<HandOff, 'at' | 'step'>,
+  tx: Db
+): Promise<SupportCase> {
   const open =
     found.status === SUPPORT_CASE_STATUS.CLOSED ? await reopenClosed(found, input.at, tx) : found
-  await saveRequest(
-    open.id,
-    {
-      kind: 'REVIEW',
-      submissionId: open.submissionId,
-      proposed: {},
-      summary: summaryOf(input.summary),
-      reason: input.reason,
-    },
-    input.at,
-    tx,
-    true
-  )
+  await saveRequest(open.id, wanted, input.at, tx, true)
   if (open.status === SUPPORT_CASE_STATUS.NEEDS_HUMAN) return open
   const moved = await transitionCase(input.step, open.id, { at: input.at }, tx)
   if (!moved.ok) throw new Error(`Support case ${open.id} could not be handed to Jason`)
   return moved.value
+}
+
+export async function queueNoReplyRefund(
+  target: TurnTarget,
+  { submissionId, askedAt, at }: Stamped & { submissionId: string; askedAt: Date }
+): Promise<boolean> {
+  return db.transaction(async (tx) => {
+    const order = await tx.one(
+      sql`SELECT id FROM submissions WHERE ${and(
+        sql`id = ${submissionId}`,
+        sql`status = ${SubmissionStatus.MAYBE}`,
+        sql`stripe_refund_id IS NULL`,
+        sql`maybe_email_sent_at = ${askedAt}`
+      )} FOR UPDATE`
+    )
+    if (!order) return false
+    const already = await tx.rows(
+      sql`SELECT ${select(changeRequests, ['id'])} FROM change_requests WHERE ${and(
+        sql`submission_id = ${submissionId}`,
+        sql`kind = ${'REFUND'}`,
+        or(sql`status = ANY(${array(UNDECIDED_REQUEST_STATUSES)})`, sql`created_at > ${askedAt}`)
+      )}`
+    )
+    if (already.length > 0) return false
+    await giveJason(
+      await lockOrOpen(target, at, tx),
+      {
+        kind: 'REFUND',
+        submissionId,
+        proposed: { reason: NO_REPLY_REFUND },
+        summary: 'Refund: no reply to our question after 3 reminders',
+        reason: 'no reply to our question after 3 reminders',
+      },
+      { at, step: 'awaitDoctor' },
+      tx
+    )
+    return true
+  })
 }
 
 export async function recordHandOff(

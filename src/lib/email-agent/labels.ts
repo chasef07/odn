@@ -1,4 +1,4 @@
-import type { ChangeRequestKind, SupportCaseStatus } from '@/db/types'
+import { NO_REPLY_REFUND, type ChangeRequestKind, type SupportCaseStatus } from '@/db/types'
 import type { SmsSupportStatus } from '@/lib/sms-support-types'
 import type { IntentTag } from './classify'
 import type { RefundReason } from './extract-request'
@@ -135,6 +135,7 @@ export const REFUND_REASON_LABELS: Record<RefundReason, string> = {
 }
 
 export function refundReasonLabel(reason: unknown): string {
+  if (reason === NO_REPLY_REFUND) return 'No reply to our question after 3 reminders'
   return typeof reason === 'string' && Object.hasOwn(REFUND_REASON_LABELS, reason)
     ? REFUND_REASON_LABELS[reason as RefundReason]
     : 'no reason given'
