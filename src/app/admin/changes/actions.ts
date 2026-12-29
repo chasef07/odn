@@ -216,7 +216,7 @@ export const resolveIssue = adminAction(
 
     const declineBody =
       parsed.data === 'deny' && !usesStandardDeny
-        ? written?.data || defaultDeclineText(request.kind)
+        ? written?.data || defaultDeclineText(request.kind, order)
         : ''
     const reply =
       usesStandardDeny || usesStandardMaybe
@@ -226,7 +226,7 @@ export const resolveIssue = adminAction(
             parsed.data,
             parsed.data === 'deny' ? declineBody : (written?.data ?? ''),
             effect.refunded,
-            order !== null
+            order
           )
     const at = now()
     const decided = await decideChangeRequest(

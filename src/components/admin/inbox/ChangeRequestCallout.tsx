@@ -156,7 +156,7 @@ export function ChangeRequestCallout({
             canAskForInfo={request.status === 'PENDING'}
             canMarkHandled={canMarkHandled}
             askText={askForInfo(request.kind, request.proposed)}
-            declineText={defaultDeclineText(request.kind)}
+            declineText={defaultDeclineText(request.kind, note)}
             nextHref={nextHref}
           />
         )}
