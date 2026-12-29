@@ -26,6 +26,13 @@ import { REMINDED_MAYBE_REASONS } from '@/lib/maybe-reasons'
 
 const HOUR_MS = 60 * 60 * 1000
 
+type Reminder = {
+  readonly step: number
+  readonly afterMs: number
+  readonly text: string
+  readonly caseText?: string
+}
+
 export const REMINDERS = [
   {
     step: 1,
@@ -41,14 +48,13 @@ export const REMINDERS = [
     step: 3,
     afterMs: 72 * HOUR_MS,
     text: 'We are following up once more regarding your pending request. Please let us know how you would like to proceed. If we do not receive a response, we will issue a refund.',
+    caseText:
+      'We are following up once more regarding your pending request. Please let us know how you would like to proceed.',
   },
-] as const
+] as const satisfies readonly Reminder[]
 
-type Reminder = (typeof REMINDERS)[number]
-
-const CASE_REMINDERS = REMINDERS.slice(0, 2)
 const TOO_LATE_MS = 7 * 24 * HOUR_MS
-export const REFUND_LIST_AFTER_MS = 48 * HOUR_MS
+export const REFUND_LIST_AFTER_MS = 24 * HOUR_MS
 const MIN_GAP_MS = 12 * HOUR_MS
 const SEND_BATCH = 10
 
@@ -57,7 +63,6 @@ export type ReminderSummary = { sent: number; failed: number; refundsToDecide: n
 type Question = {
   id: string
   askedAt: Date
-  reminders: readonly Reminder[]
   readAgain: () => Promise<{
     asked: AskedPatient
     send: (reminder: Reminder) => Promise<void>
@@ -129,7 +134,7 @@ function askedAbout(order: MaybeQuestion, askedAt: Date): AskedPatient {
 async function remind(question: Question, now: () => Date): Promise<boolean | null> {
   const at = now()
   const elapsed = at.getTime() - question.askedAt.getTime()
-  const reminder = question.reminders.findLast(({ afterMs }) => elapsed >= afterMs)
+  const reminder: Reminder | undefined = REMINDERS.findLast(({ afterMs }) => elapsed >= afterMs)
   if (!reminder) return null
   const earlier = await listReminders(question.id, question.askedAt)
   const alreadyDone = earlier.some(
@@ -158,7 +163,6 @@ function maybeQuestion(found: MaybeQuestion): Question[] {
     {
       id: found.id,
       askedAt,
-      reminders: REMINDERS,
       async readAgain() {
         const [order] = await findMaybeQuestions(REMINDED_MAYBE_REASONS, {
           from: askedAt,
@@ -187,7 +191,6 @@ function caseQuestion({ id, askedAt }: CaseQuestion, mail: MailDeps): Question {
   return {
     id,
     askedAt,
-    reminders: CASE_REMINDERS,
     async readAgain() {
       const [[found], thread] = await Promise.all([
         findCaseQuestions({ from: askedAt, to: askedAt, id }),
@@ -205,8 +208,8 @@ function caseQuestion({ id, askedAt }: CaseQuestion, mail: MailDeps): Question {
           gmailThreadId: thread.gmailThreadId,
           threadReference: null,
         },
-        send: ({ step, text }) =>
-          mailCaseReminder(mail, id, `reminder:${id}:${askedAt.toISOString()}:${step}`, text),
+        send: ({ step, text, caseText = text }) =>
+          mailCaseReminder(mail, id, `reminder:${id}:${askedAt.toISOString()}:${step}`, caseText),
       }
     },
   }

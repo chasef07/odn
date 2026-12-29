@@ -132,10 +132,12 @@ describe('sendDueReminders', () => {
     expect(gmailSend).not.toHaveBeenCalled()
   })
 
-  it('sends a waiting support case the first two reminders in its Gmail thread', async () => {
+  it('sends a waiting support case all three reminders in its Gmail thread, with no word of a refund', async () => {
     const caseId = await seedWaitingCase()
 
-    for (const hour of [3, 3.1, 24, 25, 72, 73]) await runAt(hour)
+    for (const hour of [3, 3.1, 24, 25, 72, 73, 96, 120]) {
+      expect(await runAt(hour)).toMatchObject({ refundsToDecide: 0 })
+    }
 
     expect(gmailSend.mock.calls.map(([sent]) => sent)).toMatchObject([
       {
@@ -145,16 +147,24 @@ describe('sendDueReminders', () => {
         inReplyTo: '<first@example.com>',
       },
       { threadId: 'thread_1' },
+      { threadId: 'thread_1' },
     ])
+    const texts = [
+      TEXTS[0],
+      TEXTS[1],
+      'We are following up once more regarding your pending request. Please let us know how you would like to proceed.',
+    ]
     gmailSend.mock.calls.forEach(([sent], index) => {
       expect(sent.body).toMatch(/^Hello,\n\n/)
-      expect(sent.body).toContain(`${TEXTS[index]}\n\nThank you,`)
+      expect(sent.body).toContain(`${texts[index]}\n\nThank you,`)
     })
     expect((await listCaseMessages(caseId)).map(({ templateId }) => templateId)).toEqual([
       null,
       'patient_reminder',
       'patient_reminder',
+      'patient_reminder',
     ])
+    expect(await listChangeRequests('PENDING')).toEqual([])
     expect(mockSend).not.toHaveBeenCalled()
   })
 
@@ -249,13 +259,13 @@ describe('a Maybe still unanswered after the last reminder', () => {
     mockSend.mockClear()
   }
 
-  it('goes on the refund list once, 2 days later, and tells the patient nothing', async () => {
+  it('goes on the refund list once, 1 day later, and tells the patient nothing', async () => {
     await remindedThreeTimes({ email: 'John@Example.com' })
 
-    expect(await runAt(119.9)).toMatchObject({ refundsToDecide: 0 })
-    const runs = await Promise.all([runAt(120), runAt(120)])
+    expect(await runAt(95.9)).toMatchObject({ refundsToDecide: 0 })
+    const runs = await Promise.all([runAt(96), runAt(96)])
     expect(runs.map((run) => run.refundsToDecide).sort()).toEqual([0, 1])
-    expect(await runAt(121)).toMatchObject({ refundsToDecide: 0 })
+    expect(await runAt(97)).toMatchObject({ refundsToDecide: 0 })
 
     const [request, ...others] = await listChangeRequests('PENDING')
     expect(others).toEqual([])
@@ -278,9 +288,9 @@ describe('a Maybe still unanswered after the last reminder', () => {
 
   it('stays off the list when the patient wrote after the last reminder', async () => {
     await remindedThreeTimes()
-    await email('late', hours(119))
+    await email('late', hours(95))
 
-    expect(await runAt(120)).toMatchObject({ refundsToDecide: 0 })
+    expect(await runAt(96)).toMatchObject({ refundsToDecide: 0 })
   })
 
   it('uses the open email case that a later reply would land on', async () => {

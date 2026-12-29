@@ -144,9 +144,9 @@ wrote or decided>`. A key already `SENT` or still `SENDING` is
 
 7. **Remind patients who have not answered** (`sendDueReminders` in
    `src/lib/patient-reminders.ts`), 3 hours, 24 hours and 3 days after our question.
-   - **Who.** Maybe orders whose reason asks the patient something get all three.
-     Email cases in `WAITING_PATIENT` get the first two; the third promises a refund.
-     A patient on the Suicide Maybe never gets one.
+   - **Who.** Maybe orders whose reason asks the patient something, and email cases in
+     `WAITING_PATIENT`, get all three. The third promises a Maybe patient a refund; a case
+     never goes on the refund list, so its third leaves that sentence out. A patient on the Suicide Maybe never gets one.
    - **Stops** when the patient writes (email or text), or when the order or case
      moves on. This is read again right before each send.
    - **Never twice.** Each send first claims its row in `patient_reminders`. A send
@@ -155,7 +155,7 @@ wrote or decided>`. A key already `SENT` or still `SENDING` is
    - **Only new questions.** The first poll after the release stamps
      `patient_reminder_start`; questions asked before it are never reminded.
    - Case reminders wait while the agent is off or paused. Maybe reminders do not.
-   - **Still no reply 2 days after the third Maybe reminder** (`REFUND_LIST_AFTER_MS`):
+   - **Still no reply 1 day after the third Maybe reminder** (`REFUND_LIST_AFTER_MS`):
      the order goes on Jason's refund list as a normal refund request, once per question,
      with the reason "No reply to our question". The patient is told
      nothing and nothing is refunded until Jason decides. The order stays a Maybe.
