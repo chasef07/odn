@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Submission } from '@/db/types'
+import { instantOf } from '@/lib/dates'
 
 const mocks = vi.hoisted(() => ({
   findSubmissionById: vi.fn(),
@@ -10,6 +11,9 @@ const mocks = vi.hoisted(() => ({
   generateDoctorNotePDF: vi.fn(async () => Buffer.from('pdf')),
   generatePDFFilename: vi.fn(() => 'doctors-note-test.pdf'),
   sendApprovalEmail: vi.fn(),
+  findFirstIssueDate: vi.fn(),
+  generateAmazonFormPDF: vi.fn(async () => Buffer.from('form')),
+  sendAmazonFormEmail: vi.fn(),
 }))
 
 vi.mock('@/db/submissions', () => ({
@@ -18,6 +22,12 @@ vi.mock('@/db/submissions', () => ({
 }))
 vi.mock('@/db/email-agent', () => ({
   findActiveNoteVerification: mocks.findActiveNoteVerification,
+}))
+vi.mock('@/db/note-verifications', () => ({ findFirstIssueDate: mocks.findFirstIssueDate }))
+vi.mock('@/lib/email', () => ({ sendAmazonFormEmail: mocks.sendAmazonFormEmail }))
+vi.mock('@/lib/pdf/amazon-form', () => ({
+  generateAmazonFormPDF: mocks.generateAmazonFormPDF,
+  generateAmazonFormFilename: () => 'amazon-form.pdf',
 }))
 vi.mock('@/lib/note-verification', () => ({ getVerificationUrl: mocks.getVerificationUrl }))
 vi.mock('@/lib/qr-code', () => ({ generateQrCodeDataUrl: mocks.generateQrCodeDataUrl }))
@@ -86,6 +96,35 @@ describe('resendNote', () => {
       pdfFilename: 'doctors-note-test.pdf',
     })
     expect(mocks.recordApprovalEmailSent).toHaveBeenCalledWith('sub_1', expect.any(Date))
+  })
+
+  it('sends the Amazon form again, unchanged, only when the order got one', async () => {
+    const reviewedAt = new Date('2026-12-03T15:00:00.000Z')
+    const visitDate = new Date('2026-11-30T00:00:00.000Z')
+    mocks.findFirstIssueDate.mockResolvedValue(visitDate)
+    const sent = submission({
+      amazonFormRequested: true,
+      amazonFormCondition: 'acute illness',
+      reviewedAt,
+    })
+    mocks.findSubmissionById.mockResolvedValue(sent)
+    await resendNote(INPUT, MAILER)
+    expect(mocks.generateAmazonFormPDF).toHaveBeenCalledWith({
+      submission: sent,
+      condition: 'acute illness',
+      visitDate,
+      signedAt: instantOf(reviewedAt),
+    })
+    expect(mocks.sendAmazonFormEmail).toHaveBeenCalledExactlyOnceWith({
+      to: 'pat.example@example.com',
+      pdfBuffer: Buffer.from('form'),
+      pdfFilename: 'amazon-form.pdf',
+    })
+
+    mocks.findSubmissionById.mockResolvedValue(submission({ amazonFormRequested: true }))
+    await resendNote(INPUT, MAILER)
+    expect(mocks.sendApprovalEmail).toHaveBeenCalledTimes(2)
+    expect(mocks.sendAmazonFormEmail).toHaveBeenCalledOnce()
   })
 
   it('keeps the approval diagnosis and restrictions', async () => {

@@ -16,7 +16,7 @@ const fill = (condition: string, patientFirstName = 'Testy') =>
       lastDayOff: day('2026-12-31'),
     },
     condition,
-    evaluationDate: day('2026-12-29'),
+    visitDate: day('2026-12-29'),
     signedAt: instantOf(new Date('2026-12-30T03:00:00.000Z')),
   })
 

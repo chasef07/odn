@@ -20,6 +20,7 @@ const {
   mockNormalizeMedicalRecordNumber,
   mockParseIssueDateInput,
   mockRevokeNoteVerificationById,
+  mockFindFirstIssueDate,
   mockRevokeOtherNoteVerificationsForSubmission,
   mockRevokeNoteVerificationForSubmission,
   mockGetSession,
@@ -48,6 +49,7 @@ const {
   ),
   mockParseIssueDateInput: vi.fn(),
   mockRevokeNoteVerificationById: vi.fn(),
+  mockFindFirstIssueDate: vi.fn(),
   mockRevokeOtherNoteVerificationsForSubmission: vi.fn(),
   mockRevokeNoteVerificationForSubmission: vi.fn(),
   mockGetSession: vi.fn(),
@@ -100,6 +102,7 @@ vi.mock('@/lib/note-verification', () => ({
 
 vi.mock('@/db/note-verifications', () => ({
   revokeNoteVerificationById: mockRevokeNoteVerificationById,
+  findFirstIssueDate: mockFindFirstIssueDate,
   revokeOtherNoteVerificationsForSubmission: mockRevokeOtherNoteVerificationsForSubmission,
   revokeNoteVerificationForSubmission: mockRevokeNoteVerificationForSubmission,
 }))
@@ -147,6 +150,7 @@ const mockVerificationRecord = {
   id: 'verification_123',
   medicalRecordNumber: 'A7B3C9D2',
   verificationSlug: 'v_testslug',
+  createdAt: new Date(Date.UTC(2026, 3, 6, 15)),
 }
 const mockVerificationPdfInfo = {
   medicalRecordNumber: 'A7B3C9D2',
@@ -624,6 +628,7 @@ describe('reApproveSubmission - Re-approve already approved submission', () => {
       mockGenerateDoctorNotePDF.mockResolvedValue(mockPDFBuffer)
       mockGeneratePDFFilename.mockReturnValue(mockPDFFilename)
       mockGenerateAmazonFormPDF.mockResolvedValue(Buffer.from('form'))
+      mockFindFirstIssueDate.mockResolvedValue(new Date(Date.UTC(2024, 0, 15)))
       mockSendApprovalEmail.mockResolvedValue({ success: true })
       mockSendAmazonFormEmail.mockResolvedValue({ success: true })
     })
@@ -639,7 +644,7 @@ describe('reApproveSubmission - Re-approve already approved submission', () => {
         expect.objectContaining({
           submission: amazonOrder,
           condition: 'acute illness',
-          evaluationDate: new Date(Date.UTC(2024, 0, 20)),
+          visitDate: new Date(Date.UTC(2024, 0, 15)),
         })
       )
       expect(mockSendApprovalEmail).toHaveBeenCalledOnce()
@@ -659,6 +664,10 @@ describe('reApproveSubmission - Re-approve already approved submission', () => {
       })
 
       expectNoSubmissionUpdates()
+      expect(mockRevokeNoteVerificationById).toHaveBeenCalledWith(
+        mockVerificationRecord.id,
+        mockVerificationRecord.createdAt
+      )
       expect(mockSendApprovalEmail).not.toHaveBeenCalled()
     })
 

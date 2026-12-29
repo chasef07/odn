@@ -43,6 +43,7 @@ import {
   recordMaybeEmailSent,
 } from '@/db/submissions'
 import {
+  findFirstIssueDate,
   revokeNoteVerificationById,
   revokeNoteVerificationForSubmission,
   revokeOtherNoteVerificationsForSubmission,
@@ -454,12 +455,12 @@ export async function issueSubmissionApproval(
       amazonFormPdf = await generateAmazonFormPDF({
         submission,
         condition: amazonFormCondition,
-        evaluationDate: issueDate,
+        visitDate: await findFirstIssueDate(submission.id),
         signedAt: instantOf(approval.at),
       })
     }
   } catch (pdfError) {
-    await revokeNoteVerificationById(noteVerification.id)
+    await revokeNoteVerificationById(noteVerification.id, noteVerification.createdAt)
     logger.error('PDF generation failed:', pdfError)
     return {
       success: false,
@@ -469,7 +470,7 @@ export async function issueSubmissionApproval(
 
   const approved = await transition(allowed, { ...approval, amazonFormCondition })
   if (!approved.ok) {
-    await revokeNoteVerificationById(noteVerification.id, approval.at)
+    await revokeNoteVerificationById(noteVerification.id, noteVerification.createdAt)
     return refused(reapproving ? 're-approve' : 'approve', approved.refusal)
   }
   await revokeOtherNoteVerificationsForSubmission(submission.id, noteVerification.id, approval.at)

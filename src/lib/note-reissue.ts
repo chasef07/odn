@@ -1,4 +1,5 @@
 import {
+  findFirstIssueDate,
   revokeNoteVerificationById,
   revokeOtherNoteVerificationsForSubmission,
 } from '@/db/note-verifications'
@@ -187,7 +188,7 @@ export async function reissueApprovedNote(
       amazonFormPdf = await generateAmazonFormPDF({
         submission: nextSubmission,
         condition: amazonFormCondition,
-        evaluationDate: issueDate,
+        visitDate: await findFirstIssueDate(submissionId),
         signedAt: at,
       })
     }

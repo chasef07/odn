@@ -102,6 +102,18 @@ export async function findNoteVerificationByMedicalRecordNumber(
   return row && nestSubmissionState(row)
 }
 
+export async function findFirstIssueDate(submissionId: string): Promise<Date> {
+  const first = await db.one(
+    sql`SELECT ${select(noteVerifications, ['issueDate'])} FROM note_verifications
+    WHERE submission_id = ${submissionId}
+      AND revoked_at IS DISTINCT FROM created_at
+    ORDER BY created_at
+    LIMIT 1`
+  )
+  if (!first) throw new Error('The order has no issued note')
+  return first.issueDate
+}
+
 function revoke(revokedAt: Date) {
   return set(noteVerifications, { status: NoteVerificationStatus.REVOKED, revokedAt })
 }

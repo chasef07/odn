@@ -22,11 +22,10 @@ const PROVIDER = {
 }
 
 const TEXT_SIZE = 10
-const SMALLEST_TEXT_SIZE = 7
+const SMALL_TEXT_SIZE = 9
+const NAME_WIDTH = 152
 const WIDE_DATE = { step: 29.72, blank: 25, size: 10 }
 const NARROW_DATE = { step: 24.72, blank: 20, size: 8.5 }
-
-type Line = { x: number; y: number; width: number }
 
 export type AmazonFormAnswers = {
   submission: Pick<
@@ -34,7 +33,7 @@ export type AmazonFormAnswers = {
     'patientFirstName' | 'patientLastName' | 'patientDateOfBirth' | 'firstDayOff' | 'lastDayOff'
   >
   condition: string
-  evaluationDate: Date
+  visitDate: Date
   signedAt: Instant
 }
 
@@ -51,10 +50,9 @@ function printable(font: PDFFont, text: string): string {
     .join('')
 }
 
-function wrap(font: PDFFont, text: string, size: number, lines: Line[]): string[] | null {
+function wrap(font: PDFFont, label: string, text: string, size: number, widths: number[]) {
   const words = text.split(' ')
-  const wrapped: string[] = []
-  for (const { width } of lines) {
+  const lines = widths.map((width) => {
     let line = ''
     while (words.length > 0) {
       const next = line ? `${line} ${words[0]}` : words[0]
@@ -62,29 +60,20 @@ function wrap(font: PDFFont, text: string, size: number, lines: Line[]): string[
       line = next
       words.shift()
     }
-    wrapped.push(line)
+    return line
+  })
+  if (words.length > 0) {
+    throw new Error(`${label} is too long for the Amazon form. Shorten it and try again`)
   }
-  return words.length === 0 ? wrapped : null
+  return lines
 }
 
 function writer(page: PDFPage, font: PDFFont) {
   const fromTop = (y: number) => page.getHeight() - y
 
   return {
-    text(label: string, value: string, ...layouts: Line[][]) {
-      const text = printable(font, value)
-      for (const lines of layouts) {
-        const smallest = lines === layouts.at(-1) ? SMALLEST_TEXT_SIZE : TEXT_SIZE - 1
-        for (let size = TEXT_SIZE; size >= smallest; size -= 0.5) {
-          const wrapped = wrap(font, text, size, lines)
-          if (!wrapped) continue
-          wrapped.forEach((line, index) => {
-            page.drawText(line, { x: lines[index].x, y: fromTop(lines[index].y), size, font })
-          })
-          return
-        }
-      }
-      throw new Error(`${label} is too long for the Amazon form. Shorten it and try again`)
+    text(value: string, x: number, y: number, size = TEXT_SIZE) {
+      page.drawText(value, { x, y: fromTop(y), size, font })
     },
     date(day: DateOnly, x: number, y: number, blanks: typeof WIDE_DATE) {
       const [year, month, date] = day.split('-')
@@ -104,10 +93,6 @@ function writer(page: PDFPage, font: PDFFont) {
   }
 }
 
-export function amazonReturnDay(lastDayOff: Date): DateOnly {
-  return addDays(dateOnlyFromUtcDate(lastDayOff), 1)
-}
-
 export function generateAmazonFormFilename(submissionId: string): string {
   return `amazon-health-care-provider-form-${formatReferenceId(submissionId)}.pdf`
 }
@@ -115,7 +100,7 @@ export function generateAmazonFormFilename(submissionId: string): string {
 export async function generateAmazonFormPDF({
   submission,
   condition,
-  evaluationDate,
+  visitDate,
   signedAt,
 }: AmazonFormAnswers): Promise<Buffer> {
   const assets = join(process.cwd(), 'src', 'lib', 'pdf', 'assets')
@@ -133,56 +118,51 @@ export async function generateAmazonFormPDF({
   const back = writer(second, font)
 
   const leaveStart = dateOnlyFromUtcDate(submission.firstDayOff)
-  const returnDay = amazonReturnDay(submission.lastDayOff)
-  const visit = dateOnlyFromUtcDate(evaluationDate)
+  const returnDay = addDays(dateOnlyFromUtcDate(submission.lastDayOff), 1)
+  const visit = dateOnlyFromUtcDate(visitDate)
 
-  front.text(
-    'The patient name',
-    `${submission.patientFirstName} ${submission.patientLastName}`,
-    [{ x: 153, y: 184, width: 152 }],
-    [
-      { x: 153, y: 178, width: 152 },
-      { x: 153, y: 188, width: 152 },
-    ]
-  )
-  const headerDate = (day: DateOnly, x: number, y: number) =>
-    front.text('A date', formatDateOnly(day), [{ x, y, width: 130 }])
-  headerDate(dateOnlyFromUtcDate(submission.patientDateOfBirth), 438, 184)
-  headerDate(leaveStart, 153, 240)
-  headerDate(returnDay, 438, 240)
+  const name = printable(font, `${submission.patientFirstName} ${submission.patientLastName}`)
+  if (font.widthOfTextAtSize(name, TEXT_SIZE) <= NAME_WIDTH) {
+    front.text(name, 153, 184)
+  } else {
+    wrap(font, 'The patient name', name, SMALL_TEXT_SIZE, [NAME_WIDTH, NAME_WIDTH]).forEach(
+      (line, index) => front.text(line, 153, 178 + index * 10, SMALL_TEXT_SIZE)
+    )
+  }
+  front.text(formatDateOnly(dateOnlyFromUtcDate(submission.patientDateOfBirth)), 438, 184)
+  front.text(formatDateOnly(leaveStart), 153, 240)
+  front.text(formatDateOnly(returnDay), 438, 240)
 
   front.check(426, 306)
   front.check(76.8, 561)
-  front.text(
+  const [besideOther, belowOther] = wrap(
+    font,
     'The A2 answer',
-    condition,
-    [{ x: 38, y: 578, width: 536 }],
-    [
-      { x: 162, y: 561, width: 412 },
-      { x: 38, y: 578, width: 536 },
-    ]
+    printable(font, condition),
+    TEXT_SIZE,
+    [412, 536]
   )
+  front.text(besideOther, 162, 561)
+  front.text(belowOther, 38, 578)
   front.check(438.4, 592)
 
   front.date(returnDay, 277, 624.5, WIDE_DATE)
   front.date(visit, 121.74, 641, NARROW_DATE)
   front.date(visit, 261.44, 641, NARROW_DATE)
-  front.text('The next visit', 'N/A', [{ x: 433, y: 641, width: 20 }])
+  front.text('N/A', 433, 641)
   front.check(76.8, 674.5)
   front.date(leaveStart, 170.18, 690.5, WIDE_DATE)
 
   back.check(49.2, 156.3)
   back.date(returnDay, 278.38, 156, WIDE_DATE)
 
-  const certified = (value: string, x: number, y: number, width: number) =>
-    back.text('Section D', value, [{ x, y, width }])
-  certified(PROVIDER.name, 54, 273.5, 186)
-  certified(PROVIDER.practice, 254, 273.5, 142)
-  certified(PROVIDER.phone, 411, 273.5, 150)
-  certified(PROVIDER.address, 54, 310, 186)
-  certified(PROVIDER.hours, 254, 310, 142)
-  certified(PROVIDER.fax, 411, 310, 150)
-  certified(formatDateOnly(todayET(signedAt), 'numeric'), 411, 347, 150)
+  back.text(PROVIDER.name, 54, 273.5)
+  back.text(PROVIDER.practice, 254, 273.5)
+  back.text(PROVIDER.phone, 411, 273.5)
+  back.text(PROVIDER.address, 54, 310, SMALL_TEXT_SIZE)
+  back.text(PROVIDER.hours, 254, 310)
+  back.text(PROVIDER.fax, 411, 310)
+  back.text(formatDateOnly(todayET(signedAt), 'numeric'), 411, 347)
 
   second.drawImage(signature, { x: 150, y: 792 - 370, ...signature.scaleToFit(100, 44) })
   first.drawImage(initials, { x: 547, y: 792 - 728, ...initials.scaleToFit(12, 22) })

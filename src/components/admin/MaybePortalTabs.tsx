@@ -150,7 +150,7 @@ export function MaybePortalTabs({ maybeSubmissions, manualSubmissions }: MaybePo
                     <tr key={submission.id} className="transition-colors hover:bg-gray-50">
                       <td className="px-4 py-4 text-sm font-medium whitespace-nowrap text-gray-900 sm:px-6">
                         {submission.patientFirstName} {submission.patientLastName}
-                        {wantsAmazonForm(submission) && (
+                        {activeTab === 'manual' && wantsAmazonForm(submission) && (
                           <div className="mt-1 text-xs text-gray-500">Amazon form requested</div>
                         )}
                       </td>
