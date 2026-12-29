@@ -157,7 +157,7 @@ wrote or decided>`. A key already `SENT` or still `SENDING` is
    - Case reminders wait while the agent is off or paused. Maybe reminders do not.
    - **Still no reply 2 days after the third Maybe reminder** (`REFUND_LIST_AFTER_MS`):
      the order goes on Jason's refund list as a normal refund request, once per question,
-     with the reason "No reply to our question after 3 reminders". The patient is told
+     with the reason "No reply to our question". The patient is told
      nothing and nothing is refunded until Jason decides. The order stays a Maybe.
      Approving the order takes it off the list.
    - A later reply lands on the same case, next to the refund request. A refund pressed

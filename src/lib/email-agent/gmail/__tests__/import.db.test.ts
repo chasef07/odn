@@ -467,7 +467,12 @@ describe('importPendingEmails', () => {
     expect((await findSupportCase(caseId))?.submissionId).not.toBeNull()
   })
 
-  it('puts a late answer beside the refund request that no reply put on the list', async () => {
+  it.each([
+    ['clear', verdict('maybe_reply')],
+    ['unsure', UNSURE],
+    ['read as a status question', verdict('note_status')],
+    ['read as something else', verdict('other')],
+  ])('puts a late answer that is %s beside the listed refund', async (_name, read) => {
     const { email: from } = PLAYGROUND_PATIENTS.maybe
     const [order] = (await loadPatientSnapshot(from)).orders
     if (!order.maybeEmailSentAt) throw new Error('no Maybe email')
@@ -475,7 +480,8 @@ describe('importPendingEmails', () => {
       { open: { channel: 'EMAIL', patientEmail: from, submissionId: order.id } },
       { submissionId: order.id, askedAt: order.maybeEmailSentAt, at }
     )
-    models.classifyIntent.mockResolvedValueOnce(verdict('maybe_reply'))
+    models.classifyIntent.mockResolvedValueOnce(read)
+    models.addsNothing.mockResolvedValue(0.9)
     models.extractRequest.mockResolvedValueOnce({
       ...NO_DETAILS,
       maybeAnswerSummary: 'Two days is fine',

@@ -14,13 +14,13 @@ import {
   listOpenChangeRequestsForSubmission,
 } from '@/db/support-cases'
 import {
-  NO_REPLY_REFUND,
   type ChangeRequest,
   type ChangeRequestKind,
   type Submission,
   type SupportCase,
 } from '@/db/types'
 import { dateOnlyFromUtcDate } from '@/lib/dates'
+import { isNoReplyRefund } from './decisions'
 import { markCaseThreadRead } from './gmail/send'
 
 export type SubmissionSettlementOutcome = 'approved' | 'denied'
@@ -63,7 +63,7 @@ function noteAnswers(
       return diagnosis !== null && diagnosis === note.approvalDiagnosis?.trim().toLowerCase()
     }
     case 'REFUND':
-      return asked('reason') === NO_REPLY_REFUND
+      return isNoReplyRefund(request)
     case 'FORM':
     case 'REVIEW':
       return false

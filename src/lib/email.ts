@@ -204,42 +204,22 @@ export function maybeEmailSubject(reason: string | null): string {
     : "Update on your doctor's note request"
 }
 
-export async function sendMaybeReminderEmail({
-  to,
-  patientName,
-  reason,
-  submissionId,
-  text,
-}: {
-  to: string
-  patientName: string
-  reason: string | null
-  submissionId: string
-  text: string
-}) {
-  const thread = maybeThreadReference(submissionId)
-  return sendEmail('maybe reminder email', async () => ({
-    from: env.RESEND_FROM_EMAIL,
-    replyTo: TEAM_INBOX,
-    to,
-    subject: `Re: ${maybeEmailSubject(reason)}`,
-    headers: { 'In-Reply-To': thread, References: thread },
-    html: await render(MaybeReminderEmail({ patientName, text })),
-  }))
+export function maybeReplySubject(reason: string | null): string {
+  return `Re: ${maybeEmailSubject(reason)}`
 }
 
 export async function sendInMaybeThread({
   to,
-  subject,
+  reason,
   submissionId,
-  text,
+  body,
   idempotencyKey,
 }: {
   to: string
-  subject: string
+  reason: string | null
   submissionId: string
-  text: string
-  idempotencyKey: string
+  body: { html: string } | { text: string }
+  idempotencyKey?: string
 }) {
   const thread = maybeThreadReference(submissionId)
   return sendEmail(
@@ -248,12 +228,27 @@ export async function sendInMaybeThread({
       from: env.RESEND_FROM_EMAIL,
       replyTo: TEAM_INBOX,
       to,
-      subject,
+      subject: maybeReplySubject(reason),
       headers: { 'In-Reply-To': thread, References: thread },
-      text,
+      ...body,
     }),
-    { idempotencyKey }
+    idempotencyKey ? { idempotencyKey } : undefined
   )
+}
+
+export async function sendMaybeReminderEmail({
+  patientName,
+  text,
+  ...mail
+}: {
+  to: string
+  patientName: string
+  reason: string | null
+  submissionId: string
+  text: string
+}) {
+  const html = await render(MaybeReminderEmail({ patientName, text }))
+  return sendInMaybeThread({ ...mail, body: { html } })
 }
 
 export async function sendMaybeEmail({

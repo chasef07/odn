@@ -1,4 +1,9 @@
-import { SubmissionStatus, type ChangeRequestKind, type Submission } from '@/db/types'
+import {
+  NO_REPLY_REFUND,
+  SubmissionStatus,
+  type ChangeRequestKind,
+  type Submission,
+} from '@/db/types'
 import { TEMPLATES, renderTemplate, wrapEmailBody, type Reply, type TemplateId } from './templates'
 
 export const ISSUE_ACTIONS = ['approve', 'deny', 'askInfo', 'handled', 'refund'] as const
@@ -29,6 +34,17 @@ export function issueKind(kind: ChangeRequestKind): IssueKind {
 export function isNoteIssue(kind: ChangeRequestKind): boolean {
   const issue = issueKind(kind)
   return issue === 'dates' || issue === 'note'
+}
+
+export function isNoReplyRefund(request: { kind: ChangeRequestKind; proposed: unknown }): boolean {
+  const { kind, proposed } = request
+  return (
+    kind === 'REFUND' &&
+    typeof proposed === 'object' &&
+    proposed !== null &&
+    'reason' in proposed &&
+    proposed.reason === NO_REPLY_REFUND
+  )
 }
 
 export function isDoctorDecision(kind: ChangeRequestKind): boolean {

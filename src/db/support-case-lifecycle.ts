@@ -600,8 +600,8 @@ export async function queueNoReplyRefund(
         kind: 'REFUND',
         submissionId,
         proposed: { reason: NO_REPLY_REFUND },
-        summary: 'Refund: no reply to our question after 3 reminders',
-        reason: 'no reply to our question after 3 reminders',
+        summary: 'Refund: no reply to our question',
+        reason: 'no reply to our question',
       },
       { at, step: 'awaitDoctor' },
       tx

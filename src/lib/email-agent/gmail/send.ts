@@ -25,7 +25,7 @@ import {
   type SupportCase,
   type SupportCaseMessage,
 } from '@/db/types'
-import { maybeEmailSubject, sendInMaybeThread } from '@/lib/email'
+import { maybeReplySubject, sendInMaybeThread } from '@/lib/email'
 import { gmailAgentMailbox } from '@/lib/env'
 import { gmailClient, GmailSendRejected, type GmailClient } from '@/lib/gmail'
 import { logger } from '@/lib/logger'
@@ -115,25 +115,22 @@ function replySubject(subject: string, threadSubject: string): string {
 
 async function mailInMaybeThread(
   live: SupportCase | null,
-  mail: Pick<Mail, 'sendKey' | 'body'>,
-  refused: string | null
+  mail: Pick<Mail, 'sendKey' | 'body'>
 ): Promise<{ ok: true; subject: string | null } | { ok: false; error: string }> {
   const order =
     live?.channel === SUPPORT_CASE_CHANNEL.EMAIL && live.submissionId
       ? await findSubmissionById(live.submissionId)
       : null
   if (!live || !order?.maybeEmailSentAt) return { ok: true, subject: null }
-  if (refused) return { ok: false, error: refused }
-  const subject = replySubject('', maybeEmailSubject(order.maybeReason))
   try {
     await sendInMaybeThread({
       to: live.patientEmail,
-      subject,
+      reason: order.maybeReason,
       submissionId: order.id,
-      text: mail.body,
+      body: { text: mail.body },
       idempotencyKey: mail.sendKey,
     })
-    return { ok: true, subject }
+    return { ok: true, subject: maybeReplySubject(order.maybeReason) }
   } catch (error) {
     return { ok: false, error: `Not sent: ${error instanceof Error ? error.message : error}` }
   }
@@ -176,13 +173,13 @@ export async function mailCaseDraft(
   const [thread, live] = await Promise.all([findCaseThread(caseId), findSupportCase(caseId)])
   const sendKey = `draft:${caseId}:${input.draftedAt.toISOString()}`
   const refused = whyNotDraft(live, input.draftedAt)
+  if (refused) return { ok: false, error: refused }
   if (!thread) {
-    const sent = await mailInMaybeThread(live, { sendKey, body: input.body }, refused)
+    const sent = await mailInMaybeThread(live, { sendKey, body: input.body })
     return sent.ok ? lifecycleResult(await sendDraft(caseId, input)) : sent
   }
   const deps = mailDeps()
   if (!deps) return { ok: false, error: GMAIL_OFF }
-  if (refused) return { ok: false, error: refused }
   const mailed = await mailCase(deps, {
     caseId,
     sendKey,
@@ -220,15 +217,15 @@ export async function mailTeamReply(
   const digest = createHash('sha256').update(`${reply.subject}\n${reply.body}`).digest('hex')
   const sendKey = `team:${caseId}:${digest}`
   const refused = whyNotWritable(live)
+  if (refused) return { ok: false, error: refused }
   if (!thread) {
-    const sent = await mailInMaybeThread(live, { sendKey, body: reply.body }, refused)
+    const sent = await mailInMaybeThread(live, { sendKey, body: reply.body })
     if (!sent.ok) return sent
     const subject = sent.subject ?? reply.subject
     return lifecycleResult(await recordTeamReply(caseId, { ...reply, subject }))
   }
   const deps = mailDeps()
   if (!deps) return { ok: false, error: GMAIL_OFF }
-  if (refused) return { ok: false, error: refused }
   const mailed = await mailCase(deps, {
     caseId,
     sendKey,

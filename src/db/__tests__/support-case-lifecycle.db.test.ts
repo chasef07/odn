@@ -1190,7 +1190,7 @@ describe('queueNoReplyRefund', () => {
       status: 'PENDING',
       submissionId: 'order',
       proposed: { reason: 'no_reply' },
-      summary: 'Refund: no reply to our question after 3 reminders',
+      summary: 'Refund: no reply to our question',
       createdAt: at,
     })
     expect(await findSupportCase(request.caseId)).toMatchObject({ status: 'WAITING_DOCTOR' })
