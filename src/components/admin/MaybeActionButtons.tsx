@@ -15,6 +15,8 @@ import {
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { ApprovalDialogContent } from '@/components/admin/ApprovalDialogContent'
+import { AmazonFormAnswer } from '@/components/admin/AmazonFormAnswer'
+import { needsAmazonAnswer } from '@/lib/amazon-form'
 import { ApprovalEmailSelect } from '@/components/admin/ApprovalEmailSelect'
 import { STANDARD_APPROVAL_EMAIL, type ApprovalEmailChoice } from '@/lib/approval-emails'
 import { todayET } from '@/lib/dates'
@@ -28,9 +30,10 @@ import type { MaybeSubmission } from '@/app/admin/_actions/queues'
 
 interface MaybeActionButtonsProps {
   submission: MaybeSubmission
+  onWarning: (warning: string | null) => void
 }
 
-export function MaybeActionButtons({ submission }: MaybeActionButtonsProps) {
+export function MaybeActionButtons({ submission, onWarning }: MaybeActionButtonsProps) {
   const router = useRouter()
   const submissionId = submission.id
   const [recipient, setRecipient] = useState(submission.recipient)
@@ -47,6 +50,8 @@ export function MaybeActionButtons({ submission }: MaybeActionButtonsProps) {
   const [diagnosis, setDiagnosis] = useState('')
   const [withRestrictions, setWithRestrictions] = useState(false)
   const [emailChoice, setEmailChoice] = useState<ApprovalEmailChoice>(STANDARD_APPROVAL_EMAIL)
+
+  const [amazonFormCondition, setAmazonFormCondition] = useState('')
 
   const [showDenialDialog, setShowDenialDialog] = useState(false)
   const [denialError, setDenialError] = useState<string | null>(null)
@@ -67,6 +72,7 @@ export function MaybeActionButtons({ submission }: MaybeActionButtonsProps) {
     setDiagnosis('')
     setWithRestrictions(false)
     setEmailChoice(STANDARD_APPROVAL_EMAIL)
+    setAmazonFormCondition(submission.amazonFormCondition ?? '')
     setShowApprovalDialog(true)
   }
 
@@ -80,12 +86,18 @@ export function MaybeActionButtons({ submission }: MaybeActionButtonsProps) {
         evaluationDate,
         diagnosis || undefined,
         withRestrictions,
-        emailChoice
+        emailChoice,
+        amazonFormCondition
       )
 
       if (result.success) {
         setShowApprovalDialog(false)
         setDiagnosis('')
+        onWarning(
+          result.warning
+            ? `${submission.patientFirstName} ${submission.patientLastName}: ${result.warning}`
+            : null
+        )
         router.refresh()
       } else {
         setApprovalError(result.error || 'Unknown error')
@@ -189,6 +201,13 @@ export function MaybeActionButtons({ submission }: MaybeActionButtonsProps) {
             error={approvalError}
           />
 
+          <AmazonFormAnswer
+            order={submission}
+            value={amazonFormCondition}
+            onChange={setAmazonFormCondition}
+            disabled={isActionDisabled}
+          />
+
           <ApprovalEmailSelect
             value={emailChoice}
             onChange={setEmailChoice}
@@ -229,7 +248,7 @@ export function MaybeActionButtons({ submission }: MaybeActionButtonsProps) {
             </Button>
             <Button
               onClick={handleApproveConfirm}
-              disabled={isActionDisabled}
+              disabled={isActionDisabled || needsAmazonAnswer(submission, amazonFormCondition)}
               className="bg-green-600 hover:bg-green-700"
             >
               {isLoading ? 'Approving...' : 'Approve & Send PDF'}

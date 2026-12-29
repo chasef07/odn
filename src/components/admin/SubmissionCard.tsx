@@ -1,3 +1,4 @@
+import { wantsAmazonForm } from '@/lib/amazon-form'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Textarea } from '@/components/ui/textarea'
 import { Input } from '@/components/ui/input'
@@ -203,6 +204,12 @@ export function SubmissionCard({
               <span className="text-muted-foreground">Purpose: </span>
               <span>{notePurposeAnswer(submission.notePurpose, submission.otherNotePurpose)}</span>
             </div>
+            {wantsAmazonForm(submission) && (
+              <div>
+                <span className="text-muted-foreground">Amazon form: </span>
+                <span>Requested</span>
+              </div>
+            )}
             {submission.notePurpose === 'travel' && submission.travelInsuranceClaim && (
               <div>
                 <span className="text-muted-foreground">Insurance claim: </span>

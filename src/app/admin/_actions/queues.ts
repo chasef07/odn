@@ -173,6 +173,10 @@ export const getMaybeSubmissions = adminAction(async () => {
       maybeApprovedDays: sub.maybeApprovedDays,
       maybeEmailSentAt: sub.maybeEmailSentAt,
       reviewedAt: sub.reviewedAt,
+      status: sub.status,
+      notePurpose: sub.notePurpose,
+      amazonFormRequested: sub.amazonFormRequested,
+      amazonFormCondition: sub.amazonFormCondition,
     }))
 
     return { success: true, submissions: formattedSubmissions }
@@ -194,6 +198,8 @@ export const getManualSubmissions = adminAction(async () => {
       firstDayOff: dateOnlyFromUtcDate(sub.firstDayOff),
       lastDayOff: dateOnlyFromUtcDate(sub.lastDayOff),
       reviewedAt: sub.reviewedAt,
+      notePurpose: sub.notePurpose,
+      amazonFormRequested: sub.amazonFormRequested,
     }))
 
     return { success: true, submissions: formattedSubmissions }

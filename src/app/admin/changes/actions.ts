@@ -49,6 +49,7 @@ import {
   type DateOnly,
 } from '@/lib/dates'
 import { maybeEmailSubject } from '@/lib/email'
+import { AMAZON_ANSWER_MISSING, needsAmazonAnswer } from '@/lib/amazon-form'
 import { AGENT_SENDER, replySubject } from '@/lib/email-agent/cases'
 import {
   allowsAction,
@@ -83,6 +84,7 @@ export type InlineNoteEdits = {
   evaluationDate: string
   diagnosis: string
   withRestrictions: boolean
+  amazonFormCondition?: string
   symptoms?: string[]
   otherSymptomText?: string
   additionalInformation?: string
@@ -485,7 +487,12 @@ type NoteIssueOutcome =
 
 type NotePlan = {
   patch: SubmissionDetailsPatch
-  approval: { evaluationDate?: string; diagnosis?: string; withRestrictions: boolean }
+  approval: {
+    evaluationDate?: string
+    diagnosis?: string
+    withRestrictions: boolean
+    amazonFormCondition: string | null
+  }
 }
 
 function checkedDates(
@@ -533,6 +540,7 @@ function planFromEdits(
         evaluationDate: edits.evaluationDate || undefined,
         diagnosis: edits.diagnosis.trim() || undefined,
         withRestrictions: edits.withRestrictions,
+        amazonFormCondition: edits.amazonFormCondition ?? order.amazonFormCondition,
       },
     },
   }
@@ -558,6 +566,7 @@ function planFromRequest(
       approval: {
         diagnosis: proposed.diagnosis ?? order.approvalDiagnosis ?? undefined,
         withRestrictions: Boolean(order.approvalWithRestrictions),
+        amazonFormCondition: order.amazonFormCondition,
       },
     },
   }
@@ -577,6 +586,9 @@ async function issueNote(
   { patch, approval }: NotePlan,
   admin: AdminSession
 ): Promise<NoteIssueOutcome> {
+  if (needsAmazonAnswer({ ...order, ...patch }, approval.amazonFormCondition)) {
+    return { ok: false, error: AMAZON_ANSWER_MISSING }
+  }
   const at = now()
   const saved = Object.keys(patch).length > 0
   if (saved) await updateSubmissionDetails(order.id, patch, at)

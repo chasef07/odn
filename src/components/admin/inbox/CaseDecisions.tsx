@@ -178,6 +178,7 @@ function OrderDecisions({
       )}
       {order ? (
         <ChartEditsProvider
+          order={order}
           saved={savedChart(order)}
           requested={requestedChart(savedChart(order), requests, answered)}
         >

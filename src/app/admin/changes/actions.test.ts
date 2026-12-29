@@ -633,6 +633,27 @@ describe('resolveIssue', () => {
     expect(m.decide).toHaveBeenCalledOnce()
   })
 
+  it('reissues dates with the saved Amazon answer and refuses when there is none', async () => {
+    m.findRequest.mockResolvedValue(
+      request({ kind: 'DATES', proposed: { firstDay: '2026-12-18', lastDay: '2026-12-19' } })
+    )
+    m.approveOrReapprove.mockResolvedValue({ success: true })
+    m.findSubmission.mockResolvedValue(order({ amazonFormRequested: true }))
+    expect(await resolveIssue('req_1', 'approve')).toMatchObject({
+      ok: false,
+      error: expect.stringContaining('question A2'),
+    })
+    expect(m.approveOrReapprove).not.toHaveBeenCalled()
+
+    m.findSubmission.mockResolvedValue(
+      order({ amazonFormRequested: true, amazonFormCondition: 'acute illness' })
+    )
+    expect(await resolveIssue('req_1', 'approve')).toMatchObject({ ok: true })
+    expect(m.approveOrReapprove).toHaveBeenCalledWith(
+      expect.objectContaining({ amazonFormCondition: 'acute illness' })
+    )
+  })
+
   it('records a date change once when the new note is issued but its email fails, and never reissues on a second click', async () => {
     m.findRequest.mockResolvedValue(
       request({ kind: 'DATES', proposed: { firstDay: '2026-12-18', lastDay: '2026-12-19' } })

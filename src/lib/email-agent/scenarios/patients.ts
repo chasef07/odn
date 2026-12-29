@@ -96,6 +96,7 @@ async function seedOne(
       ...review,
       diagnosis: null,
       withRestrictions: false,
+      amazonFormCondition: null,
     })
     if (!approved.ok) throw new Error(`Cannot approve ${key}: ${approved.refusal.reason}`)
     await createNoteVerification(approved.value, review.at)

@@ -81,7 +81,12 @@ async function rawUpdate(id: string, assignments: ReturnType<typeof sql>): Promi
 const stray = { maybeInternalNote: 'leak', stripeRefundId: 're_leak', status: 'APPROVED' }
 
 const review = (when: Date) => ({ ...stray, adminId: ADMIN, at: when })
-const approval = (when: Date) => ({ ...review(when), diagnosis: 'flu', withRestrictions: true })
+const approval = (when: Date) => ({
+  ...review(when),
+  diagnosis: 'flu',
+  withRestrictions: true,
+  amazonFormCondition: 'acute illness',
+})
 const denial = (when: Date) => ({ ...review(when), reason: 'Legal' as const, note: null })
 const maybeReview = (when: Date) => ({
   ...review(when),
@@ -108,6 +113,7 @@ const approvalWrite = (_: Submission, when: Date) => ({
   denialNote: null,
   approvalDiagnosis: 'flu',
   approvalWithRestrictions: true,
+  amazonFormCondition: 'acute illness',
 })
 const reservationWrite = (row: Submission, when: Date) => ({
   status: SubmissionStatus.DENIED,

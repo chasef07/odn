@@ -9,6 +9,8 @@ const {
   mockRemoveSubmissionGuardian,
   mockUpdateSubmissionDetails,
   mockSendApprovalEmail,
+  mockSendAmazonFormEmail,
+  mockGenerateAmazonFormPDF,
   mockSendTransactionalSmsForSubmission,
   mockGenerateDoctorNotePDF,
   mockGeneratePDFFilename,
@@ -30,6 +32,8 @@ const {
   mockRemoveSubmissionGuardian: vi.fn(),
   mockUpdateSubmissionDetails: vi.fn(),
   mockSendApprovalEmail: vi.fn(),
+  mockSendAmazonFormEmail: vi.fn(),
+  mockGenerateAmazonFormPDF: vi.fn(),
   mockSendTransactionalSmsForSubmission: vi.fn(),
   mockGenerateDoctorNotePDF: vi.fn(),
   mockGeneratePDFFilename: vi.fn(),
@@ -65,6 +69,7 @@ vi.mock('@/db/submissions', () => ({
 vi.mock('@/lib/email', () => ({
   sendDenialEmail: vi.fn(),
   sendApprovalEmail: mockSendApprovalEmail,
+  sendAmazonFormEmail: mockSendAmazonFormEmail,
   sendMaybeEmail: vi.fn(),
 }))
 
@@ -75,6 +80,11 @@ vi.mock('@/lib/telnyx', () => ({
 vi.mock('@/lib/pdf/generate-pdf', () => ({
   generateDoctorNotePDF: mockGenerateDoctorNotePDF,
   generatePDFFilename: mockGeneratePDFFilename,
+}))
+
+vi.mock('@/lib/pdf/amazon-form', () => ({
+  generateAmazonFormPDF: mockGenerateAmazonFormPDF,
+  generateAmazonFormFilename: () => 'amazon-form.pdf',
 }))
 
 vi.mock('@/lib/qr-code', () => ({
@@ -249,6 +259,7 @@ describe('approveSubmission - Approval Automation', () => {
         at: expect.any(Date),
         diagnosis: null,
         withRestrictions: false,
+        amazonFormCondition: null,
       })
       expect(mockRecordApprovalEmailSent).toHaveBeenCalledTimes(1)
       expect(mockRecordApprovalEmailSent).toHaveBeenCalledWith(mockSubmissionId, expect.any(Date))
@@ -603,6 +614,65 @@ describe('reApproveSubmission - Re-approve already approved submission', () => {
     vi.clearAllMocks()
   })
 
+  describe('when the patient asked for the Amazon form', () => {
+    const amazonOrder = { ...mockApprovedSubmission, amazonFormRequested: true }
+    const approveWith = (answer: string | null) =>
+      reApproveSubmission(mockSubmissionId, '2024-01-20', 'flu', false, 'STANDARD', answer)
+
+    beforeEach(() => {
+      permits('reapprove', amazonOrder)
+      mockGenerateDoctorNotePDF.mockResolvedValue(mockPDFBuffer)
+      mockGeneratePDFFilename.mockReturnValue(mockPDFFilename)
+      mockGenerateAmazonFormPDF.mockResolvedValue(Buffer.from('form'))
+      mockSendApprovalEmail.mockResolvedValue({ success: true })
+      mockSendAmazonFormEmail.mockResolvedValue({ success: true })
+    })
+
+    it('saves the answer and sends the note, then the form', async () => {
+      expect(await approveWith(' acute illness ')).toEqual({ success: true })
+
+      expectTransition(
+        'reapprove',
+        expect.objectContaining({ amazonFormCondition: 'acute illness' })
+      )
+      expect(mockGenerateAmazonFormPDF).toHaveBeenCalledWith(
+        expect.objectContaining({
+          submission: amazonOrder,
+          condition: 'acute illness',
+          evaluationDate: new Date(Date.UTC(2024, 0, 20)),
+        })
+      )
+      expect(mockSendApprovalEmail).toHaveBeenCalledOnce()
+      expect(mockSendAmazonFormEmail).toHaveBeenCalledWith({
+        to: 'patient@example.com',
+        pdfBuffer: Buffer.from('form'),
+        pdfFilename: 'amazon-form.pdf',
+      })
+    })
+
+    it('refuses to approve without an answer or when the form cannot be made', async () => {
+      expect(await approveWith('  ')).toMatchObject({ success: false })
+      mockGenerateAmazonFormPDF.mockRejectedValue(new Error('The A2 answer is too long'))
+      expect(await approveWith('acute illness')).toMatchObject({
+        success: false,
+        error: expect.stringContaining('The A2 answer is too long'),
+      })
+
+      expectNoSubmissionUpdates()
+      expect(mockSendApprovalEmail).not.toHaveBeenCalled()
+    })
+
+    it('warns when only the form email fails', async () => {
+      mockSendAmazonFormEmail.mockRejectedValue(new Error('provider down'))
+
+      expect(await approveWith('acute illness')).toEqual({
+        success: true,
+        warning:
+          'Re-approval processed and the note was sent, but the Amazon form email failed to send',
+      })
+    })
+  })
+
   it('should regenerate PDF and resend email for APPROVED submission (wire-up regression)', async () => {
     permits('reapprove', mockApprovedSubmission)
     mockGenerateDoctorNotePDF.mockResolvedValue(mockPDFBuffer)
@@ -637,6 +707,7 @@ describe('reApproveSubmission - Re-approve already approved submission', () => {
       at: expect.any(Date),
       diagnosis: 'flu',
       withRestrictions: true,
+      amazonFormCondition: null,
     })
     expect(mockRecordApprovalEmailSent).toHaveBeenCalledTimes(1)
     expect(mockRecordApprovalEmailSent).toHaveBeenCalledWith(mockSubmissionId, expect.any(Date))

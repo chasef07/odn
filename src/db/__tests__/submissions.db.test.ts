@@ -407,6 +407,10 @@ describe('status queues', () => {
       maybeApprovedDays: 2,
       maybeEmailSentAt: null,
       reviewedAt: at(1),
+      status: 'MAYBE',
+      notePurpose: 'work',
+      amazonFormRequested: false,
+      amazonFormCondition: null,
     })
     const manuals = await findManualSubmissions()
     expect(ids(manuals)).toEqual([manualNew.id, manualOld.id])
@@ -418,6 +422,8 @@ describe('status queues', () => {
       firstDayOff: FIRST_DAY,
       lastDayOff: LAST_DAY,
       reviewedAt: at(1),
+      notePurpose: 'work',
+      amazonFormRequested: false,
     })
   })
 })

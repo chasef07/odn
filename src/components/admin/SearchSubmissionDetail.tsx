@@ -40,6 +40,8 @@ import {
 } from '@/lib/dates'
 import { DATES_EXCEED_ALLOWED_RANGE_REASON } from '@/lib/maybe-reasons'
 import { updateSubmission } from '@/app/admin/_actions/edits'
+import { AmazonFormAnswer } from '@/components/admin/AmazonFormAnswer'
+import { needsAmazonAnswer, wantsAmazonForm } from '@/lib/amazon-form'
 import { ApprovalEmailSelect } from '@/components/admin/ApprovalEmailSelect'
 import { STANDARD_APPROVAL_EMAIL, type ApprovalEmailChoice } from '@/lib/approval-emails'
 import { approveSubmission, reApproveSubmission } from '@/app/admin/_actions/approve'
@@ -164,6 +166,7 @@ export function SearchSubmissionDetail({ submission }: SearchSubmissionDetailPro
 
   const [withRestrictions, setWithRestrictions] = useState(false)
   const [emailChoice, setEmailChoice] = useState<ApprovalEmailChoice>(STANDARD_APPROVAL_EMAIL)
+  const [amazonFormCondition, setAmazonFormCondition] = useState('')
   const editedFirstDay = parseDateOnly(firstDayOff)
   const editedLastDay = parseDateOnly(lastDayOff)
   const suggestedMaybeReason =
@@ -262,14 +265,16 @@ export function SearchSubmissionDetail({ submission }: SearchSubmissionDetailPro
             evaluationDate,
             diagnosis || undefined,
             withRestrictions,
-            emailChoice
+            emailChoice,
+            amazonFormCondition
           )
         : await approveSubmission(
             submission.id,
             evaluationDate,
             diagnosis || undefined,
             withRestrictions,
-            emailChoice
+            emailChoice,
+            amazonFormCondition
           )
 
       if (result.success) {
@@ -435,6 +440,7 @@ export function SearchSubmissionDetail({ submission }: SearchSubmissionDetailPro
               <Button
                 onClick={() => {
                   setEmailChoice(STANDARD_APPROVAL_EMAIL)
+                  setAmazonFormCondition(submission.amazonFormCondition ?? '')
                   setShowApprovalDialog(true)
                 }}
                 disabled={isActionDisabled}
@@ -820,6 +826,12 @@ export function SearchSubmissionDetail({ submission }: SearchSubmissionDetailPro
                 </p>
               )}
             </div>
+            {wantsAmazonForm({ ...submission, notePurpose }) && (
+              <div className="space-y-2">
+                <Label>Amazon form</Label>
+                <p className="rounded-md bg-gray-50 px-3 py-2 text-sm">Requested</p>
+              </div>
+            )}
             {notePurpose === 'travel' && submission.travelInsuranceClaim && (
               <div className="space-y-2">
                 <Label>Insurance claim</Label>
@@ -1114,6 +1126,12 @@ export function SearchSubmissionDetail({ submission }: SearchSubmissionDetailPro
               <strong>Error:</strong> {error}
             </div>
           )}
+          <AmazonFormAnswer
+            order={submission}
+            value={amazonFormCondition}
+            onChange={setAmazonFormCondition}
+            disabled={isActionDisabled}
+          />
           {submission.status !== SubmissionStatus.MANUAL && (
             <ApprovalEmailSelect
               value={emailChoice}
@@ -1131,7 +1149,7 @@ export function SearchSubmissionDetail({ submission }: SearchSubmissionDetailPro
             </Button>
             <Button
               onClick={handleApprove}
-              disabled={isActionDisabled}
+              disabled={isActionDisabled || needsAmazonAnswer(submission, amazonFormCondition)}
               className="bg-green-600 hover:bg-green-700"
             >
               {isLoading ? 'Processing...' : `${approveButtonText} & Send PDF`}

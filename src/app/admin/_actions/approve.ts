@@ -21,7 +21,8 @@ export const approveSubmission = adminAction(
     evaluationDate?: string,
     diagnosis?: string,
     withRestrictions: boolean = false,
-    emailChoice?: ApprovalEmailChoice
+    emailChoice?: ApprovalEmailChoice,
+    amazonFormCondition: string | null = null
   ): Promise<ActionResult> => {
     try {
       const allowed = await permit(submissionId, 'approveManual', 'approve')
@@ -39,7 +40,7 @@ export const approveSubmission = adminAction(
 
       const result = await issueSubmissionApproval(
         allowed.value,
-        { ...review, diagnosis: diagnosis || null, withRestrictions },
+        { ...review, diagnosis: diagnosis || null, withRestrictions, amazonFormCondition },
         evaluationDate,
         emailChoice
       )
@@ -67,7 +68,8 @@ export const reApproveSubmission = adminAction(
     evaluationDate?: string,
     diagnosis?: string,
     withRestrictions: boolean = false,
-    emailChoice?: ApprovalEmailChoice
+    emailChoice?: ApprovalEmailChoice,
+    amazonFormCondition: string | null = null
   ): Promise<ActionResult> => {
     try {
       const allowed = await permit(submissionId, 'reapprove')
@@ -76,7 +78,13 @@ export const reApproveSubmission = adminAction(
 
       const result = await issueSubmissionApproval(
         allowed.value,
-        { adminId: doctorId, at, diagnosis: diagnosis || null, withRestrictions },
+        {
+          adminId: doctorId,
+          at,
+          diagnosis: diagnosis || null,
+          withRestrictions,
+          amazonFormCondition,
+        },
         evaluationDate,
         emailChoice
       )

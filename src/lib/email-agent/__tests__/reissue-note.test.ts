@@ -14,6 +14,8 @@ const mocks = vi.hoisted(() => ({
   generateDoctorNotePDF: vi.fn(async () => Buffer.from('pdf')),
   generatePDFFilename: vi.fn(() => 'doctors-note-test.pdf'),
   sendPatientEmail: vi.fn(),
+  sendAmazonFormEmail: vi.fn(),
+  generateAmazonFormPDF: vi.fn(async () => Buffer.from('form')),
 }))
 
 vi.mock('@/db/submissions', () => ({
@@ -31,6 +33,11 @@ vi.mock('@/lib/note-verification', () => ({
   parseIssueDateInput: vi.fn(() => ISSUE_DATE),
 }))
 vi.mock('@/lib/qr-code', () => ({ generateQrCodeDataUrl: mocks.generateQrCodeDataUrl }))
+vi.mock('@/lib/email', () => ({ sendAmazonFormEmail: mocks.sendAmazonFormEmail }))
+vi.mock('@/lib/pdf/amazon-form', () => ({
+  generateAmazonFormPDF: mocks.generateAmazonFormPDF,
+  generateAmazonFormFilename: () => 'amazon-form.pdf',
+}))
 vi.mock('@/lib/pdf/generate-pdf', () => ({
   generateDoctorNotePDF: mocks.generateDoctorNotePDF,
   generatePDFFilename: mocks.generatePDFFilename,
@@ -340,6 +347,41 @@ describe('reissueNote', () => {
       )
     ).rejects.toThrow('Updated note was generated but approval email failed: provider down')
     expect(mocks.recordApprovalEmailSent).not.toHaveBeenCalled()
+  })
+
+  const newDates = {
+    submissionId: 'sub_1',
+    kind: 'DATES' as const,
+    value: { firstDayOff: day('2026-12-07'), lastDayOff: day('2026-12-09') },
+  }
+
+  it('sends an Amazon form that matches the new dates, with the saved answer', async () => {
+    mocks.findSubmissionById.mockResolvedValue(
+      submission({ amazonFormRequested: true, amazonFormCondition: 'acute illness' })
+    )
+
+    await reissueNote(newDates, deps)
+
+    expect(mocks.generateAmazonFormPDF).toHaveBeenCalledWith(
+      expect.objectContaining({
+        condition: 'acute illness',
+        submission: expect.objectContaining({ lastDayOff: new Date('2026-12-09T00:00:00.000Z') }),
+      })
+    )
+    expect(mocks.sendAmazonFormEmail).toHaveBeenCalledWith({
+      to: 'pat.example@example.com',
+      pdfBuffer: Buffer.from('form'),
+      pdfFilename: 'amazon-form.pdf',
+    })
+  })
+
+  it('leaves the note to Jason when the Amazon form has no saved answer', async () => {
+    mocks.findSubmissionById.mockResolvedValue(
+      submission({ amazonFormRequested: true, amazonFormCondition: null })
+    )
+
+    await expect(reissueNote(newDates, deps)).rejects.toThrow(NoteReissueManualReviewError)
+    nothingWritten()
   })
 })
 

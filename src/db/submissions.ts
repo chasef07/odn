@@ -338,6 +338,10 @@ export async function findMaybeSubmissions(): Promise<
     | 'maybeApprovedDays'
     | 'maybeEmailSentAt'
     | 'reviewedAt'
+    | 'status'
+    | 'notePurpose'
+    | 'amazonFormRequested'
+    | 'amazonFormCondition'
   >[]
 > {
   return db.rows(
@@ -357,6 +361,10 @@ export async function findMaybeSubmissions(): Promise<
       'maybeApprovedDays',
       'maybeEmailSentAt',
       'reviewedAt',
+      'status',
+      'notePurpose',
+      'amazonFormRequested',
+      'amazonFormCondition',
     ])} FROM submissions WHERE status = ${SubmissionStatus.MAYBE} ORDER BY reviewed_at DESC`
   )
 }
@@ -371,10 +379,12 @@ export async function findManualSubmissions(): Promise<
     | 'firstDayOff'
     | 'lastDayOff'
     | 'reviewedAt'
+    | 'notePurpose'
+    | 'amazonFormRequested'
   >[]
 > {
   return db.rows(
-    sql`SELECT ${select(submissions, ['id', 'patientFirstName', 'patientLastName', 'email', 'firstDayOff', 'lastDayOff', 'reviewedAt'])} FROM submissions WHERE status = ${SubmissionStatus.MANUAL} ORDER BY reviewed_at DESC`
+    sql`SELECT ${select(submissions, ['id', 'patientFirstName', 'patientLastName', 'email', 'firstDayOff', 'lastDayOff', 'reviewedAt', 'notePurpose', 'amazonFormRequested'])} FROM submissions WHERE status = ${SubmissionStatus.MANUAL} ORDER BY reviewed_at DESC`
   )
 }
 

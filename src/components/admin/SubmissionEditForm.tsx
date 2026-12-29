@@ -22,6 +22,8 @@ import { AVAILABLE_STATES, ABSENCE_REASONS, NOTE_PURPOSES } from '@/lib/form-con
 import { updateSubmission } from '@/app/admin/_actions/edits'
 import { MaybeReasonNote } from '@/components/admin/inbox/MaybeReasonNote'
 import { approveSubmission } from '@/app/admin/_actions/approve'
+import { AmazonFormAnswer } from '@/components/admin/AmazonFormAnswer'
+import { needsAmazonAnswer } from '@/lib/amazon-form'
 import { type FormattedSubmission } from '@/app/admin/_actions/search'
 import { DATE_LIMITS } from '@/lib/validation-constants'
 
@@ -79,6 +81,10 @@ export function SubmissionEditForm({ submission }: SubmissionEditFormProps) {
   const [diagnosis, setDiagnosis] = useState('')
   const [withRestrictions, setWithRestrictions] = useState(false)
 
+  const [amazonFormCondition, setAmazonFormCondition] = useState(
+    submission.amazonFormCondition ?? ''
+  )
+
   const handleGuardianRemoved = () => {
     setRecipient('myself')
     setGuardianFirstName('')
@@ -96,10 +102,14 @@ export function SubmissionEditForm({ submission }: SubmissionEditFormProps) {
         submission.id,
         evaluationDate,
         diagnosis || undefined,
-        withRestrictions
+        withRestrictions,
+        undefined,
+        amazonFormCondition
       )
 
-      if (result.success) {
+      if (result.success && result.warning) {
+        setError(result.warning)
+      } else if (result.success) {
         setSuccess('Submission approved! PDF sent to patient.')
         setDiagnosis('')
         setTimeout(() => {
@@ -112,6 +122,7 @@ export function SubmissionEditForm({ submission }: SubmissionEditFormProps) {
       setError('An unexpected error occurred')
     } finally {
       setIsLoading(false)
+      window.scrollTo({ top: 0 })
     }
   }
 
@@ -414,6 +425,12 @@ export function SubmissionEditForm({ submission }: SubmissionEditFormProps) {
                   </p>
                 </div>
               </div>
+              <AmazonFormAnswer
+                order={submission}
+                value={amazonFormCondition}
+                onChange={setAmazonFormCondition}
+                disabled={isLoading}
+              />
               <div className="flex items-center gap-2">
                 <Switch
                   id="withRestrictions"
@@ -541,7 +558,7 @@ export function SubmissionEditForm({ submission }: SubmissionEditFormProps) {
               </Button>
               <Button
                 onClick={handleApprove}
-                disabled={isActionDisabled}
+                disabled={isActionDisabled || needsAmazonAnswer(submission, amazonFormCondition)}
                 size="lg"
                 className="bg-green-600 hover:bg-green-700"
               >

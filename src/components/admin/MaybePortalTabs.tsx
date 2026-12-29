@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { MaybeActionButtons } from './MaybeActionButtons'
 import { ManualActionButtons } from './ManualActionButtons'
 import { formatDateOnlyRange, formatInstantET, instantOf } from '@/lib/dates'
+import { wantsAmazonForm } from '@/lib/amazon-form'
 import { getMaybeReasonLabel } from '@/lib/maybe-reasons'
 import type { MaybeSubmission, ManualSubmission } from '@/app/admin/_actions/queues'
 
@@ -15,6 +16,8 @@ interface MaybePortalTabsProps {
 export function MaybePortalTabs({ maybeSubmissions, manualSubmissions }: MaybePortalTabsProps) {
   const [activeTab, setActiveTab] = useState<'maybe' | 'manual'>('maybe')
 
+  const [approvalWarning, setApprovalWarning] = useState<string | null>(null)
+
   const submissions = activeTab === 'maybe' ? maybeSubmissions : manualSubmissions
   const tabTitle = activeTab === 'maybe' ? 'Maybe Queue' : 'Manual Notes'
   const emptyMessage =
@@ -24,6 +27,14 @@ export function MaybePortalTabs({ maybeSubmissions, manualSubmissions }: MaybePo
 
   return (
     <div className="space-y-6">
+      {approvalWarning && (
+        <div
+          role="alert"
+          className="rounded-md border border-yellow-200 bg-yellow-50 p-3 text-sm text-yellow-900"
+        >
+          <strong>Warning:</strong> {approvalWarning}
+        </div>
+      )}
       <div className="border-b border-gray-200">
         <nav className="-mb-px flex space-x-8" aria-label="Tabs">
           <button
@@ -139,6 +150,9 @@ export function MaybePortalTabs({ maybeSubmissions, manualSubmissions }: MaybePo
                     <tr key={submission.id} className="transition-colors hover:bg-gray-50">
                       <td className="px-4 py-4 text-sm font-medium whitespace-nowrap text-gray-900 sm:px-6">
                         {submission.patientFirstName} {submission.patientLastName}
+                        {wantsAmazonForm(submission) && (
+                          <div className="mt-1 text-xs text-gray-500">Amazon form requested</div>
+                        )}
                       </td>
                       <td className="px-4 py-4 text-sm whitespace-nowrap sm:px-6">
                         <a
@@ -176,7 +190,10 @@ export function MaybePortalTabs({ maybeSubmissions, manualSubmissions }: MaybePo
                       </td>
                       <td className="px-4 py-4 text-right text-sm font-medium whitespace-nowrap sm:px-6">
                         {maybeSubmission ? (
-                          <MaybeActionButtons submission={maybeSubmission} />
+                          <MaybeActionButtons
+                            submission={maybeSubmission}
+                            onWarning={setApprovalWarning}
+                          />
                         ) : (
                           <ManualActionButtons submissionId={submission.id} />
                         )}

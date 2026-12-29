@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import type { ReactNode } from 'react'
+import { wantsAmazonForm } from '@/lib/amazon-form'
 import { StatusBadge } from '@/components/admin/StatusBadge'
 import { refundState } from '@/db/submission-lifecycle'
 import type { Submission } from '@/db/types'
@@ -103,6 +104,12 @@ export function PatientChartSection({
             <span className="text-muted-foreground">Purpose: </span>
             {notePurposeAnswer(submission.notePurpose, submission.otherNotePurpose)}
           </p>
+          {wantsAmazonForm(submission) && (
+            <p>
+              <span className="text-muted-foreground">Amazon form: </span>
+              Requested
+            </p>
+          )}
           {submission.notePurpose === 'travel' && submission.travelInsuranceClaim && (
             <p>
               <span className="text-muted-foreground">Insurance claim: </span>
