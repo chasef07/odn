@@ -4,7 +4,7 @@ import { useState } from 'react'
 import { MaybeActionButtons } from './MaybeActionButtons'
 import { ManualActionButtons } from './ManualActionButtons'
 import { formatDateOnlyRange, formatInstantET, instantOf } from '@/lib/dates'
-import { wantsAmazonForm } from '@/lib/amazon-form'
+import { AmazonFormTag } from '@/components/admin/AmazonFormTag'
 import { getMaybeReasonLabel } from '@/lib/maybe-reasons'
 import type { MaybeSubmission, ManualSubmission } from '@/app/admin/_actions/queues'
 
@@ -149,10 +149,12 @@ export function MaybePortalTabs({ maybeSubmissions, manualSubmissions }: MaybePo
                   return (
                     <tr key={submission.id} className="transition-colors hover:bg-gray-50">
                       <td className="px-4 py-4 text-sm font-medium whitespace-nowrap text-gray-900 sm:px-6">
-                        {submission.patientFirstName} {submission.patientLastName}
-                        {activeTab === 'manual' && wantsAmazonForm(submission) && (
-                          <div className="mt-1 text-xs text-gray-500">Amazon form requested</div>
-                        )}
+                        <div className="flex flex-col items-start gap-1">
+                          <span>
+                            {submission.patientFirstName} {submission.patientLastName}
+                          </span>
+                          <AmazonFormTag order={submission} />
+                        </div>
                       </td>
                       <td className="px-4 py-4 text-sm whitespace-nowrap sm:px-6">
                         <a

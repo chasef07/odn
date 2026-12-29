@@ -41,7 +41,8 @@ import {
 import { DATES_EXCEED_ALLOWED_RANGE_REASON } from '@/lib/maybe-reasons'
 import { updateSubmission } from '@/app/admin/_actions/edits'
 import { AmazonFormAnswer } from '@/components/admin/AmazonFormAnswer'
-import { needsAmazonAnswer, wantsAmazonForm } from '@/lib/amazon-form'
+import { AmazonFormTag } from '@/components/admin/AmazonFormTag'
+import { needsAmazonAnswer } from '@/lib/amazon-form'
 import { ApprovalEmailSelect } from '@/components/admin/ApprovalEmailSelect'
 import { STANDARD_APPROVAL_EMAIL, type ApprovalEmailChoice } from '@/lib/approval-emails'
 import { approveSubmission, reApproveSubmission } from '@/app/admin/_actions/approve'
@@ -434,6 +435,7 @@ export function SearchSubmissionDetail({ submission }: SearchSubmissionDetailPro
           <div className="flex items-center gap-3">
             <span className="text-sm font-medium text-gray-500">Current Status:</span>
             <StatusBadge status={submission.status} size="md" />
+            <AmazonFormTag order={{ ...submission, notePurpose }} />
           </div>
           <div className="flex flex-wrap gap-2">
             {showApproveButton && (
@@ -826,12 +828,6 @@ export function SearchSubmissionDetail({ submission }: SearchSubmissionDetailPro
                 </p>
               )}
             </div>
-            {wantsAmazonForm({ ...submission, notePurpose }) && (
-              <div className="space-y-2">
-                <Label>Amazon form</Label>
-                <p className="rounded-md bg-gray-50 px-3 py-2 text-sm">Requested</p>
-              </div>
-            )}
             {notePurpose === 'travel' && submission.travelInsuranceClaim && (
               <div className="space-y-2">
                 <Label>Insurance claim</Label>

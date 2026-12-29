@@ -1,3 +1,4 @@
+import { AmazonFormTag } from '@/components/admin/AmazonFormTag'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Textarea } from '@/components/ui/textarea'
 import { Input } from '@/components/ui/input'
@@ -125,6 +126,7 @@ export function SubmissionCard({
               <span>
                 {submission.patientFirstName} {submission.patientLastName}
               </span>
+              <AmazonFormTag order={submission} />
               <PatientHistoryPopup
                 patientFirstName={submission.patientFirstName}
                 patientLastName={submission.patientLastName}

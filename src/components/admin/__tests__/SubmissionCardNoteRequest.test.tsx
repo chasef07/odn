@@ -187,3 +187,16 @@ describe('SubmissionCard Other answers', () => {
     expect(noteRequestLine('Reason:')).toBe('Reason: Other: Dental procedure')
   })
 })
+
+describe('SubmissionCard Amazon form tag', () => {
+  it('shows only when the patient asked for the form', () => {
+    const card = (order: Submission) => (
+      <SubmissionCard submission={order} currentIndex={0} totalCount={1} />
+    )
+    const { rerender } = render(card({ ...submission, amazonFormRequested: true }))
+    expect(screen.getByText('Amazon form')).toBeInTheDocument()
+
+    rerender(card({ ...submission, amazonFormRequested: false }))
+    expect(screen.queryByText('Amazon form')).not.toBeInTheDocument()
+  })
+})
