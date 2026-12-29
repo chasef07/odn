@@ -455,8 +455,6 @@ export const patientReminders = defineTable<PatientReminder>('patient_reminders'
   askedAt: col('asked_at', 'timestamp'),
   step: col('step', 'int'),
   claimedAt: col('claimed_at', 'timestamp'),
-  sentAt: nullable('sent_at', 'timestamp'),
-  error: nullable('error', 'text'),
 })
 
 export const replacedDrafts = defineTable<ReplacedDraft>('replaced_drafts', {

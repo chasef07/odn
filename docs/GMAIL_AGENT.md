@@ -146,12 +146,12 @@ wrote or decided>`. A key already `SENT` or still `SENDING` is
    `src/lib/patient-reminders.ts`), 3 hours, 24 hours and 3 days after our question.
    - **Who.** Maybe orders whose reason asks the patient something get all three.
      Email cases in `WAITING_PATIENT` get the first two; the third promises a refund.
-     A patient on the Suicide Maybe never gets one.
+     A patient on the Suicide Maybe never gets one, nor on the Under 18 Maybe, where
+     the parent answers from an address we cannot match.
    - **Stops** when the patient writes (email or text), or when the order or case
      moves on. This is read again right before each send.
    - **Never twice.** Each send first claims its row in `patient_reminders`. A send
-     that failed is not tried again: the row keeps the `error` and the next reminder
-     still goes out. After downtime only the latest reminder that is due goes out,
+     that failed is logged and not tried again; the next reminder still goes out. After downtime only the latest reminder that is due goes out,
      with at least 12 hours before the next. Nothing goes out after 7 days.
    - **Only new questions.** The first poll after the release stamps
      `patient_reminder_start`; questions asked before it are never reminded.

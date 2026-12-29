@@ -5,7 +5,6 @@ import {
   claimReminder,
   findCaseQuestions,
   findMaybeQuestions,
-  finishReminder,
   listReminders,
   remindersSince,
   type AskedPatient,
@@ -113,10 +112,8 @@ async function remind(question: Question, now: () => Date): Promise<boolean | nu
     await current.send(reminder)
   } catch (error) {
     logger.error(`Reminder ${reminder.step} for ${question.id} was not sent:`, error)
-    await finishReminder(key, { error: error instanceof Error ? error.message : String(error) })
     return false
   }
-  await finishReminder(key, { sentAt: now() })
   return true
 }
 
@@ -145,14 +142,13 @@ function maybeQuestion(found: MaybeQuestion): Question[] {
             gmailThreadId: null,
             threadReference: maybeThreadReference(order.id),
           },
-          async send({ step, text }) {
+          async send({ text }) {
             await sendMaybeReminderEmail({
               to: order.email,
               patientName: `${order.patientFirstName} ${order.patientLastName}`,
               reason: order.maybeReason,
               submissionId: order.id,
               text,
-              idempotencyKey: `submission/${order.id}/maybe-reminder/${askedAt.toISOString()}/${step}`,
             })
           },
         }

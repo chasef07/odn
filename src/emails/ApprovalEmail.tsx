@@ -161,9 +161,11 @@ export const ApprovalEmail = ({
               )}
 
               <Text className="mb-8 text-base leading-relaxed text-gray-700">
-                To better health!
+                {message ? 'Thank you,' : 'To better health!'}
                 <br />
-                <strong>The OnlineDoctorNote.com Team</strong>
+                <strong>
+                  {message ? 'The OnlineDoctorNote Team' : 'The OnlineDoctorNote.com Team'}
+                </strong>
               </Text>
 
               <Hr className="my-8 border-gray-200" />

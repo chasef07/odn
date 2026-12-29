@@ -4,7 +4,6 @@ import {
   claimReminder,
   findCaseQuestions,
   findMaybeQuestions,
-  finishReminder,
   listReminders,
   remindersSince,
   type AskedPatient,
@@ -12,8 +11,8 @@ import {
 import { db } from '../pool'
 import { sql } from '../sql'
 import { addCaseMessage } from '../support-cases'
-import { insert, selectAll } from '../table'
-import { patientReminders, smsMessages, supportCases, supportEmailMessages } from '../tables'
+import { insert } from '../table'
+import { smsMessages, supportCases, supportEmailMessages } from '../tables'
 import type { Submission, SupportCase, SupportCaseMessage, SupportEmailMessage } from '../types'
 import { seedSubmission } from './seed'
 
@@ -245,7 +244,7 @@ describe('answeredSince', () => {
   })
 })
 
-describe('claimReminder and finishReminder', () => {
+describe('claimReminder', () => {
   const key = { questionId: 'order', askedAt: ASKED, step: 2 }
 
   it('gives one claim per question and step', async () => {
@@ -259,29 +258,6 @@ describe('claimReminder and finishReminder', () => {
     expect((await listReminders('order', ASKED)).sort((a, b) => a.step - b.step)).toEqual([
       { step: 2, claimedAt: minutes(1) },
       { step: 3, claimedAt: minutes(3) },
-    ])
-  })
-
-  it('records the result on that reminder alone', async () => {
-    const others = [
-      { ...key, questionId: 'a' },
-      { ...key, questionId: 'z' },
-      { ...key, askedAt: minutes(-1) },
-      { ...key, askedAt: minutes(1) },
-      { ...key, step: 1 },
-      { ...key, step: 3 },
-    ]
-    for (const each of [key, ...others]) await claimReminder(each, minutes(1))
-
-    await finishReminder(key, { sentAt: minutes(2) })
-    await finishReminder(others[0], { error: 'refused' })
-
-    const rows = await db.rows(
-      sql`SELECT ${selectAll(patientReminders)} FROM patient_reminders WHERE sent_at IS NOT NULL OR error IS NOT NULL ORDER BY question_id`
-    )
-    expect(rows).toMatchObject([
-      { questionId: 'a', sentAt: null, error: 'refused' },
-      { ...key, sentAt: minutes(2), error: null },
     ])
   })
 })

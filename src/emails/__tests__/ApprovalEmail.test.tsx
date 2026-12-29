@@ -21,6 +21,7 @@ describe('ApprovalEmail', () => {
     expect(html).toContain('employer')
     expect(html).toContain('scan the QR code on the note')
     expect(html).toContain('you are already starting to feel much better')
+    expect(html).toContain('To better health!<br/><strong>The OnlineDoctorNote.com Team</strong>')
     expect(html).toContain('hello@onlinedoctornote.com')
     expect(html).toContain('href="sms:+18886611941"')
     expect(html).not.toContain('onlinedoctornote.com/verify')
@@ -108,6 +109,8 @@ describe('ApprovalEmail', () => {
 
     expect(html).toContain('Hi <strong>John Doe</strong>')
     expect(html).toContain(words)
+    expect(html).toContain('Thank you,<br/><strong>The OnlineDoctorNote Team</strong>')
+    expect(html).not.toContain('To better health!')
     expect(html).not.toContain('thanking you for entrusting us')
     expect(html).not.toContain('feel much better')
   })

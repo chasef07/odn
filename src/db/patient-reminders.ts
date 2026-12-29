@@ -1,6 +1,6 @@
 import { db } from './pool'
 import { and, array, expression, or, sql, type Sql } from './sql'
-import { insert, select, set } from './table'
+import { insert, select } from './table'
 import { patientReminders, patientReminderStart, submissions, supportCases } from './tables'
 import {
   PATIENT_REMINDER,
@@ -133,10 +133,6 @@ export async function answeredSince(asked: AskedPatient): Promise<boolean> {
 
 type ReminderKey = Pick<PatientReminder, 'questionId' | 'askedAt' | 'step'>
 
-function matching({ questionId, askedAt, step }: ReminderKey): Sql {
-  return and(sql`question_id = ${questionId}`, sql`asked_at = ${askedAt}`, sql`step = ${step}`)
-}
-
 export async function listReminders(
   questionId: string,
   askedAt: Date
@@ -151,13 +147,4 @@ export async function claimReminder(key: ReminderKey, at: Date): Promise<boolean
     sql`${insert(patientReminders, { ...key, claimedAt: at })} ON CONFLICT (question_id, asked_at, step) DO NOTHING`
   )
   return claimed === 1
-}
-
-export async function finishReminder(
-  key: ReminderKey,
-  outcome: { readonly sentAt: Date } | { readonly error: string }
-): Promise<void> {
-  await db.affected(
-    sql`UPDATE patient_reminders SET ${set(patientReminders, outcome)} WHERE ${matching(key)}`
-  )
 }

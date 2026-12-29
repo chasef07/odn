@@ -437,8 +437,6 @@ export type PatientReminder = {
   askedAt: Date
   step: number
   claimedAt: Date
-  sentAt: Date | null
-  error: string | null
 }
 
 export type PatientReminderStart = { id: boolean; since: Date }

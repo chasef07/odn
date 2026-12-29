@@ -18,6 +18,7 @@ import type { Submission } from '@/db/types'
 import { AGENT_SENDER } from '@/lib/email-agent/senders'
 import type { MailDeps } from '@/lib/email-agent/gmail/send'
 import type { GmailClient } from '@/lib/gmail'
+import { logger } from '@/lib/logger'
 import { sendDueReminders } from '../patient-reminders'
 
 const ASKED = new Date('2026-12-05T10:00:00.000Z')
@@ -169,8 +170,9 @@ describe('sendDueReminders', () => {
     expect(await runAt(3)).toEqual({ sent: 0, failed: 0 })
   })
 
-  it('never reminds a patient about the Suicide Maybe or a Maybe that asks nothing', async () => {
+  it('never reminds a patient about the Suicide or Under 18 Maybe or a Maybe that asks nothing', async () => {
     await seedMaybe({ maybeReason: 'SUICIDE' })
+    await seedMaybe({ id: 'minor', maybeReason: 'UNDER_18' })
     await seedMaybe({ id: 'update', maybeReason: 'OTHER_REVIEW' })
 
     expect(await runAt(3)).toEqual({ sent: 0, failed: 0 })
@@ -198,7 +200,13 @@ describe('sendDueReminders', () => {
     await seedMaybe()
     mockSend.mockRejectedValueOnce(new Error('timeout'))
 
+    const logged = vi.spyOn(logger, 'error').mockImplementation(() => {})
+
     expect(await runAt(3)).toEqual({ sent: 0, failed: 1 })
+    expect(logged).toHaveBeenCalledExactlyOnceWith(
+      'Reminder 1 for order was not sent:',
+      expect.any(Error)
+    )
     expect(await runAt(4)).toEqual({ sent: 0, failed: 0 })
     expect(await runAt(24)).toEqual({ sent: 1, failed: 0 })
   })

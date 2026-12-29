@@ -12,8 +12,6 @@ CREATE TABLE "patient_reminders" (
     "asked_at" TIMESTAMP(3) NOT NULL,
     "step" INTEGER NOT NULL,
     "claimed_at" TIMESTAMP(3) NOT NULL,
-    "sent_at" TIMESTAMP(3),
-    "error" TEXT,
 
     CONSTRAINT "patient_reminders_pkey" PRIMARY KEY ("id"),
     CONSTRAINT "patient_reminders_step_check" CHECK ("step" BETWEEN 1 AND 3)

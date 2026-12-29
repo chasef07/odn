@@ -210,28 +210,22 @@ export async function sendMaybeReminderEmail({
   reason,
   submissionId,
   text,
-  idempotencyKey,
 }: {
   to: string
   patientName: string
   reason: string | null
   submissionId: string
   text: string
-  idempotencyKey: string
 }) {
   const thread = maybeThreadReference(submissionId)
-  return sendEmail(
-    'maybe reminder email',
-    async () => ({
-      from: env.RESEND_FROM_EMAIL,
-      replyTo: TEAM_INBOX,
-      to,
-      subject: `Re: ${maybeEmailSubject(reason)}`,
-      headers: { 'In-Reply-To': thread, References: thread },
-      html: await render(MaybeReminderEmail({ patientName, text })),
-    }),
-    { idempotencyKey }
-  )
+  return sendEmail('maybe reminder email', async () => ({
+    from: env.RESEND_FROM_EMAIL,
+    replyTo: TEAM_INBOX,
+    to,
+    subject: `Re: ${maybeEmailSubject(reason)}`,
+    headers: { 'In-Reply-To': thread, References: thread },
+    html: await render(MaybeReminderEmail({ patientName, text })),
+  }))
 }
 
 export async function sendMaybeEmail({
