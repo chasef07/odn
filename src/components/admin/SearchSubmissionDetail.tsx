@@ -40,6 +40,9 @@ import {
 } from '@/lib/dates'
 import { DATES_EXCEED_ALLOWED_RANGE_REASON } from '@/lib/maybe-reasons'
 import { updateSubmission } from '@/app/admin/_actions/edits'
+import { AmazonFormAnswer } from '@/components/admin/AmazonFormAnswer'
+import { AmazonFormTag } from '@/components/admin/AmazonFormTag'
+import { needsAmazonAnswer } from '@/lib/amazon-form'
 import { ApprovalEmailSelect } from '@/components/admin/ApprovalEmailSelect'
 import { STANDARD_APPROVAL_EMAIL, type ApprovalEmailChoice } from '@/lib/approval-emails'
 import { approveSubmission, reApproveSubmission } from '@/app/admin/_actions/approve'
@@ -164,6 +167,7 @@ export function SearchSubmissionDetail({ submission }: SearchSubmissionDetailPro
 
   const [withRestrictions, setWithRestrictions] = useState(false)
   const [emailChoice, setEmailChoice] = useState<ApprovalEmailChoice>(STANDARD_APPROVAL_EMAIL)
+  const [amazonFormCondition, setAmazonFormCondition] = useState('')
   const editedFirstDay = parseDateOnly(firstDayOff)
   const editedLastDay = parseDateOnly(lastDayOff)
   const suggestedMaybeReason =
@@ -262,14 +266,16 @@ export function SearchSubmissionDetail({ submission }: SearchSubmissionDetailPro
             evaluationDate,
             diagnosis || undefined,
             withRestrictions,
-            emailChoice
+            emailChoice,
+            amazonFormCondition
           )
         : await approveSubmission(
             submission.id,
             evaluationDate,
             diagnosis || undefined,
             withRestrictions,
-            emailChoice
+            emailChoice,
+            amazonFormCondition
           )
 
       if (result.success) {
@@ -429,12 +435,14 @@ export function SearchSubmissionDetail({ submission }: SearchSubmissionDetailPro
           <div className="flex items-center gap-3">
             <span className="text-sm font-medium text-gray-500">Current Status:</span>
             <StatusBadge status={submission.status} size="md" />
+            <AmazonFormTag order={{ ...submission, notePurpose }} />
           </div>
           <div className="flex flex-wrap gap-2">
             {showApproveButton && (
               <Button
                 onClick={() => {
                   setEmailChoice(STANDARD_APPROVAL_EMAIL)
+                  setAmazonFormCondition(submission.amazonFormCondition ?? '')
                   setShowApprovalDialog(true)
                 }}
                 disabled={isActionDisabled}
@@ -1114,6 +1122,12 @@ export function SearchSubmissionDetail({ submission }: SearchSubmissionDetailPro
               <strong>Error:</strong> {error}
             </div>
           )}
+          <AmazonFormAnswer
+            order={submission}
+            value={amazonFormCondition}
+            onChange={setAmazonFormCondition}
+            disabled={isActionDisabled}
+          />
           {submission.status !== SubmissionStatus.MANUAL && (
             <ApprovalEmailSelect
               value={emailChoice}
@@ -1131,7 +1145,7 @@ export function SearchSubmissionDetail({ submission }: SearchSubmissionDetailPro
             </Button>
             <Button
               onClick={handleApprove}
-              disabled={isActionDisabled}
+              disabled={isActionDisabled || needsAmazonAnswer(submission, amazonFormCondition)}
               className="bg-green-600 hover:bg-green-700"
             >
               {isLoading ? 'Processing...' : `${approveButtonText} & Send PDF`}

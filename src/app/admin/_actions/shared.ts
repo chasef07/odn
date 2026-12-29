@@ -2,7 +2,15 @@ import { revalidatePath } from 'next/cache'
 import type Stripe from 'stripe'
 import { stripe } from '@/lib/stripe'
 import { logger } from '@/lib/logger'
-import { sendApprovalEmail, sendDenialEmail, sendMaybeEmail } from '@/lib/email'
+import {
+  sendAmazonFormEmail,
+  sendApprovalEmail,
+  sendDenialEmail,
+  sendMaybeEmail,
+} from '@/lib/email'
+import { AMAZON_ANSWER_MISSING, approvalSendsAmazonForm } from '@/lib/amazon-form'
+import { instantOf } from '@/lib/dates'
+import { generateAmazonFormFilename, generateAmazonFormPDF } from '@/lib/pdf/amazon-form'
 import { approvalSentSms, denialSentSms, maybeUpdateSms } from '@/lib/sms-templates'
 import { sendTransactionalSmsForSubmission } from '@/lib/telnyx'
 import { generateDoctorNotePDF, generatePDFFilename } from '@/lib/pdf/generate-pdf'
@@ -35,6 +43,7 @@ import {
   recordMaybeEmailSent,
 } from '@/db/submissions'
 import {
+  findFirstIssueDate,
   revokeNoteVerificationById,
   revokeNoteVerificationForSubmission,
   revokeOtherNoteVerificationsForSubmission,
@@ -414,6 +423,12 @@ export async function issueSubmissionApproval(
   const submission = allowed.row
   if (!isApprovalEmailChoice(emailChoice))
     return { success: false, error: 'Invalid approval email' }
+  const amazonFormCondition = approvalSendsAmazonForm(submission)
+    ? approval.amazonFormCondition?.trim() || null
+    : null
+  if (approvalSendsAmazonForm(submission) && !amazonFormCondition) {
+    return { success: false, error: AMAZON_ANSWER_MISSING }
+  }
   const reapproving = allowed.transition === 'reapprove'
   const issueDate = parseIssueDateInput(evaluationDate)
   const noteVerification = await createNoteVerification(submission, issueDate)
@@ -421,6 +436,7 @@ export async function issueSubmissionApproval(
 
   let pdfBuffer: Buffer
   let pdfFilename: string
+  let amazonFormPdf: Buffer | null = null
   try {
     const qrCodeDataUrl = await generateQrCodeDataUrl(verificationUrl)
     pdfBuffer = await generateDoctorNotePDF(
@@ -435,8 +451,16 @@ export async function issueSubmissionApproval(
       }
     )
     pdfFilename = generatePDFFilename(submission.id)
+    if (amazonFormCondition) {
+      amazonFormPdf = await generateAmazonFormPDF({
+        submission,
+        condition: amazonFormCondition,
+        visitDate: await findFirstIssueDate(submission.id),
+        signedAt: instantOf(approval.at),
+      })
+    }
   } catch (pdfError) {
-    await revokeNoteVerificationById(noteVerification.id)
+    await revokeNoteVerificationById(noteVerification.id, noteVerification.createdAt)
     logger.error('PDF generation failed:', pdfError)
     return {
       success: false,
@@ -444,14 +468,15 @@ export async function issueSubmissionApproval(
     }
   }
 
-  const approved = await transition(allowed, approval)
+  const approved = await transition(allowed, { ...approval, amazonFormCondition })
   if (!approved.ok) {
-    await revokeNoteVerificationById(noteVerification.id, approval.at)
+    await revokeNoteVerificationById(noteVerification.id, noteVerification.createdAt)
     return refused(reapproving ? 're-approve' : 'approve', approved.refusal)
   }
   await revokeOtherNoteVerificationsForSubmission(submission.id, noteVerification.id, approval.at)
 
   const current = approved.value
+  const outcome = reapproving ? 'Re-approval processed' : 'Submission approved'
   try {
     await sendApprovalEmail({
       to: current.email,
@@ -472,13 +497,27 @@ export async function issueSubmissionApproval(
       type: 'APPROVAL_SENT',
       body: approvalSentSms(),
     })
-
-    return { success: true }
   } catch (emailError) {
     logger.error('Failed to send approval email:', emailError)
     return {
       success: true,
-      warning: `${reapproving ? 'Re-approval processed' : 'Submission approved'}, but email notification failed to send`,
+      warning: `${outcome}, but email notification failed to send${amazonFormPdf ? ', and the Amazon form was not sent' : ''}`,
+    }
+  }
+
+  if (!amazonFormPdf) return { success: true }
+  try {
+    await sendAmazonFormEmail({
+      to: current.email,
+      pdfBuffer: amazonFormPdf,
+      pdfFilename: generateAmazonFormFilename(submission.id),
+    })
+    return { success: true }
+  } catch (emailError) {
+    logger.error('Failed to send Amazon form email:', emailError)
+    return {
+      success: true,
+      warning: `${outcome} and the note was sent, but the Amazon form email failed to send`,
     }
   }
 }
@@ -489,6 +528,7 @@ export async function approveOrReapproveOrder({
   evaluationDate,
   diagnosis,
   withRestrictions = false,
+  amazonFormCondition,
   at,
 }: {
   submissionId: string
@@ -496,6 +536,7 @@ export async function approveOrReapproveOrder({
   evaluationDate?: string
   diagnosis?: string
   withRestrictions?: boolean
+  amazonFormCondition: string | null
   at: Date
 }): Promise<ActionResult> {
   const allowed = await permit(submissionId, 'approveManual', 'approve', 'reapprove')
@@ -507,7 +548,7 @@ export async function approveOrReapproveOrder({
   }
   return issueSubmissionApproval(
     allowed.value,
-    { adminId: doctorId, at, diagnosis: diagnosis || null, withRestrictions },
+    { adminId: doctorId, at, diagnosis: diagnosis || null, withRestrictions, amazonFormCondition },
     evaluationDate
   )
 }

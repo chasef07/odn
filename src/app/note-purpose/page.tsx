@@ -24,7 +24,7 @@ import {
   LEGAL_NOTE_PURPOSE_ERROR,
   notePurposeSchema,
 } from '@/lib/validation-schemas'
-import { NOTE_PURPOSES } from '@/lib/form-constants'
+import { isWorkPurpose, NOTE_PURPOSES } from '@/lib/form-constants'
 import { useI18n } from '@/components/i18n/I18nProvider'
 import type { z } from 'zod'
 
@@ -62,6 +62,9 @@ const INSURANCE_CLAIM_OPTIONS = [
 
 const INSURANCE_CLAIM_QUESTION = 'Is this for an insurance claim?'
 
+const AMAZON_FORM_LABEL =
+  'I am an Amazon employee and would like to receive a completed Health Care Provider Form in addition to my note.'
+
 const ROUTE = '/note-purpose'
 
 type FormData = z.input<typeof notePurposeSchema>
@@ -89,6 +92,7 @@ export default function NotePurposePage() {
       notePurpose: savedData.notePurpose || null,
       otherNotePurpose: savedData.otherNotePurpose || '',
       travelInsuranceClaim: savedData.travelInsuranceClaim || null,
+      amazonFormRequested: savedData.amazonFormRequested === true,
     },
   })
 
@@ -99,6 +103,7 @@ export default function NotePurposePage() {
       if (event.target.value === 'legal') {
         setShowLegalMatterDialog(true)
       }
+      if (!isWorkPurpose(event.target.value)) setValue('amazonFormRequested', false)
     },
   })
 
@@ -193,6 +198,17 @@ export default function NotePurposePage() {
               gridClassName="grid grid-cols-2 gap-2.5"
             />
           </div>
+        )}
+
+        {isWorkPurpose(selectedPurpose) && (
+          <label className="text-muted-foreground flex cursor-pointer items-start gap-2 text-sm">
+            <input
+              type="checkbox"
+              {...register('amazonFormRequested')}
+              className="accent-primary mt-0.5 h-4 w-4 shrink-0"
+            />
+            <span>{AMAZON_FORM_LABEL}</span>
+          </label>
         )}
 
         <FormNavigation backRoute={backRoute(ROUTE, savedData)} isSubmitting={isSubmitting} />

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   createNoteVerificationWithUniqueIdentifiers,
+  findFirstIssueDate,
   findNoteVerificationByMedicalRecordNumber,
   findNoteVerificationBySlug,
   revokeNoteVerificationById,
@@ -63,7 +64,7 @@ function newVerification(suffix: string, submissionId = 'sub_1'): NewNoteVerific
 async function seedVerification(
   id: string,
   submissionId: string,
-  state: Partial<Pick<NoteVerification, 'status' | 'revokedAt'>> = {}
+  state: Partial<Pick<NoteVerification, 'status' | 'revokedAt' | 'issueDate' | 'createdAt'>> = {}
 ) {
   await db.affected(
     sql`${insert(noteVerifications, {
@@ -71,7 +72,8 @@ async function seedVerification(
       id,
       status: state.status ?? 'ACTIVE',
       revokedAt: state.revokedAt ?? null,
-      createdAt: seededAt,
+      ...(state.issueDate && { issueDate: state.issueDate }),
+      createdAt: state.createdAt ?? seededAt,
       updatedAt: seededAt,
     })}`
   )
@@ -213,6 +215,36 @@ describe('note verification lookups', () => {
       submission: { status: 'APPROVED', refundedAt: null },
     })
     expect(await findNoteVerificationByMedicalRecordNumber('MRNmissing')).toBeNull()
+  })
+})
+
+describe('findFirstIssueDate', () => {
+  const on = (day: number) => new Date(Date.UTC(2026, 3, day))
+
+  it('is the first note that was issued, skipping failed attempts and other orders', async () => {
+    await seedSubmission('sub_1')
+    await seedSubmission('sub_2')
+    await seedVerification('latest', 'sub_1', { issueDate: on(15), createdAt: on(15) })
+    await seedVerification('first', 'sub_1', {
+      status: 'REVOKED',
+      revokedAt: on(15),
+      issueDate: on(7),
+      createdAt: on(7),
+    })
+    await seedVerification('failed', 'sub_1', { issueDate: on(5), createdAt: on(6) })
+    await revokeNoteVerificationById('failed', on(6))
+    await seedVerification('other', 'sub_2', { issueDate: on(1), createdAt: on(1) })
+
+    expect(await findFirstIssueDate('sub_1')).toEqual(on(7))
+  })
+
+  it('does not count a new record revoked at the moment it was created', async () => {
+    await seedSubmission('sub_1')
+    const failed = await createNoteVerificationWithUniqueIdentifiers(() => newVerification('1'), 5)
+    expect(await findFirstIssueDate('sub_1')).toEqual(failed.issueDate)
+
+    await revokeNoteVerificationById(failed.id, failed.createdAt)
+    await expect(findFirstIssueDate('sub_1')).rejects.toThrow('no issued note')
   })
 })
 

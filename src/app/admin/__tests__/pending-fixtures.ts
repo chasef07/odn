@@ -37,6 +37,8 @@ export function pendingSubmission(overrides: Partial<Submission>): Submission {
     injuryBodyPart: null,
     caregiverMedicalIssue: null,
     travelInsuranceClaim: null,
+    amazonFormRequested: false,
+    amazonFormCondition: null,
     symptoms: ['Fever'],
     otherSymptomText: null,
     additionalInformation: null,

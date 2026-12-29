@@ -122,6 +122,10 @@ const optionalText = z
   .string({ error: 'Expected text' })
   .nullish()
   .transform((value) => value?.trim() || null)
+const optionalFlag = z
+  .boolean({ error: 'Expected true or false' })
+  .nullish()
+  .transform((value) => value === true)
 
 export const intakeSubmissionSchema = z.object({
   state: requiredText,
@@ -139,6 +143,7 @@ export const intakeSubmissionSchema = z.object({
   notePurpose: requiredText,
   otherNotePurpose: optionalText,
   travelInsuranceClaim: optionalText,
+  amazonFormRequested: optionalFlag,
   firstDayOff: requiredDate,
   lastDayOff: requiredDate,
   absenceReason: requiredText,
@@ -152,10 +157,7 @@ export const intakeSubmissionSchema = z.object({
     .transform((value) => value ?? null),
   otherSymptomText: optionalText,
   additionalInformation: optionalText,
-  smsOptIn: z
-    .boolean({ error: 'Expected true or false' })
-    .nullish()
-    .transform((value) => value === true),
+  smsOptIn: optionalFlag,
 })
 
 export type IntakeSubmission = z.output<typeof intakeSubmissionSchema>

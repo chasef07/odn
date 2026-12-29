@@ -18,6 +18,7 @@ import { toE164UsPhone } from '@/lib/phone-utils'
 import { loggedIssues, parseIntake } from '@/lib/intake'
 import { INTERNAL_ONLY_MAYBE_REASON } from '@/lib/maybe-reasons'
 import { parseAttribution } from '@/lib/attribution'
+import { isWorkPurpose } from '@/lib/form-constants'
 import { revalidatePath } from 'next/cache'
 
 const ENDPOINT = '/api/webhooks/stripe-prod3'
@@ -195,6 +196,7 @@ export async function POST(request: NextRequest) {
         notePurpose: data.notePurpose,
         otherNotePurpose: data.otherNotePurpose,
         travelInsuranceClaim: data.notePurpose === 'travel' ? data.travelInsuranceClaim : null,
+        amazonFormRequested: isWorkPurpose(data.notePurpose) && data.amazonFormRequested,
         absenceReason: data.absenceReason,
         otherAbsenceReason: data.otherAbsenceReason,
         appointmentType:

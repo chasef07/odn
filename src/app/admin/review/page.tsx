@@ -24,6 +24,8 @@ import { DATES_EXCEED_ALLOWED_RANGE_REASON } from '@/lib/maybe-reasons'
 import { ABSENCE_REASONS, NOTE_PURPOSES } from '@/lib/form-constants'
 import type { DenialReasonChoice, Submission } from '@/db/types'
 import { getSubmissionsForReview, getMonthlyLimitData } from '@/app/admin/_actions/queues'
+import { AmazonFormAnswer } from '@/components/admin/AmazonFormAnswer'
+import { needsAmazonAnswer } from '@/lib/amazon-form'
 import { ApprovalEmailSelect } from '@/components/admin/ApprovalEmailSelect'
 import { STANDARD_APPROVAL_EMAIL, type ApprovalEmailChoice } from '@/lib/approval-emails'
 import { approveSubmission } from '@/app/admin/_actions/approve'
@@ -61,6 +63,7 @@ export default function AdminReviewPage() {
   const [isLoadingMonthlyData, setIsLoadingMonthlyData] = useState(false)
   const [withRestrictions, setWithRestrictions] = useState(false)
   const [emailChoice, setEmailChoice] = useState<ApprovalEmailChoice>(STANDARD_APPROVAL_EMAIL)
+  const [amazonFormCondition, setAmazonFormCondition] = useState('')
   const [isGuardianRemovalPending, setIsGuardianRemovalPending] = useState(false)
   const [classificationDraft, setClassificationDraft] = useState<{
     notePurpose: string
@@ -219,6 +222,7 @@ export default function AdminReviewPage() {
     setApprovalError(null)
     setReviewWarning(null)
     setEmailChoice(STANDARD_APPROVAL_EMAIL)
+    setAmazonFormCondition(currentSubmission.amazonFormCondition ?? '')
     setShowApprovalDialog(true)
   }
 
@@ -233,7 +237,8 @@ export default function AdminReviewPage() {
       evaluationDate,
       diagnosis || undefined,
       withRestrictions,
-      emailChoice
+      emailChoice,
+      amazonFormCondition
     )
 
     if (result.success) {
@@ -610,6 +615,15 @@ export default function AdminReviewPage() {
             </div>
           )}
 
+          {currentSubmission && (
+            <AmazonFormAnswer
+              order={currentSubmission}
+              value={amazonFormCondition}
+              onChange={setAmazonFormCondition}
+              disabled={isReviewActionDisabled}
+            />
+          )}
+
           <ApprovalEmailSelect
             value={emailChoice}
             onChange={setEmailChoice}
@@ -626,7 +640,10 @@ export default function AdminReviewPage() {
             </Button>
             <Button
               onClick={handleApproveConfirm}
-              disabled={isReviewActionDisabled}
+              disabled={
+                isReviewActionDisabled ||
+                (currentSubmission && needsAmazonAnswer(currentSubmission, amazonFormCondition))
+              }
               className="bg-green-600 hover:bg-green-700"
             >
               {isTransitioning ? 'Approving...' : 'Approve & Send PDF'}

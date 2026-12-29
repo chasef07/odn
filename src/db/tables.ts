@@ -141,6 +141,8 @@ export const submissions = defineTable<Submission>('submissions', {
   injuryBodyPart: nullable('injury_body_part', 'text'),
   caregiverMedicalIssue: nullable('caregiver_medical_issue', 'text'),
   travelInsuranceClaim: nullable('travel_insurance_claim', 'text'),
+  amazonFormRequested: col('amazon_form_requested', 'bool'),
+  amazonFormCondition: nullable('amazon_form_condition', 'text'),
   symptoms: nullableJson('symptoms'),
   otherSymptomText: nullable('other_symptom_text', 'text'),
   additionalInformation: nullable('additional_information', 'text'),

@@ -4,6 +4,7 @@ import { publicEnv } from '@/lib/public-env'
 import { render } from '@react-email/render'
 import DenialEmail from '@/emails/DenialEmail'
 import ApprovalEmail from '@/emails/ApprovalEmail'
+import AmazonFormEmail from '@/emails/AmazonFormEmail'
 import PaymentConfirmationEmail from '@/emails/PaymentConfirmationEmail'
 import FollowUpEmail from '@/emails/FollowUpEmail'
 import BounceAlertEmail from '@/emails/BounceAlertEmail'
@@ -151,6 +152,25 @@ export async function sendApprovalEmail(input: ApprovalEmailInput) {
     subject: APPROVAL_EMAIL_SUBJECT,
     html: await render(approvalEmailBody(input)),
     attachments: [{ filename: input.pdfFilename, content: input.pdfBuffer }],
+  }))
+}
+
+export async function sendAmazonFormEmail({
+  to,
+  pdfBuffer,
+  pdfFilename,
+}: {
+  to: string
+  pdfBuffer: Buffer
+  pdfFilename: string
+}) {
+  return sendEmail('Amazon form email', async () => ({
+    from: env.RESEND_FROM_EMAIL,
+    replyTo: TEAM_INBOX,
+    to,
+    subject: 'Your Amazon Health Care Provider Form',
+    html: await render(AmazonFormEmail()),
+    attachments: [{ filename: pdfFilename, content: pdfBuffer }],
   }))
 }
 

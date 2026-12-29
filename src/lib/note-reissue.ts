@@ -1,4 +1,5 @@
 import {
+  findFirstIssueDate,
   revokeNoteVerificationById,
   revokeOtherNoteVerificationsForSubmission,
 } from '@/db/note-verifications'
@@ -17,12 +18,14 @@ import {
   utcDateFromDateOnly,
   type DateOnly,
 } from '@/lib/dates'
-import type { ApprovalEmailInput, PatientMailer } from '@/lib/email'
+import { wantsAmazonForm } from '@/lib/amazon-form'
+import { sendAmazonFormEmail, type ApprovalEmailInput, type PatientMailer } from '@/lib/email'
 import {
   createNoteVerification,
   getVerificationUrl,
   parseIssueDateInput,
 } from '@/lib/note-verification'
+import { generateAmazonFormFilename, generateAmazonFormPDF } from '@/lib/pdf/amazon-form'
 import { generateDoctorNotePDF, generatePDFFilename } from '@/lib/pdf/generate-pdf'
 import { generateQrCodeDataUrl } from '@/lib/qr-code'
 
@@ -149,6 +152,15 @@ export async function reissueApprovedNote(
     throw new MinorNeedsGuardianError()
   }
 
+  const amazonFormCondition = wantsAmazonForm(nextSubmission)
+    ? nextSubmission.amazonFormCondition
+    : null
+  if (wantsAmazonForm(nextSubmission) && !amazonFormCondition) {
+    throw new NoteReissueManualReviewError(
+      'The Amazon form has no saved answer; admin must reissue this note manually'
+    )
+  }
+
   await steps.assertStillWanted?.()
 
   const issueDate = parseIssueDateInput()
@@ -157,6 +169,7 @@ export async function reissueApprovedNote(
 
   let pdfBuffer: Buffer
   let pdfFilename: string
+  let amazonFormPdf: Buffer | null = null
   try {
     const qrCodeDataUrl = await generateQrCodeDataUrl(verificationUrl)
     pdfBuffer = await generateDoctorNotePDF(
@@ -171,6 +184,14 @@ export async function reissueApprovedNote(
       }
     )
     pdfFilename = generatePDFFilename(submission.id)
+    if (amazonFormCondition) {
+      amazonFormPdf = await generateAmazonFormPDF({
+        submission: nextSubmission,
+        condition: amazonFormCondition,
+        visitDate: await findFirstIssueDate(submissionId),
+        signedAt: at,
+      })
+    }
   } catch (error) {
     await revokeNoteVerificationById(noteVerification.id, at)
     throw new Error(
@@ -203,6 +224,7 @@ export async function reissueApprovedNote(
 
   await revokeOtherNoteVerificationsForSubmission(submissionId, noteVerification.id, at)
 
+  let delivered: boolean
   try {
     const sent = await steps.sendNote({
       to: nextSubmission.email,
@@ -214,13 +236,30 @@ export async function reissueApprovedNote(
       pdfBuffer,
       pdfFilename,
     })
-    if (sent.delivered) await recordApprovalEmailSent(submissionId, now())
+    delivered = sent.delivered
+    if (delivered) await recordApprovalEmailSent(submissionId, now())
   } catch (error) {
     throw new NoteEmailFailedError(
       `Updated note was generated but approval email failed: ${
         error instanceof Error ? error.message : 'Unknown error'
       }`
     )
+  }
+
+  if (delivered && amazonFormPdf) {
+    try {
+      await sendAmazonFormEmail({
+        to: nextSubmission.email,
+        pdfBuffer: amazonFormPdf,
+        pdfFilename: generateAmazonFormFilename(submission.id),
+      })
+    } catch (error) {
+      throw new NoteEmailFailedError(
+        `Updated note was sent but the Amazon form email failed: ${
+          error instanceof Error ? error.message : 'Unknown error'
+        }`
+      )
+    }
   }
 
   return {

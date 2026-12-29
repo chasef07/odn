@@ -18,6 +18,8 @@ export const ORDER = {
   notePurpose: 'work',
   otherNotePurpose: null,
   travelInsuranceClaim: null,
+  amazonFormRequested: false,
+  amazonFormCondition: null,
   absenceReason: 'Feeling sick',
   otherAbsenceReason: null,
   appointmentType: null,

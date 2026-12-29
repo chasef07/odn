@@ -13,6 +13,7 @@ export function savedChart(order: Submission): ChartEdits {
     evaluationDate: todayET(),
     diagnosis: order.approvalDiagnosis ?? '',
     withRestrictions: Boolean(order.approvalWithRestrictions),
+    amazonFormCondition: order.amazonFormCondition ?? '',
     symptoms: Array.isArray(order.symptoms)
       ? order.symptoms.filter((item): item is string => typeof item === 'string')
       : [],

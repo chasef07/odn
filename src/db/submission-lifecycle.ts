@@ -19,7 +19,11 @@ export function reservedRefundId(submissionId: string): string {
 }
 
 export type Review = { adminId: string; at: Date }
-export type Approval = Review & { diagnosis: string | null; withRestrictions: boolean }
+export type Approval = Review & {
+  diagnosis: string | null
+  withRestrictions: boolean
+  amazonFormCondition: string | null
+}
 export type Denial = Review & DenialChoice
 export type MaybeReview = Review & {
   reason: string
@@ -51,6 +55,7 @@ type OwnedColumn =
   | 'denialEmailSentAt'
   | 'approvalDiagnosis'
   | 'approvalWithRestrictions'
+  | 'amazonFormCondition'
 
 type Owned = Patch<Pick<Submission, OwnedColumn | 'status'>>
 type Decided = Owned & Pick<Submission, 'status'>
@@ -75,6 +80,7 @@ function approved(approval: Approval): Decided {
     denialNote: null,
     approvalDiagnosis: approval.diagnosis,
     approvalWithRestrictions: approval.withRestrictions,
+    amazonFormCondition: approval.amazonFormCondition,
   }
 }
 

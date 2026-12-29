@@ -91,6 +91,8 @@ export type Submission = {
   injuryBodyPart: string | null
   caregiverMedicalIssue: string | null
   travelInsuranceClaim: string | null
+  amazonFormRequested: boolean
+  amazonFormCondition: string | null
   symptoms: JsonValue | null
   otherSymptomText: string | null
   additionalInformation: string | null

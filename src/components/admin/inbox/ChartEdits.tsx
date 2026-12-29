@@ -1,9 +1,11 @@
 'use client'
 
 import { createContext, useContext, useState, type ReactNode } from 'react'
+import type { Submission } from '@/db/types'
 import { carryEdits, type ChartEdits } from './chart-edits'
 
 type Chart = {
+  order: Submission
   saved: ChartEdits
   edits: ChartEdits
   update: <K extends keyof ChartEdits>(field: K, value: ChartEdits[K]) => void
@@ -16,10 +18,12 @@ export function useChart(): Chart | null {
 }
 
 export function ChartEditsProvider({
+  order,
   saved,
   requested,
   children,
 }: {
+  order: Submission
   saved: ChartEdits
   requested: ChartEdits
   children: ReactNode
@@ -33,6 +37,7 @@ export function ChartEditsProvider({
   return (
     <ChartContext
       value={{
+        order,
         saved,
         edits,
         update: (field, value) => setEdits((current) => ({ ...current, [field]: value })),

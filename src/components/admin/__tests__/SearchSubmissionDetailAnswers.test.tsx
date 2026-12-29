@@ -48,6 +48,8 @@ const submission = {
   injuryBodyPart: null,
   caregiverMedicalIssue: null,
   travelInsuranceClaim: null,
+  amazonFormRequested: false,
+  amazonFormCondition: null,
   symptoms: ['Fall', 'Other'],
   otherSymptomText: 'Twisted ankle on stairs',
   additionalInformation: null,

@@ -1,8 +1,12 @@
 import { findActiveNoteVerification, type ActiveNoteVerification } from '@/db/email-agent'
+import { findFirstIssueDate } from '@/db/note-verifications'
 import { findSubmissionById, recordApprovalEmailSent } from '@/db/submissions'
 import { SubmissionStatus, type Submission } from '@/db/types'
-import { now } from '@/lib/dates'
+import { wantsAmazonForm } from '@/lib/amazon-form'
+import { instantOf, now } from '@/lib/dates'
+import { sendAmazonFormEmail } from '@/lib/email'
 import { getVerificationUrl } from '@/lib/note-verification'
+import { generateAmazonFormFilename, generateAmazonFormPDF } from '@/lib/pdf/amazon-form'
 import { generateDoctorNotePDF, generatePDFFilename } from '@/lib/pdf/generate-pdf'
 import { generateQrCodeDataUrl } from '@/lib/qr-code'
 import type { ResendNoteInput, ResendNoteResult, SendPatientEmail } from '../types'
@@ -48,6 +52,17 @@ export async function renderActiveNote(submissionId: string): Promise<ActiveNote
   }
 }
 
+async function renderSentAmazonForm(submission: Submission): Promise<Buffer | null> {
+  if (!wantsAmazonForm(submission) || !submission.amazonFormCondition) return null
+  if (!submission.reviewedAt) throw new Error('The approval date is unknown')
+  return generateAmazonFormPDF({
+    submission,
+    condition: submission.amazonFormCondition,
+    visitDate: await findFirstIssueDate(submission.id),
+    signedAt: instantOf(submission.reviewedAt),
+  })
+}
+
 export async function resendNote(
   { submissionId, verificationId }: ResendNoteInput,
   { sendPatientEmail }: { sendPatientEmail: SendPatientEmail }
@@ -57,6 +72,7 @@ export async function resendNote(
     throw new Error('The active verification changed since the workflow read it')
   }
   const { submission } = note
+  const amazonFormPdf = await renderSentAmazonForm(submission)
 
   const sent = await sendPatientEmail({
     to: submission.email,
@@ -68,7 +84,16 @@ export async function resendNote(
     pdfBuffer: note.pdfBuffer,
     pdfFilename: note.pdfFilename,
   })
-  if (sent.delivered) await recordApprovalEmailSent(submissionId, now())
+  if (sent.delivered) {
+    await recordApprovalEmailSent(submissionId, now())
+    if (amazonFormPdf) {
+      await sendAmazonFormEmail({
+        to: submission.email,
+        pdfBuffer: amazonFormPdf,
+        pdfFilename: generateAmazonFormFilename(submission.id),
+      })
+    }
+  }
 
   return { submissionId, verificationId }
 }

@@ -6,6 +6,7 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
+import { approvalSendsAmazonForm } from '@/lib/amazon-form'
 import { inclusiveDayCount, parseDateOnly } from '@/lib/dates'
 import { daysOff } from '@/lib/email-agent/decisions'
 import { ABSENCE_REASONS, NOTE_PURPOSES, SYMPTOMS_BY_REASON } from '@/lib/form-constants'
@@ -30,7 +31,7 @@ export function ChartForm({
   const notify = useNotice()
   const [note, setNote] = useState<string | null>(null)
   if (!chart) return null
-  const { saved, edits, update } = chart
+  const { order, saved, edits, update } = chart
 
   function saveAndSend() {
     setNote(null)
@@ -123,6 +124,8 @@ export function ChartForm({
           <Label htmlFor={`restrictions-${requestId}`}>Include restrictions</Label>
         </div>
       </div>
+      {approvalSendsAmazonForm({ ...order, notePurpose: edits.notePurpose }) &&
+        field('amazonFormCondition', 'Amazon form A2: health condition (required)')}
       <details className="text-sm">
         <summary className="cursor-pointer font-medium text-gray-700">
           Name, email, date of birth, symptoms and reason

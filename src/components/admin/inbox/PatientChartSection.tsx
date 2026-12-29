@@ -1,5 +1,6 @@
 import Link from 'next/link'
 import type { ReactNode } from 'react'
+import { AmazonFormTag } from '@/components/admin/AmazonFormTag'
 import { StatusBadge } from '@/components/admin/StatusBadge'
 import { refundState } from '@/db/submission-lifecycle'
 import type { Submission } from '@/db/types'
@@ -66,7 +67,8 @@ export function PatientChartSection({
           </h3>
           <p>
             <span className="text-muted-foreground">Name: </span>
-            {submission.patientFirstName} {submission.patientLastName}
+            {submission.patientFirstName} {submission.patientLastName}{' '}
+            <AmazonFormTag order={submission} />
           </p>
           <p>
             <span className="text-muted-foreground">DOB: </span>
