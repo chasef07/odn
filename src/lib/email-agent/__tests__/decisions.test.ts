@@ -12,6 +12,22 @@ import {
   takesText,
 } from '../decisions'
 
+type Order = Parameters<typeof issueReply>[4]
+
+const APPROVED: Order = { status: 'APPROVED', approvalEmailSentAt: null }
+const DENIED_LATER: Order = { status: 'DENIED', approvalEmailSentAt: new Date(0) }
+const NEVER_APPROVED: Order = { status: 'MAYBE', approvalEmailSentAt: null }
+
+function reply(
+  kind: Parameters<typeof issueReply>[0],
+  action: Parameters<typeof issueReply>[1],
+  text: string,
+  amount: string | null = null,
+  order: Order = null
+) {
+  return issueReply(kind, action, text, amount, order)
+}
+
 describe('support issue decisions', () => {
   it('sorts each request into the card Jason sees', () => {
     expect(issueKind('REFUND')).toBe('refund')
@@ -65,41 +81,67 @@ describe('support issue decisions', () => {
   })
 
   it('emails the agreed wording for each action and skips extra replies when a note email goes out', () => {
-    expect(issueReply('REFUND', 'approve', '', '$24.95')?.text).toContain(
+    expect(reply('REFUND', 'approve', '', '$24.95')?.text).toContain(
       'We have issued a refund of $24.95'
     )
-    expect(() => issueReply('REFUND', 'approve', '')).toThrow('amount')
-    expect(issueReply('DATES', 'approve', '')).toBeNull()
-    expect(issueReply('DIAGNOSIS', 'approve', '', undefined, true)).toBeNull()
-    expect(issueReply('DIAGNOSIS', 'approve', 'Updated answer.', undefined, false)?.text).toContain(
+    expect(() => reply('REFUND', 'approve', '')).toThrow('amount')
+    expect(reply('DATES', 'approve', '')).toBeNull()
+    expect(reply('DIAGNOSIS', 'approve', '', null, APPROVED)).toBeNull()
+    expect(reply('DIAGNOSIS', 'approve', 'Updated answer.', null, null)?.text).toContain(
       'Updated answer.'
     )
-    expect(issueReply('REFUND', 'deny', '')?.templateId).toBe('decision_refund_declined')
-    expect(issueReply('EXTENSION', 'deny', '')?.templateId).toBe('decision_dates_declined')
-    expect(
-      issueReply('EXTENSION', 'deny', 'Sorry, you already reached the limit.')?.text
-    ).toContain('Sorry, you already reached the limit.')
-    expect(issueReply('FORM', 'deny', '')?.templateId).toBe('decision_question_declined')
-    expect(issueReply('DATES', 'askInfo', 'Which day did you return?')?.text).toContain(
+    expect(reply('REFUND', 'deny', '')?.templateId).toBe('decision_refund_declined')
+    expect(reply('EXTENSION', 'deny', '')?.templateId).toBe('decision_dates_declined')
+    expect(reply('EXTENSION', 'deny', 'Sorry, you already reached the limit.')?.text).toContain(
+      'Sorry, you already reached the limit.'
+    )
+    expect(reply('FORM', 'deny', '')?.templateId).toBe('decision_question_declined')
+    expect(reply('DATES', 'askInfo', 'Which day did you return?')?.text).toContain(
       'Which day did you return?'
     )
-    expect(issueReply('FORM', 'approve', 'We do not fill out that form.')?.text).toContain(
+    expect(reply('FORM', 'approve', 'We do not fill out that form.')?.text).toContain(
       'We do not fill out that form.'
     )
-    expect(issueReply('REVIEW', 'handled', '')).toBeNull()
-    expect(issueReply('REVIEW', 'approve', 'We resent your note.')).toMatchObject({
+    expect(reply('REVIEW', 'handled', '')).toBeNull()
+    expect(reply('REVIEW', 'approve', 'We resent your note.')).toMatchObject({
       templateId: 'decision_doctor_answer',
       text: expect.stringContaining('We resent your note.'),
     })
   })
 
+  it('says the refund went out, and mentions a note only when the order had one', () => {
+    const issued = (order: Order) => reply('REFUND', 'approve', '', '$24.95', order)?.text
+    const refunded = 'We have issued a refund of $24.95 to your original payment method.'
+    const voided = 'Your note is now voided and can no longer be verified.'
+
+    for (const order of [APPROVED, DENIED_LATER]) {
+      expect(issued(order)).toContain(`${refunded} ${voided}\n`)
+    }
+    expect(issued(NEVER_APPROVED)).toContain(`${refunded}\n`)
+    expect(issued(NEVER_APPROVED)).not.toMatch(/your note/i)
+  })
+
+  it('declines a refund, and mentions a note only when the order had one', () => {
+    const refusal = 'Unfortunately, we are not able to issue a refund for this request.'
+    const sorry = 'We apologize for any inconvenience.'
+
+    for (const [order, text] of [
+      [APPROVED, `${refusal} Your note stays valid. ${sorry}`],
+      [DENIED_LATER, `${refusal} Your note stays valid. ${sorry}`],
+      [NEVER_APPROVED, `${refusal} ${sorry}`],
+    ] as const) {
+      expect(defaultDeclineText('REFUND', order)).toBe(text)
+      expect(reply('REFUND', 'deny', '', null, order)?.text).toContain(text)
+    }
+  })
+
   it('provides an editable default decline message per issue kind', () => {
-    expect(defaultDeclineText('DATES')).toMatch(/already reached the limit/)
-    expect(defaultDeclineText('DIAGNOSIS')).toMatch(/already reached the limit/)
-    expect(defaultDeclineText('REFUND')).toMatch(/not able to issue a refund/)
-    expect(defaultDeclineText('FORM')).toMatch(/not able to help/)
+    expect(defaultDeclineText('DATES', null)).toMatch(/already reached the limit/)
+    expect(defaultDeclineText('DIAGNOSIS', null)).toMatch(/already reached the limit/)
+    expect(defaultDeclineText('REFUND', null)).toMatch(/not able to issue a refund/)
+    expect(defaultDeclineText('FORM', null)).toMatch(/not able to help/)
     for (const kind of ['REFUND', 'FORM', 'REVIEW'] as const) {
-      expect(defaultDeclineText(kind)).not.toMatch(/doctor/i)
+      expect(defaultDeclineText(kind, null)).not.toMatch(/doctor/i)
     }
   })
 

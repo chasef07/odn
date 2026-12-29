@@ -62,6 +62,8 @@ export const REPLY_EFFECT: Record<TemplateId, ReplyEffect> = {
   decision_dates_declined: 'resolves',
   decision_refund_issued: 'resolves',
   decision_refund_declined: 'resolves',
+  decision_refund_issued_no_note: 'resolves',
+  decision_refund_declined_no_note: 'resolves',
   decision_question_declined: 'resolves',
   decision_doctor_answer: 'resolves',
 }

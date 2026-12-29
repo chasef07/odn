@@ -15,6 +15,11 @@ import {
 import { Tailwind } from '@react-email/tailwind'
 import { getRecipientName, getAbsenceFromText } from '@/lib/email-helpers'
 import { currentYearET } from '@/lib/dates'
+import {
+  STANDARD_APPROVAL_EMAIL,
+  approvalEmailMessage,
+  type ApprovalEmailChoice,
+} from '@/lib/approval-emails'
 
 interface ApprovalEmailProps {
   patientName: string
@@ -22,13 +27,16 @@ interface ApprovalEmailProps {
   absenceReason: string
   medicalRecordNumber?: string
   verificationUrl?: string
+  emailChoice?: ApprovalEmailChoice
 }
 
 export const ApprovalEmail = ({
   patientName = 'Patient',
   notePurpose = 'work',
   absenceReason = 'Feeling sick',
+  emailChoice = STANDARD_APPROVAL_EMAIL,
 }: ApprovalEmailProps) => {
+  const message = approvalEmailMessage(emailChoice)
   const isCaregiver = absenceReason === 'Taking care of someone'
   const isAppointment = absenceReason === "Doctor's appointment"
 
@@ -67,85 +75,97 @@ export const ApprovalEmail = ({
                 Hi <strong>{patientName}</strong>,
               </Text>
 
-              <Text className="mb-6 text-base leading-relaxed text-gray-700">
-                We want to start by thanking you for entrusting us with your health needs. Please
-                find the attached doctor&apos;s note for a medically excused absence{' '}
-                {getAbsenceFromText(notePurpose)}.
-              </Text>
+              {message ? (
+                message.split('\n\n').map((paragraph) => (
+                  <Text key={paragraph} className="mb-6 text-base leading-relaxed text-gray-700">
+                    {paragraph}
+                  </Text>
+                ))
+              ) : (
+                <>
+                  <Text className="mb-6 text-base leading-relaxed text-gray-700">
+                    We want to start by thanking you for entrusting us with your health needs.
+                    Please find the attached doctor&apos;s note for a medically excused absence{' '}
+                    {getAbsenceFromText(notePurpose)}.
+                  </Text>
 
-              <Heading className="mb-4 text-xl font-bold text-gray-900">
-                A few important points…
-              </Heading>
+                  <Heading className="mb-4 text-xl font-bold text-gray-900">
+                    A few important points…
+                  </Heading>
 
-              <Row className="mb-8 items-start">
-                <Column className="w-8">
-                  <Text className="m-0 text-xl font-bold" style={{ color: '#009ed9' }}>
-                    1
-                  </Text>
-                </Column>
-                <Column>
-                  <Text className="m-0 text-base leading-relaxed text-gray-700">
-                    Please review the note to make sure that the information is accurate. If you
-                    need us to make any changes, please text &ldquo;help&rdquo; to{' '}
-                    <Link
-                      href="sms:+18886611941"
-                      className="font-medium no-underline"
-                      style={{ color: '#009ed9' }}
-                    >
-                      (888) 661-1941
-                    </Link>{' '}
-                    to reach our support team. You can also reply to{' '}
-                    <Link
-                      href="mailto:hello@onlinedoctornote.com"
-                      className="font-medium no-underline"
-                      style={{ color: '#009ed9' }}
-                    >
-                      hello@onlinedoctornote.com
-                    </Link>{' '}
-                    with instructions and we will promptly handle it.
-                  </Text>
-                </Column>
-              </Row>
+                  <Row className="mb-8 items-start">
+                    <Column className="w-8">
+                      <Text className="m-0 text-xl font-bold" style={{ color: '#009ed9' }}>
+                        1
+                      </Text>
+                    </Column>
+                    <Column>
+                      <Text className="m-0 text-base leading-relaxed text-gray-700">
+                        Please review the note to make sure that the information is accurate. If you
+                        need us to make any changes, please text &ldquo;help&rdquo; to{' '}
+                        <Link
+                          href="sms:+18886611941"
+                          className="font-medium no-underline"
+                          style={{ color: '#009ed9' }}
+                        >
+                          (888) 661-1941
+                        </Link>{' '}
+                        to reach our support team. You can also reply to{' '}
+                        <Link
+                          href="mailto:hello@onlinedoctornote.com"
+                          className="font-medium no-underline"
+                          style={{ color: '#009ed9' }}
+                        >
+                          hello@onlinedoctornote.com
+                        </Link>{' '}
+                        with instructions and we will promptly handle it.
+                      </Text>
+                    </Column>
+                  </Row>
 
-              <Row className="mb-8 items-start">
-                <Column className="w-8">
-                  <Text className="m-0 text-xl font-bold" style={{ color: '#009ed9' }}>
-                    2
-                  </Text>
-                </Column>
-                <Column>
-                  <Text className="m-0 text-base leading-relaxed text-gray-700">
-                    If your {getRecipientName(notePurpose)} needs further verification, please ask
-                    them to scan the QR code on the note.
-                  </Text>
-                  <Text className="mt-3 mb-0 text-base leading-relaxed text-gray-700">
-                    Please know that if we are contacted to verify a note, we will never provide any
-                    personal health information without your written request.
-                  </Text>
-                </Column>
-              </Row>
+                  <Row className="mb-8 items-start">
+                    <Column className="w-8">
+                      <Text className="m-0 text-xl font-bold" style={{ color: '#009ed9' }}>
+                        2
+                      </Text>
+                    </Column>
+                    <Column>
+                      <Text className="m-0 text-base leading-relaxed text-gray-700">
+                        If your {getRecipientName(notePurpose)} needs further verification, please
+                        ask them to scan the QR code on the note.
+                      </Text>
+                      <Text className="mt-3 mb-0 text-base leading-relaxed text-gray-700">
+                        Please know that if we are contacted to verify a note, we will never provide
+                        any personal health information without your written request.
+                      </Text>
+                    </Column>
+                  </Row>
 
-              <Text className="mb-6 text-base leading-relaxed text-gray-700">
-                {isCaregiver ? (
-                  <>
-                    We hope that the needed time off is helpful as we know just how difficult taking
-                    care of a family member with health issues can be.
-                  </>
-                ) : isAppointment ? (
-                  <>We hope that the needed time off is helpful to attend your appointment.</>
-                ) : (
-                  <>
-                    We hope that the needed time off is helpful and that you are already starting to
-                    feel much better. Please make sure you seek in-person medical attention if your
-                    medical condition has not improved, or has worsened.
-                  </>
-                )}
-              </Text>
+                  <Text className="mb-6 text-base leading-relaxed text-gray-700">
+                    {isCaregiver ? (
+                      <>
+                        We hope that the needed time off is helpful as we know just how difficult
+                        taking care of a family member with health issues can be.
+                      </>
+                    ) : isAppointment ? (
+                      <>We hope that the needed time off is helpful to attend your appointment.</>
+                    ) : (
+                      <>
+                        We hope that the needed time off is helpful and that you are already
+                        starting to feel much better. Please make sure you seek in-person medical
+                        attention if your medical condition has not improved, or has worsened.
+                      </>
+                    )}
+                  </Text>
+                </>
+              )}
 
               <Text className="mb-8 text-base leading-relaxed text-gray-700">
-                To better health!
+                {message ? 'Thank you,' : 'To better health!'}
                 <br />
-                <strong>The OnlineDoctorNote.com Team</strong>
+                <strong>
+                  {message ? 'The OnlineDoctorNote Team' : 'The OnlineDoctorNote.com Team'}
+                </strong>
               </Text>
 
               <Hr className="my-8 border-gray-200" />

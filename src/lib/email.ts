@@ -7,7 +7,8 @@ import ApprovalEmail from '@/emails/ApprovalEmail'
 import PaymentConfirmationEmail from '@/emails/PaymentConfirmationEmail'
 import FollowUpEmail from '@/emails/FollowUpEmail'
 import BounceAlertEmail from '@/emails/BounceAlertEmail'
-import MaybeEmail from '@/emails/MaybeEmail'
+import MaybeEmail, { MaybeReminderEmail } from '@/emails/MaybeEmail'
+import type { ApprovalEmailChoice } from '@/lib/approval-emails'
 import {
   MORE_INFO_NEEDED_REASON,
   type MaybeApprovedDays,
@@ -115,6 +116,7 @@ export type ApprovalEmailInput = {
   verificationUrl?: string
   pdfBuffer: Buffer
   pdfFilename: string
+  emailChoice?: ApprovalEmailChoice
 }
 
 export const APPROVAL_EMAIL_SUBJECT = "Your Doctor's Note is Approved!"
@@ -126,6 +128,7 @@ function approvalEmailBody(input: ApprovalEmailInput) {
     absenceReason: input.absenceReason,
     medicalRecordNumber: input.medicalRecordNumber,
     verificationUrl: input.verificationUrl,
+    emailChoice: input.emailChoice,
   })
 }
 
@@ -191,14 +194,73 @@ export async function sendPaymentConfirmationEmail({
   )
 }
 
+export function maybeThreadReference(submissionId: string): string {
+  return `<maybe-${submissionId}@onlinedoctornote.com>`
+}
+
+export function maybeEmailSubject(reason: string | null): string {
+  return reason === MORE_INFO_NEEDED_REASON
+    ? "More information needed for your doctor's note request"
+    : "Update on your doctor's note request"
+}
+
+export function maybeReplySubject(reason: string | null): string {
+  return `Re: ${maybeEmailSubject(reason)}`
+}
+
+export async function sendInMaybeThread({
+  to,
+  reason,
+  submissionId,
+  body,
+  idempotencyKey,
+}: {
+  to: string
+  reason: string | null
+  submissionId: string
+  body: { html: string } | { text: string }
+  idempotencyKey?: string
+}) {
+  const thread = maybeThreadReference(submissionId)
+  return sendEmail(
+    'email in the Maybe thread',
+    () => ({
+      from: env.RESEND_FROM_EMAIL,
+      replyTo: TEAM_INBOX,
+      to,
+      subject: maybeReplySubject(reason),
+      headers: { 'In-Reply-To': thread, References: thread },
+      ...body,
+    }),
+    idempotencyKey ? { idempotencyKey } : undefined
+  )
+}
+
+export async function sendMaybeReminderEmail({
+  patientName,
+  text,
+  ...mail
+}: {
+  to: string
+  patientName: string
+  reason: string | null
+  submissionId: string
+  text: string
+}) {
+  const html = await render(MaybeReminderEmail({ patientName, text }))
+  return sendInMaybeThread({ ...mail, body: { html } })
+}
+
 export async function sendMaybeEmail({
   to,
   patientName,
+  submissionId,
   reason,
   approvedDays,
 }: {
   to: string
   patientName: string
+  submissionId: string
   reason: MaybeReason
   approvedDays?: MaybeApprovedDays | null
 }) {
@@ -206,10 +268,8 @@ export async function sendMaybeEmail({
     from: env.RESEND_FROM_EMAIL,
     replyTo: TEAM_INBOX,
     to,
-    subject:
-      reason === MORE_INFO_NEEDED_REASON
-        ? "More information needed for your doctor's note request"
-        : "Update on your doctor's note request",
+    subject: maybeEmailSubject(reason),
+    headers: { References: maybeThreadReference(submissionId) },
     html: await render(MaybeEmail({ patientName, reason, approvedDays })),
   }))
 }

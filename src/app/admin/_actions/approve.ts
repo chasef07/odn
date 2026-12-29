@@ -2,6 +2,7 @@
 
 import { permit, transition } from '@/db/submission-lifecycle'
 import { logger } from '@/lib/logger'
+import type { ApprovalEmailChoice } from '@/lib/approval-emails'
 import { adminAction } from '@/lib/admin-session'
 import {
   QUEUE_PATHS,
@@ -19,7 +20,8 @@ export const approveSubmission = adminAction(
     submissionId: string,
     evaluationDate?: string,
     diagnosis?: string,
-    withRestrictions: boolean = false
+    withRestrictions: boolean = false,
+    emailChoice?: ApprovalEmailChoice
   ): Promise<ActionResult> => {
     try {
       const allowed = await permit(submissionId, 'approveManual', 'approve')
@@ -38,7 +40,8 @@ export const approveSubmission = adminAction(
       const result = await issueSubmissionApproval(
         allowed.value,
         { ...review, diagnosis: diagnosis || null, withRestrictions },
-        evaluationDate
+        evaluationDate,
+        emailChoice
       )
       if (result.success) {
         if (!result.warning) {
@@ -63,7 +66,8 @@ export const reApproveSubmission = adminAction(
     submissionId: string,
     evaluationDate?: string,
     diagnosis?: string,
-    withRestrictions: boolean = false
+    withRestrictions: boolean = false,
+    emailChoice?: ApprovalEmailChoice
   ): Promise<ActionResult> => {
     try {
       const allowed = await permit(submissionId, 'reapprove')
@@ -73,7 +77,8 @@ export const reApproveSubmission = adminAction(
       const result = await issueSubmissionApproval(
         allowed.value,
         { adminId: doctorId, at, diagnosis: diagnosis || null, withRestrictions },
-        evaluationDate
+        evaluationDate,
+        emailChoice
       )
       if (result.success) {
         if (!result.warning) {

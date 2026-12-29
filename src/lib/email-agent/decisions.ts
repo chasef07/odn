@@ -1,4 +1,9 @@
-import type { ChangeRequestKind } from '@/db/types'
+import {
+  NO_REPLY_REFUND,
+  SubmissionStatus,
+  type ChangeRequestKind,
+  type Submission,
+} from '@/db/types'
 import { TEMPLATES, renderTemplate, wrapEmailBody, type Reply, type TemplateId } from './templates'
 
 export const ISSUE_ACTIONS = ['approve', 'deny', 'askInfo', 'handled', 'refund'] as const
@@ -29,6 +34,17 @@ export function issueKind(kind: ChangeRequestKind): IssueKind {
 export function isNoteIssue(kind: ChangeRequestKind): boolean {
   const issue = issueKind(kind)
   return issue === 'dates' || issue === 'note'
+}
+
+export function isNoReplyRefund(request: { kind: ChangeRequestKind; proposed: unknown }): boolean {
+  const { kind, proposed } = request
+  return (
+    kind === 'REFUND' &&
+    typeof proposed === 'object' &&
+    proposed !== null &&
+    'reason' in proposed &&
+    proposed.reason === NO_REPLY_REFUND
+  )
 }
 
 export function isDoctorDecision(kind: ChangeRequestKind): boolean {
@@ -72,10 +88,20 @@ export function askForInfo(kind: ChangeRequestKind, proposed: unknown): string {
   }
 }
 
-export function defaultDeclineText(kind: ChangeRequestKind): string {
+type NoteRecord = Pick<Submission, 'status' | 'approvalEmailSentAt'>
+
+export function neverHadNote(order: NoteRecord | null): boolean {
+  return (
+    order !== null &&
+    order.status !== SubmissionStatus.APPROVED &&
+    order.approvalEmailSentAt === null
+  )
+}
+
+export function defaultDeclineText(kind: ChangeRequestKind, order: NoteRecord | null): string {
   switch (issueKind(kind)) {
     case 'refund':
-      return TEMPLATES.decision_refund_declined.body
+      return TEMPLATES[declineTemplateId('refund', order)].body
     case 'dates':
       return 'Sorry, you have already reached the limit for note changes, so we are not able to change the dates on your note at this time. Your current note stays valid.'
     case 'note':
@@ -109,8 +135,10 @@ export const REFUND_UNKNOWN =
 
 export const NOTE_EMAIL_FAILED_REASON = 'note email failed: resend the note from the order page'
 
-function declineTemplateId(issue: IssueKind): TemplateId {
-  if (issue === 'refund') return 'decision_refund_declined'
+function declineTemplateId(issue: IssueKind, order: NoteRecord | null): TemplateId {
+  if (issue === 'refund') {
+    return neverHadNote(order) ? 'decision_refund_declined_no_note' : 'decision_refund_declined'
+  }
   if (issue === 'dates') return 'decision_dates_declined'
   return 'decision_question_declined'
 }
@@ -119,20 +147,23 @@ export function issueReply(
   kind: ChangeRequestKind,
   action: IssueAction,
   text: string,
-  refundAmount: string | null = null,
-  hasOrder = true
+  refundAmount: string | null,
+  order: NoteRecord | null
 ): Reply | null {
   const issue = issueKind(kind)
   if (action === 'refund' || (action === 'approve' && issue === 'refund')) {
     if (refundAmount === null) throw new Error('A refund reply needs the amount')
-    return renderTemplate('decision_refund_issued', { amount: refundAmount })
+    return renderTemplate(
+      neverHadNote(order) ? 'decision_refund_issued_no_note' : 'decision_refund_issued',
+      { amount: refundAmount }
+    )
   }
   switch (action) {
     case 'approve':
-      if (issue === 'dates' || (issue === 'note' && hasOrder)) return null
+      if (issue === 'dates' || (issue === 'note' && order !== null)) return null
       return renderTemplate('decision_doctor_answer', { answer: text })
     case 'deny': {
-      const templateId = declineTemplateId(issue)
+      const templateId = declineTemplateId(issue, order)
       const trimmed = text.trim()
       if (trimmed.length > 0) {
         return { templateId, slots: {}, text: wrapEmailBody(trimmed) }

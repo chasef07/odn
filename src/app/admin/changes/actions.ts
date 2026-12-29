@@ -48,6 +48,7 @@ import {
   utcDateFromDateOnly,
   type DateOnly,
 } from '@/lib/dates'
+import { maybeEmailSubject } from '@/lib/email'
 import { AGENT_SENDER, replySubject } from '@/lib/email-agent/cases'
 import {
   allowsAction,
@@ -215,7 +216,7 @@ export const resolveIssue = adminAction(
 
     const declineBody =
       parsed.data === 'deny' && !usesStandardDeny
-        ? written?.data || defaultDeclineText(request.kind)
+        ? written?.data || defaultDeclineText(request.kind, order)
         : ''
     const reply =
       usesStandardDeny || usesStandardMaybe
@@ -225,7 +226,7 @@ export const resolveIssue = adminAction(
             parsed.data,
             parsed.data === 'deny' ? declineBody : (written?.data ?? ''),
             effect.refunded,
-            order !== null
+            order
           )
     const at = now()
     const decided = await decideChangeRequest(
@@ -233,7 +234,9 @@ export const resolveIssue = adminAction(
       requestId,
       { at, decidedBy: admin.email },
       reply && {
-        subject: replySubject(messages[0]?.subject ?? ''),
+        subject: replySubject(
+          messages[0]?.subject ?? maybeEmailSubject(order?.maybeReason ?? null)
+        ),
         body: reply.text,
         templateId: reply.templateId,
       },

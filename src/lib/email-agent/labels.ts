@@ -1,4 +1,4 @@
-import type { ChangeRequestKind, SupportCaseStatus } from '@/db/types'
+import { NO_REPLY_REFUND, type ChangeRequestKind, type SupportCaseStatus } from '@/db/types'
 import type { SmsSupportStatus } from '@/lib/sms-support-types'
 import type { IntentTag } from './classify'
 import type { RefundReason } from './extract-request'
@@ -98,6 +98,8 @@ export const TEMPLATE_LABELS: Record<TemplateId, string> = {
   decision_dates_declined: 'dates cannot change',
   decision_refund_issued: 'refund issued',
   decision_refund_declined: 'refund declined',
+  decision_refund_issued_no_note: 'refund issued',
+  decision_refund_declined_no_note: 'refund declined',
   decision_question_declined: 'declined by the doctor',
   decision_doctor_answer: "the doctor's answer",
   note_kept: 'note kept as it is',
@@ -135,6 +137,7 @@ export const REFUND_REASON_LABELS: Record<RefundReason, string> = {
 }
 
 export function refundReasonLabel(reason: unknown): string {
+  if (reason === NO_REPLY_REFUND) return 'No reply to our question'
   return typeof reason === 'string' && Object.hasOwn(REFUND_REASON_LABELS, reason)
     ? REFUND_REASON_LABELS[reason as RefundReason]
     : 'no reason given'

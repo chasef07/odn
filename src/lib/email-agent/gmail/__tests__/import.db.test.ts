@@ -8,8 +8,10 @@ import {
   closeCase,
   flagUndelivered,
   openSupportCase,
+  queueNoReplyRefund,
   transitionCase,
 } from '@/db/support-case-lifecycle'
+import { loadPatientSnapshot } from '@/db/patient-snapshot'
 import { claimPendingEmails, findSupportEmail } from '@/db/support-email'
 import { listActiveCases } from '@/db/support-inbox'
 import { addDays, type DateOnly, instantOf, todayET } from '@/lib/dates'
@@ -463,6 +465,42 @@ describe('importPendingEmails', () => {
       ['REFUND', 'PENDING'],
     ])
     expect((await findSupportCase(caseId))?.submissionId).not.toBeNull()
+  })
+
+  it.each([
+    ['clear', verdict('maybe_reply')],
+    ['unsure', UNSURE],
+    ['read as a status question', verdict('note_status')],
+    ['read as something else', verdict('other')],
+  ])('puts a late answer that is %s beside the listed refund', async (_name, read) => {
+    const { email: from } = PLAYGROUND_PATIENTS.maybe
+    const [order] = (await loadPatientSnapshot(from)).orders
+    if (!order.maybeEmailSentAt) throw new Error('no Maybe email')
+    await queueNoReplyRefund(
+      { open: { channel: 'EMAIL', patientEmail: from, submissionId: order.id } },
+      { submissionId: order.id, askedAt: order.maybeEmailSentAt, at }
+    )
+    models.classifyIntent.mockResolvedValueOnce(read)
+    models.addsNothing.mockResolvedValue(0.9)
+    models.extractRequest.mockResolvedValueOnce({
+      ...NO_DETAILS,
+      maybeAnswerSummary: 'Two days is fine',
+    } as never)
+    await receive(
+      email('late', {
+        receivedAt: new Date(Date.now() + 60_000),
+        fromAddress: from,
+        bodyText: 'Two days is fine.',
+      })
+    )
+    await importPendingEmails(deps)
+
+    const caseId = await caseOf('late')
+    expect((await listCaseChangeRequests(caseId)).map(({ kind }) => kind).sort()).toEqual([
+      'MAYBE_REPLY',
+      'REFUND',
+    ])
+    expect((await listCaseMessages(caseId)).map(({ body }) => body)).toContain('Two days is fine.')
   })
 
   it('replaces the dates that wait for Jason when the patient corrects them', async () => {

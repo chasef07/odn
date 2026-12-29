@@ -117,6 +117,7 @@ const order = (change: Record<string, unknown> = {}) => ({
   stripeRefundId: null,
   firstDayOff: new Date('2026-12-01T00:00:00.000Z'),
   lastDayOff: new Date('2026-12-02T00:00:00.000Z'),
+  approvalEmailSentAt: null,
   approvalDiagnosis: null,
   approvalWithRestrictions: false,
   symptoms: ['Fever'],
@@ -281,7 +282,9 @@ describe('resolveIssue', () => {
     )
     expect(m.decide).toHaveBeenCalledOnce()
     expect(m.decide.mock.calls[0][0]).toBe('decline')
-    expect(m.decide.mock.calls[0][3]).toMatchObject({ templateId: 'decision_refund_issued' })
+    expect(m.decide.mock.calls[0][3]).toMatchObject({
+      templateId: 'decision_refund_issued_no_note',
+    })
     expect(m.mail).toHaveBeenCalledOnce()
     expect(m.settleCases).toHaveBeenCalledOnce()
   })

@@ -13,8 +13,14 @@ import {
   listOpenCasesForSubmission,
   listOpenChangeRequestsForSubmission,
 } from '@/db/support-cases'
-import type { ChangeRequest, ChangeRequestKind, Submission, SupportCase } from '@/db/types'
+import {
+  type ChangeRequest,
+  type ChangeRequestKind,
+  type Submission,
+  type SupportCase,
+} from '@/db/types'
 import { dateOnlyFromUtcDate } from '@/lib/dates'
+import { isNoReplyRefund } from './decisions'
 import { markCaseThreadRead } from './gmail/send'
 
 export type SubmissionSettlementOutcome = 'approved' | 'denied'
@@ -57,6 +63,7 @@ function noteAnswers(
       return diagnosis !== null && diagnosis === note.approvalDiagnosis?.trim().toLowerCase()
     }
     case 'REFUND':
+      return isNoReplyRefund(request)
     case 'FORM':
     case 'REVIEW':
       return false
@@ -121,7 +128,8 @@ export async function settleSupportCasesForSubmission({
   for (const request of openRequests) {
     if (outcome === 'approved') {
       if (!noteAnswers(request, order)) continue
-      const decided = await decideChangeRequest('approve', request.id, { at, decidedBy: by })
+      const step = request.kind === 'REFUND' ? 'handle' : 'approve'
+      const decided = await decideChangeRequest(step, request.id, { at, decidedBy: by })
       if (decided.ok) candidateCaseIds.add(request.caseId)
       continue
     }

@@ -13,6 +13,8 @@ import {
 const MENTIONS_REFUND: TemplateId[] = [
   'decision_refund_issued',
   'decision_refund_declined',
+  'decision_refund_issued_no_note',
+  'decision_refund_declined_no_note',
   'ask_refund_reason',
   'queued_refund',
   'queued_refund_duplicate',
@@ -98,7 +100,7 @@ describe('templates', () => {
     const decisions = (Object.keys(TEMPLATES) as TemplateId[]).filter((id) =>
       id.startsWith('decision_')
     )
-    expect(decisions).toHaveLength(7)
+    expect(decisions).toHaveLength(9)
     for (const id of decisions) expect(TEMPLATES[id].body, id).not.toMatch(/doctor/i)
     expect(renderTemplate('decision_doctor_answer', { answer: 'We resent your note.' }).text).toBe(
       `Hello,\n\nWe resent your note.\n\n${SIGNATURE_EN}`

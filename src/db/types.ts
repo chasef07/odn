@@ -399,6 +399,8 @@ export type GmailSend = {
   sentAt: Date | null
 }
 
+export const NO_REPLY_REFUND = 'no_reply'
+
 export const SUPPORT_CASE_CHANNEL = { EMAIL: 'EMAIL', PLAYGROUND: 'PLAYGROUND' } as const
 
 export type SupportCaseChannel = (typeof SUPPORT_CASE_CHANNEL)[keyof typeof SUPPORT_CASE_CHANNEL]
@@ -429,6 +431,17 @@ export type SupportCase = {
 }
 
 export const PASSED_TO_TEAM = 'passed_to_team'
+export const PATIENT_REMINDER = 'patient_reminder'
+
+export type PatientReminder = {
+  id: string
+  questionId: string
+  askedAt: Date
+  step: number
+  claimedAt: Date
+}
+
+export type PatientReminderStart = { id: boolean; since: Date }
 
 export const SUPPORT_MESSAGE_DIRECTION = { INBOUND: 'INBOUND', OUTBOUND: 'OUTBOUND' } as const
 

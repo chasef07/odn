@@ -116,6 +116,7 @@ function denyChoice(
   kind: DoctorIssueKind,
   usesStandardDeny: boolean,
   isManual: boolean,
+  noNote: boolean,
   alsoSettles: ChangeRequestKind[],
   closes: string
 ): Choice {
@@ -137,7 +138,7 @@ function denyChoice(
     case 'refund':
       return {
         label: 'Deny',
-        explains: `No refund. Keeps the note valid. Opens an editable decline message before sending. ${closes}`,
+        explains: `No refund.${noNote ? '' : ' Keeps the note valid.'} Opens an editable decline message before sending. ${closes}`,
       }
     case 'dates':
     case 'note':
@@ -174,6 +175,7 @@ export function SupportIssueButtons({
   requestId,
   kind,
   orderStatus = null,
+  noNote = false,
   seen,
   sameOrder = [],
   elsewhere = 0,
@@ -191,6 +193,7 @@ export function SupportIssueButtons({
   requestId: string
   kind: IssueKind
   orderStatus?: SubmissionStatus | null
+  noNote?: boolean
   seen: SeenOnScreen
   sameOrder?: ChangeRequestKind[]
   elsewhere?: number
@@ -245,7 +248,7 @@ export function SupportIssueButtons({
 
   const refund = canRefund
     ? refundChoice(
-        kind === 'refund' || orderStatus === SubmissionStatus.APPROVED,
+        !noNote && (kind === 'refund' || orderStatus === SubmissionStatus.APPROVED),
         alreadyRefunded,
         settledByRefund,
         afterwards(others - settledByRefund.length)
@@ -337,6 +340,7 @@ export function SupportIssueButtons({
     kind,
     usesStandardDeny,
     isManual,
+    noNote,
     settledByDeny,
     afterwards(others - settledByDeny.length)
   )

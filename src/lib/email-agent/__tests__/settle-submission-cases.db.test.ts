@@ -72,6 +72,27 @@ beforeEach(() => {
 })
 
 describe('settleSupportCasesForSubmission', () => {
+  it('takes an order off the refund list when it is approved after no reply', async () => {
+    const sub = await seedSubmission({ status: SubmissionStatus.APPROVED, refund: 'none' })
+    const listed = await openWithRequest(sub.id, {
+      submissionId: sub.id,
+      kind: 'REFUND',
+      proposed: { reason: 'no_reply' },
+      summary: 'Refund: no reply',
+      reason: 'no reply',
+    })
+
+    await settleSupportCasesForSubmission({
+      submissionId: sub.id,
+      outcome: 'approved',
+      by: 'doctor@example.test',
+      at,
+    })
+
+    expect(await findChangeRequest(listed.request.id)).toMatchObject({ status: 'HANDLED' })
+    expect(await findSupportCase(listed.supportCase.id)).toMatchObject({ status: 'CLOSED' })
+  })
+
   it('approves open note requests and closes the linked support case on approval while leaving refund requests open', async () => {
     const sub = await seedSubmission(
       { status: SubmissionStatus.APPROVED, refund: 'none' },

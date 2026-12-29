@@ -34,6 +34,7 @@ import { resendNote } from './actions/resend-note'
 import { extractCorrection } from './extract-correction'
 import { addressesIn, extractEmailChange, type EmailChange } from './extract-email-change'
 import { extractNoteStatus, type NoteStatusExtraction } from './extract'
+import { isNoReplyRefund } from './decisions'
 import { extractRequestDetails, type RefundReason, type RequestDetails } from './extract-request'
 import { extractReplyDetails } from './extract-reply'
 import { communicate, crossedOurLast, hasSent, sentRecently, type WaitingOn } from './communicate'
@@ -399,7 +400,8 @@ export function route(email: InboundEmail, gated: GateResult): Route {
     return { kind: 'answered', workflow: byCase }
   }
   const pending = requests.some(
-    (r) => r.status === 'PENDING' && (caseTag !== null || r.kind !== 'REVIEW')
+    (r) =>
+      r.status === 'PENDING' && (caseTag !== null || r.kind !== 'REVIEW') && !isNoReplyRefund(r)
   )
   if (pending && state?.status !== 'WAITING_PATIENT') {
     if (

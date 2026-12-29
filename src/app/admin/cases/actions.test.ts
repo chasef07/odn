@@ -199,6 +199,7 @@ describe('setAgentPaused', () => {
 
 describe('sendTeamReply', () => {
   it('records the reply from the team, written by the signed-in admin', async () => {
+    mocks.findSupportCase.mockResolvedValue({ status: 'OPEN', draftTemplateId: null })
     mocks.recordTeamReply.mockResolvedValue({ ok: true, value: {} })
 
     expect(await sendTeamReply('case_1', 'Re: note', 'Done.')).toEqual({ ok: true })

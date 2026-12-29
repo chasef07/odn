@@ -251,6 +251,14 @@ export const TEMPLATES = {
     body: 'Unfortunately, we are not able to issue a refund for this request. Your note stays valid. We apologize for any inconvenience.',
     status: DRAFT,
   },
+  decision_refund_issued_no_note: {
+    body: 'We have issued a refund of {amount} to your original payment method.',
+    status: DRAFT,
+  },
+  decision_refund_declined_no_note: {
+    body: 'Unfortunately, we are not able to issue a refund for this request. We apologize for any inconvenience.',
+    status: DRAFT,
+  },
   decision_question_declined: {
     body: 'Unfortunately, we are not able to help with this request. We apologize for any inconvenience.',
     status: DRAFT,
