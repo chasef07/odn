@@ -171,7 +171,7 @@ describe('sendDueReminders', () => {
     expect(await runAt(3)).toEqual({ sent: 0, failed: 0 })
   })
 
-  it('reminds about every Maybe that asks the patient something, and no other', async () => {
+  it('reminds about every Maybe that asks the patient something, except Suicide', async () => {
     for (const { value } of MAYBE_REASONS) await seedMaybe({ id: value, maybeReason: value })
 
     await runAt(3)
@@ -180,7 +180,7 @@ describe('sendDueReminders', () => {
     const reminded = mockSend.mock.calls.map(
       ([sent]) => /<maybe-(.+)@/.exec(sent.headers.References)?.[1]
     )
-    const silent = ['OTHER_REVIEW', 'INTERNAL_ONLY']
+    const silent = ['OTHER_REVIEW', 'INTERNAL_ONLY', 'SUICIDE']
     expect(reminded.sort()).toEqual(
       MAYBE_REASONS.map(({ value }) => value)
         .filter((value) => !silent.includes(value))

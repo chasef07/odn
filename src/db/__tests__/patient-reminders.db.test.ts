@@ -162,6 +162,17 @@ describe('findCaseQuestions', () => {
 
     expect(await find()).toEqual(['acted_before'])
   })
+
+  it('never returns a patient on a Suicide Maybe', async () => {
+    await seedMaybe({ email: 'a@example.com', maybeReason: 'SUICIDE' })
+    await seedMaybe({ email: 'b@example.com', maybeReason: 'UNDER_18' })
+    await seedMaybe({ email: 'c@example.com', maybeReason: 'SUICIDE', status: 'APPROVED' })
+    for (const name of ['a', 'b', 'c']) {
+      await seedAsked(name, { patientEmail: `${name}@example.com` })
+    }
+
+    expect((await find()).sort()).toEqual(['b', 'c'])
+  })
 })
 
 describe('answeredSince', () => {

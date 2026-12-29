@@ -1,3 +1,4 @@
+import { SUICIDE_MAYBE_REASON } from '@/lib/maybe-reasons'
 import { db } from './pool'
 import { and, array, expression, or, sql } from './sql'
 import { insert, select } from './table'
@@ -57,9 +58,12 @@ export type CaseQuestion = Pick<SupportCase, 'id' | 'patientEmail' | 'submission
   askedAt: Date
 }
 
-const DOCTOR_ACTED = sql`EXISTS (SELECT 1 FROM submissions s WHERE ${and(
+const DOCTOR_ACTED_OR_SUICIDE_MAYBE = sql`EXISTS (SELECT 1 FROM submissions s WHERE ${and(
   or(sql`s.id = c.submission_id`, sql`lower(s.email) = lower(c.patient_email)`),
-  sql`s.reviewed_at > asked.sent_at`
+  or(
+    sql`s.reviewed_at > asked.sent_at`,
+    and(sql`s.status = ${SubmissionStatus.MAYBE}`, sql`s.maybe_reason = ${SUICIDE_MAYBE_REASON}`)
+  )
 )})`
 
 export async function findCaseQuestions({ from, to, id }: AskedBetween): Promise<CaseQuestion[]> {
@@ -74,7 +78,7 @@ export async function findCaseQuestions({ from, to, id }: AskedBetween): Promise
       sql`c.drafted_at IS NULL`,
       sql`asked.sent_at >= ${from}`,
       sql`asked.sent_at <= ${to}`,
-      sql`NOT ${DOCTOR_ACTED}`,
+      sql`NOT ${DOCTOR_ACTED_OR_SUICIDE_MAYBE}`,
       id !== undefined && sql`c.id = ${id}`
     )} ORDER BY asked.sent_at`
   )
