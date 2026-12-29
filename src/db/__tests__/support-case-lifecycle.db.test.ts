@@ -1203,6 +1203,14 @@ describe('queueNoReplyRefund', () => {
     expect(await allRequests()).toHaveLength(1)
   })
 
+  it('leaves no case behind when the request cannot be written', async () => {
+    await seedSubmission({ status: 'MAYBE', refund: 'none' }, maybe)
+
+    await whileRequestsAreRefused(() => queue())
+
+    expect(await db.rows(sql`SELECT ${selectAll(supportCases)} FROM support_cases`)).toEqual([])
+  })
+
   it('adds nothing once the order moved on or was asked something new', async () => {
     await seedSubmission({ status: 'APPROVED', refund: 'none' }, { ...maybe, id: 'approved' })
     await seedSubmission({ status: 'MAYBE', refund: 'refunded' }, { ...maybe, id: 'refunded' })
