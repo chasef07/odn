@@ -20,7 +20,7 @@ import { mailCase, type MailDeps } from '@/lib/email-agent/gmail/send'
 import { AGENT_SENDER } from '@/lib/email-agent/senders'
 import { wrapEmailBody } from '@/lib/email-agent/templates'
 import { logger } from '@/lib/logger'
-import { REMINDED_MAYBE_REASONS, UNREMINDED_MAYBE_REASONS } from '@/lib/maybe-reasons'
+import { REMINDED_MAYBE_REASONS } from '@/lib/maybe-reasons'
 
 const HOUR_MS = 60 * 60 * 1000
 
@@ -78,9 +78,7 @@ export async function sendDueReminders({
   const questions = [
     ...(await findMaybeQuestions(REMINDED_MAYBE_REASONS, asked)).flatMap(maybeQuestion),
     ...(mail && !paused
-      ? (await findCaseQuestions(UNREMINDED_MAYBE_REASONS, asked)).map((found) =>
-          caseQuestion(found, mail)
-        )
+      ? (await findCaseQuestions(asked)).map((found) => caseQuestion(found, mail))
       : []),
   ]
   for (const question of questions) {
@@ -164,7 +162,7 @@ function caseQuestion({ id, askedAt }: CaseQuestion, mail: MailDeps): Question {
     reminders: CASE_REMINDERS,
     async readAgain() {
       const [[found], thread] = await Promise.all([
-        findCaseQuestions(UNREMINDED_MAYBE_REASONS, { from: askedAt, to: askedAt, id }),
+        findCaseQuestions({ from: askedAt, to: askedAt, id }),
         findCaseThread(id),
       ])
       if (!found || !thread) return null

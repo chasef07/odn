@@ -194,9 +194,8 @@ export const DATES_EXCEED_ALLOWED_RANGE_REASON: MaybeReason = 'DATES_EXCEED_ALLO
 export const MORE_INFO_NEEDED_REASON: MaybeReason = 'MORE_INFO_NEEDED'
 export const INTERNAL_ONLY_MAYBE_REASON: MaybeReason = 'INTERNAL_ONLY'
 
-export const UNREMINDED_MAYBE_REASONS: readonly MaybeReason[] = ['SUICIDE', 'UNDER_18']
 export const REMINDED_MAYBE_REASONS: readonly MaybeReason[] = MAYBE_REASONS.filter(
-  ({ value, asksPatient }) => asksPatient && !UNREMINDED_MAYBE_REASONS.includes(value)
+  ({ asksPatient }) => asksPatient
 ).map(({ value }) => value)
 
 export function getMaybeReasonConfig(reason: string | null | undefined): MaybeReasonConfig | null {

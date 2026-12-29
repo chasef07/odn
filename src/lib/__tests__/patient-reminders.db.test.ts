@@ -19,6 +19,7 @@ import { AGENT_SENDER } from '@/lib/email-agent/senders'
 import type { MailDeps } from '@/lib/email-agent/gmail/send'
 import type { GmailClient } from '@/lib/gmail'
 import { logger } from '@/lib/logger'
+import { MAYBE_REASONS } from '@/lib/maybe-reasons'
 import { sendDueReminders } from '../patient-reminders'
 
 const ASKED = new Date('2026-12-05T10:00:00.000Z')
@@ -170,12 +171,21 @@ describe('sendDueReminders', () => {
     expect(await runAt(3)).toEqual({ sent: 0, failed: 0 })
   })
 
-  it('never reminds a patient about the Suicide or Under 18 Maybe or a Maybe that asks nothing', async () => {
-    await seedMaybe({ maybeReason: 'SUICIDE' })
-    await seedMaybe({ id: 'minor', maybeReason: 'UNDER_18' })
-    await seedMaybe({ id: 'update', maybeReason: 'OTHER_REVIEW' })
+  it('reminds about every Maybe that asks the patient something, and no other', async () => {
+    for (const { value } of MAYBE_REASONS) await seedMaybe({ id: value, maybeReason: value })
 
-    expect(await runAt(3)).toEqual({ sent: 0, failed: 0 })
+    await runAt(3)
+    await runAt(3.1)
+
+    const reminded = mockSend.mock.calls.map(
+      ([sent]) => /<maybe-(.+)@/.exec(sent.headers.References)?.[1]
+    )
+    const silent = ['OTHER_REVIEW', 'INTERNAL_ONLY']
+    expect(reminded.sort()).toEqual(
+      MAYBE_REASONS.map(({ value }) => value)
+        .filter((value) => !silent.includes(value))
+        .sort()
+    )
   })
 
   it('sends one reminder after downtime and leaves a gap before the next', async () => {

@@ -101,7 +101,7 @@ describe('findMaybeQuestions', () => {
     await seedMaybe({ id: 'first', maybeEmailSentAt: minutes(-60) })
     await seedMaybe({ id: 'approved', status: 'APPROVED' })
     await seedMaybe({ id: 'refunded' }, 'refunded')
-    await seedMaybe({ id: 'suicide', maybeReason: 'SUICIDE' })
+    await seedMaybe({ id: 'other_reason', maybeReason: 'OTHER_REVIEW' })
     await seedMaybe({ id: 'too_old', maybeEmailSentAt: minutes(-61) })
     await seedMaybe({ id: 'too_new', maybeEmailSentAt: minutes(61) })
 
@@ -115,7 +115,7 @@ describe('findMaybeQuestions', () => {
 
 describe('findCaseQuestions', () => {
   const find = async (id?: string) =>
-    (await findCaseQuestions(['SUICIDE'], { ...AROUND, id })).map((found) => found.id)
+    (await findCaseQuestions({ ...AROUND, id })).map((found) => found.id)
 
   it('returns email cases waiting on the patient, oldest question first', async () => {
     await seedAsked('later', {}, minutes(60))
@@ -138,7 +138,7 @@ describe('findCaseQuestions', () => {
     await seedMessage('case', { sentAt: minutes(20), direction: 'INBOUND' })
     await seedAsked('other', {}, minutes(30))
 
-    const [found] = await findCaseQuestions([], { ...AROUND, id: 'case' })
+    const [found] = await findCaseQuestions({ ...AROUND, id: 'case' })
 
     expect(found.askedAt).toEqual(ASKED)
   })
@@ -161,17 +161,6 @@ describe('findCaseQuestions', () => {
     await seedAsked('acted_before', { submissionId: 'before', patientEmail: 'before@example.com' })
 
     expect(await find()).toEqual(['acted_before'])
-  })
-
-  it('never returns a patient on a Suicide Maybe', async () => {
-    await seedMaybe({ email: 'a@example.com', maybeReason: 'SUICIDE' })
-    await seedMaybe({ email: 'b@example.com', maybeReason: 'FEVER' })
-    await seedMaybe({ email: 'c@example.com', maybeReason: 'SUICIDE', status: 'APPROVED' })
-    for (const name of ['a', 'b', 'c']) {
-      await seedAsked(name, { patientEmail: `${name}@example.com` })
-    }
-
-    expect((await find()).sort()).toEqual(['b', 'c'])
   })
 })
 

@@ -1,5 +1,5 @@
 import { db } from './pool'
-import { and, array, expression, or, sql, type Sql } from './sql'
+import { and, array, expression, or, sql } from './sql'
 import { insert, select } from './table'
 import { patientReminders, patientReminderStart, submissions, supportCases } from './tables'
 import {
@@ -57,23 +57,12 @@ export type CaseQuestion = Pick<SupportCase, 'id' | 'patientEmail' | 'submission
   askedAt: Date
 }
 
-function doctorActed(unremindedReasons: readonly string[]): Sql {
-  return sql`EXISTS (SELECT 1 FROM submissions s WHERE ${and(
-    or(sql`s.id = c.submission_id`, sql`lower(s.email) = lower(c.patient_email)`),
-    or(
-      sql`s.reviewed_at > asked.sent_at`,
-      and(
-        sql`s.status = ${SubmissionStatus.MAYBE}`,
-        sql`s.maybe_reason = ANY(${array(unremindedReasons)})`
-      )
-    )
-  )})`
-}
+const DOCTOR_ACTED = sql`EXISTS (SELECT 1 FROM submissions s WHERE ${and(
+  or(sql`s.id = c.submission_id`, sql`lower(s.email) = lower(c.patient_email)`),
+  sql`s.reviewed_at > asked.sent_at`
+)})`
 
-export async function findCaseQuestions(
-  unremindedReasons: readonly string[],
-  { from, to, id }: AskedBetween
-): Promise<CaseQuestion[]> {
+export async function findCaseQuestions({ from, to, id }: AskedBetween): Promise<CaseQuestion[]> {
   return db.rows(
     sql`SELECT ${select(supportCases, ['id', 'patientEmail', 'submissionId'], { alias: 'c' })}, ${expression<Date>()('askedAt', sql`asked.sent_at`)} FROM support_cases c JOIN LATERAL (SELECT m.sent_at FROM support_case_messages m WHERE ${and(
       sql`m.case_id = c.id`,
@@ -85,7 +74,7 @@ export async function findCaseQuestions(
       sql`c.drafted_at IS NULL`,
       sql`asked.sent_at >= ${from}`,
       sql`asked.sent_at <= ${to}`,
-      sql`NOT ${doctorActed(unremindedReasons)}`,
+      sql`NOT ${DOCTOR_ACTED}`,
       id !== undefined && sql`c.id = ${id}`
     )} ORDER BY asked.sent_at`
   )
