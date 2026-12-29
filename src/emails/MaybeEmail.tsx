@@ -20,6 +20,7 @@ import {
   type MaybeReason,
 } from '@/lib/maybe-reasons'
 import { currentYearET } from '@/lib/dates'
+import { EmailText } from './EmailText'
 
 interface MaybeEmailProps {
   patientName: string
@@ -82,7 +83,7 @@ export const MaybeEmail = ({
                       index === messageParagraphs.length - 1 ? 'm-0' : 'm-0 mb-4'
                     }`}
                   >
-                    {paragraph}
+                    <EmailText>{paragraph}</EmailText>
                   </Text>
                 ))}
               </Section>

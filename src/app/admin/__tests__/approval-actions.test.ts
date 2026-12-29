@@ -119,6 +119,7 @@ vi.mock('stripe', () => ({
   },
 }))
 
+import type { ApprovalEmailChoice } from '@/lib/approval-emails'
 import { approveSubmission, reApproveSubmission } from '@/app/admin/_actions/approve'
 import { removeGuardianFromAdultSubmission, updateSubmission } from '@/app/admin/_actions/edits'
 import { lifecycleMocks } from './lifecycle-mocks'
@@ -239,6 +240,7 @@ describe('approveSubmission - Approval Automation', () => {
         verificationUrl: mockVerificationPdfInfo.verificationUrl,
         pdfBuffer: mockPDFBuffer,
         pdfFilename: mockPDFFilename,
+        emailChoice: 'STANDARD',
       })
 
       expect(mockTransition).toHaveBeenCalledTimes(1)
@@ -279,6 +281,29 @@ describe('approveSubmission - Approval Automation', () => {
           /doctor's note was sent[\s\S]*Reply HELP[\s\S]*STOP to opt out/
         ),
       })
+    })
+
+    it('sends the chosen email with the note attached and refuses an unknown choice', async () => {
+      permits('approve', mockSubmission)
+      mockGenerateDoctorNotePDF.mockResolvedValue(mockPDFBuffer)
+      mockGeneratePDFFilename.mockReturnValue(mockPDFFilename)
+
+      const approve = (choice: string) =>
+        approveSubmission(
+          mockSubmissionId,
+          undefined,
+          undefined,
+          false,
+          choice as ApprovalEmailChoice
+        )
+
+      expect(await approve('nope')).toEqual({ success: false, error: 'Invalid approval email' })
+      expectNoSubmissionUpdates()
+
+      expect(await approve('WARNING')).toEqual({ success: true })
+      expect(mockSendApprovalEmail).toHaveBeenCalledWith(
+        expect.objectContaining({ emailChoice: 'WARNING', pdfBuffer: mockPDFBuffer })
+      )
     })
 
     it('passes custom evaluation date and withRestrictions to PDF generation', async () => {

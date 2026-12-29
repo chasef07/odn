@@ -24,6 +24,8 @@ import { DATES_EXCEED_ALLOWED_RANGE_REASON } from '@/lib/maybe-reasons'
 import { ABSENCE_REASONS, NOTE_PURPOSES } from '@/lib/form-constants'
 import type { DenialReasonChoice, Submission } from '@/db/types'
 import { getSubmissionsForReview, getMonthlyLimitData } from '@/app/admin/_actions/queues'
+import { ApprovalEmailSelect } from '@/components/admin/ApprovalEmailSelect'
+import { STANDARD_APPROVAL_EMAIL, type ApprovalEmailChoice } from '@/lib/approval-emails'
 import { approveSubmission } from '@/app/admin/_actions/approve'
 import { denySubmission } from '@/app/admin/_actions/deny'
 import { maybeSubmission, type MaybeSubmissionInput } from '@/app/admin/_actions/maybe'
@@ -58,6 +60,7 @@ export default function AdminReviewPage() {
   const [monthlyLimitData, setMonthlyLimitData] = useState<any>(null)
   const [isLoadingMonthlyData, setIsLoadingMonthlyData] = useState(false)
   const [withRestrictions, setWithRestrictions] = useState(false)
+  const [emailChoice, setEmailChoice] = useState<ApprovalEmailChoice>(STANDARD_APPROVAL_EMAIL)
   const [isGuardianRemovalPending, setIsGuardianRemovalPending] = useState(false)
   const [classificationDraft, setClassificationDraft] = useState<{
     notePurpose: string
@@ -215,6 +218,7 @@ export default function AdminReviewPage() {
     if (!currentSubmission || isReviewActionDisabled) return
     setApprovalError(null)
     setReviewWarning(null)
+    setEmailChoice(STANDARD_APPROVAL_EMAIL)
     setShowApprovalDialog(true)
   }
 
@@ -228,7 +232,8 @@ export default function AdminReviewPage() {
       currentSubmission.id,
       evaluationDate,
       diagnosis || undefined,
-      withRestrictions
+      withRestrictions,
+      emailChoice
     )
 
     if (result.success) {
@@ -604,6 +609,12 @@ export default function AdminReviewPage() {
               <strong>Error:</strong> {approvalError}
             </div>
           )}
+
+          <ApprovalEmailSelect
+            value={emailChoice}
+            onChange={setEmailChoice}
+            disabled={isReviewActionDisabled}
+          />
 
           <DialogFooter>
             <Button

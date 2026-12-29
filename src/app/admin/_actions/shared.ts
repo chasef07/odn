@@ -12,6 +12,11 @@ import {
   getVerificationUrl,
   parseIssueDateInput,
 } from '@/lib/note-verification'
+import {
+  STANDARD_APPROVAL_EMAIL,
+  isApprovalEmailChoice,
+  type ApprovalEmailChoice,
+} from '@/lib/approval-emails'
 import { formatDollars } from '@/lib/email-agent/decisions'
 import {
   settleSupportCasesForSubmission,
@@ -402,9 +407,12 @@ export async function moveSubmissionToMaybe({
 export async function issueSubmissionApproval(
   allowed: Permit<'approve' | 'reapprove'>,
   approval: Approval,
-  evaluationDate: string | undefined
+  evaluationDate: string | undefined,
+  emailChoice: ApprovalEmailChoice = STANDARD_APPROVAL_EMAIL
 ): Promise<ActionResult> {
   const submission = allowed.row
+  if (!isApprovalEmailChoice(emailChoice))
+    return { success: false, error: 'Invalid approval email' }
   const reapproving = allowed.transition === 'reapprove'
   const issueDate = parseIssueDateInput(evaluationDate)
   const noteVerification = await createNoteVerification(submission, issueDate)
@@ -453,6 +461,7 @@ export async function issueSubmissionApproval(
       verificationUrl,
       pdfBuffer,
       pdfFilename,
+      emailChoice,
     })
 
     await recordApprovalEmailSent(submission.id, new Date())

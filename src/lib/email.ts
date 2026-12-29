@@ -8,6 +8,7 @@ import PaymentConfirmationEmail from '@/emails/PaymentConfirmationEmail'
 import FollowUpEmail from '@/emails/FollowUpEmail'
 import BounceAlertEmail from '@/emails/BounceAlertEmail'
 import MaybeEmail from '@/emails/MaybeEmail'
+import type { ApprovalEmailChoice } from '@/lib/approval-emails'
 import {
   MORE_INFO_NEEDED_REASON,
   type MaybeApprovedDays,
@@ -115,6 +116,7 @@ export type ApprovalEmailInput = {
   verificationUrl?: string
   pdfBuffer: Buffer
   pdfFilename: string
+  emailChoice?: ApprovalEmailChoice
 }
 
 export const APPROVAL_EMAIL_SUBJECT = "Your Doctor's Note is Approved!"
@@ -126,6 +128,7 @@ function approvalEmailBody(input: ApprovalEmailInput) {
     absenceReason: input.absenceReason,
     medicalRecordNumber: input.medicalRecordNumber,
     verificationUrl: input.verificationUrl,
+    emailChoice: input.emailChoice,
   })
 }
 

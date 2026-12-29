@@ -40,6 +40,8 @@ import {
 } from '@/lib/dates'
 import { DATES_EXCEED_ALLOWED_RANGE_REASON } from '@/lib/maybe-reasons'
 import { updateSubmission } from '@/app/admin/_actions/edits'
+import { ApprovalEmailSelect } from '@/components/admin/ApprovalEmailSelect'
+import { STANDARD_APPROVAL_EMAIL, type ApprovalEmailChoice } from '@/lib/approval-emails'
 import { approveSubmission, reApproveSubmission } from '@/app/admin/_actions/approve'
 import { denySubmission } from '@/app/admin/_actions/deny'
 import { changeSubmissionStatus } from '@/app/admin/_actions/change-status'
@@ -161,6 +163,7 @@ export function SearchSubmissionDetail({ submission }: SearchSubmissionDetailPro
   const [diagnosis, setDiagnosis] = useState('')
 
   const [withRestrictions, setWithRestrictions] = useState(false)
+  const [emailChoice, setEmailChoice] = useState<ApprovalEmailChoice>(STANDARD_APPROVAL_EMAIL)
   const editedFirstDay = parseDateOnly(firstDayOff)
   const editedLastDay = parseDateOnly(lastDayOff)
   const suggestedMaybeReason =
@@ -258,13 +261,15 @@ export function SearchSubmissionDetail({ submission }: SearchSubmissionDetailPro
             submission.id,
             evaluationDate,
             diagnosis || undefined,
-            withRestrictions
+            withRestrictions,
+            emailChoice
           )
         : await approveSubmission(
             submission.id,
             evaluationDate,
             diagnosis || undefined,
-            withRestrictions
+            withRestrictions,
+            emailChoice
           )
 
       if (result.success) {
@@ -428,7 +433,10 @@ export function SearchSubmissionDetail({ submission }: SearchSubmissionDetailPro
           <div className="flex flex-wrap gap-2">
             {showApproveButton && (
               <Button
-                onClick={() => setShowApprovalDialog(true)}
+                onClick={() => {
+                  setEmailChoice(STANDARD_APPROVAL_EMAIL)
+                  setShowApprovalDialog(true)
+                }}
                 disabled={isActionDisabled}
                 className="h-10 bg-green-600 hover:bg-green-700 sm:h-8"
                 size="sm"
@@ -1105,6 +1113,13 @@ export function SearchSubmissionDetail({ submission }: SearchSubmissionDetailPro
             <div className="rounded-md border border-red-200 bg-red-50 p-4 text-sm text-red-800">
               <strong>Error:</strong> {error}
             </div>
+          )}
+          {submission.status !== SubmissionStatus.MANUAL && (
+            <ApprovalEmailSelect
+              value={emailChoice}
+              onChange={setEmailChoice}
+              disabled={isActionDisabled}
+            />
           )}
           <DialogFooter>
             <Button

@@ -15,6 +15,8 @@ import {
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
 import { ApprovalDialogContent } from '@/components/admin/ApprovalDialogContent'
+import { ApprovalEmailSelect } from '@/components/admin/ApprovalEmailSelect'
+import { STANDARD_APPROVAL_EMAIL, type ApprovalEmailChoice } from '@/lib/approval-emails'
 import { todayET } from '@/lib/dates'
 import { SelectDenialDialog } from '@/components/admin/SelectDenialDialog'
 import { RemoveGuardianModeControl } from '@/components/admin/RemoveGuardianModeControl'
@@ -44,6 +46,7 @@ export function MaybeActionButtons({ submission }: MaybeActionButtonsProps) {
   const [evaluationDate, setEvaluationDate] = useState<string>(todayET())
   const [diagnosis, setDiagnosis] = useState('')
   const [withRestrictions, setWithRestrictions] = useState(false)
+  const [emailChoice, setEmailChoice] = useState<ApprovalEmailChoice>(STANDARD_APPROVAL_EMAIL)
 
   const [showDenialDialog, setShowDenialDialog] = useState(false)
   const [denialError, setDenialError] = useState<string | null>(null)
@@ -63,6 +66,7 @@ export function MaybeActionButtons({ submission }: MaybeActionButtonsProps) {
     setEvaluationDate(todayET())
     setDiagnosis('')
     setWithRestrictions(false)
+    setEmailChoice(STANDARD_APPROVAL_EMAIL)
     setShowApprovalDialog(true)
   }
 
@@ -75,7 +79,8 @@ export function MaybeActionButtons({ submission }: MaybeActionButtonsProps) {
         submissionId,
         evaluationDate,
         diagnosis || undefined,
-        withRestrictions
+        withRestrictions,
+        emailChoice
       )
 
       if (result.success) {
@@ -182,6 +187,12 @@ export function MaybeActionButtons({ submission }: MaybeActionButtonsProps) {
             diagnosis={diagnosis}
             onDiagnosisChange={setDiagnosis}
             error={approvalError}
+          />
+
+          <ApprovalEmailSelect
+            value={emailChoice}
+            onChange={setEmailChoice}
+            disabled={isActionDisabled}
           />
 
           <RemoveGuardianModeControl
